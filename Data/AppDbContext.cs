@@ -11,6 +11,8 @@ public class AppDbContext : DbContext
     public DbSet<Org> Orgs => Set<Org>();
     public DbSet<Certificate> Certificates => Set<Certificate>();
     public DbSet<SignLog> SignLogs => Set<SignLog>();
+    public DbSet<SignEnvelope> SignEnvelopes => Set<SignEnvelope>();
+    public DbSet<EnvelopeSigner> EnvelopeSigners => Set<EnvelopeSigner>();
 
     protected override void OnModelCreating(ModelBuilder b)
     {
@@ -25,6 +27,18 @@ public class AppDbContext : DbContext
         b.Entity<SignLog>(e =>
         {
             e.HasIndex(x => new { x.OrgId, x.CertificateId });
+            e.HasOne(x => x.Certificate).WithMany().HasForeignKey(x => x.CertificateId);
+            e.HasQueryFilter(x => x.OrgId == _orgId);
+        });
+        b.Entity<SignEnvelope>(e =>
+        {
+            e.HasIndex(x => new { x.OrgId, x.Code }).IsUnique();
+            e.HasQueryFilter(x => x.OrgId == _orgId);
+        });
+        b.Entity<EnvelopeSigner>(e =>
+        {
+            e.HasIndex(x => new { x.EnvelopeId, x.StepOrder });
+            e.HasOne(x => x.Envelope).WithMany(x => x.Signers).HasForeignKey(x => x.EnvelopeId);
             e.HasOne(x => x.Certificate).WithMany().HasForeignKey(x => x.CertificateId);
             e.HasQueryFilter(x => x.OrgId == _orgId);
         });

@@ -7,8 +7,9 @@ using MiniSign.Models;
 namespace MiniSign.Services;
 
 public record SignResult(bool ok, string msg, string? hash, string? signature, string? serial, string? algo);
-public record VerifyResult(bool valid, string msg, string? subject, string? serial, DateTime? signedAt);
+public record VerifyResult(bool valid, string msg, string? subject, string? serial, DateTime? signedAt, string? certStatus = null);
 public record SignDash(int Certs, int Active, int Signs, List<Certificate> RecentCerts, List<SignLog> RecentSigns);
+public record CreateSignerInput(string SignerName, string SignerEmail, int CertificateId);
 
 public interface ISignService
 {
@@ -20,6 +21,11 @@ public interface ISignService
     Task<SignResult> SignAsync(int certId, string docName, string content);
     Task<VerifyResult> VerifyAsync(string serial, string content, string signatureB64);
     Task<List<SignLog>> SignLogsAsync(int? certId);
+    Task<List<SignEnvelope>> EnvelopesAsync();
+    Task<SignEnvelope?> GetEnvelopeAsync(int id);
+    Task<(bool ok, string msg, int id)> CreateEnvelopeAsync(string docName, string content, List<CreateSignerInput> signers);
+    Task<(bool ok, string msg)> SignEnvelopeStepAsync(int envelopeId, int signerId, string otp);
+    Task<(bool ok, string msg)> RejectEnvelopeStepAsync(int envelopeId, int signerId, string? reason);
     Task<SignDash> DashboardAsync();
 
     string Sha256Hex(string content);
@@ -53,6 +59,7 @@ public class SignService(AppDbContext db) : ISignService
     {
         var c = await db.Certificates.FirstOrDefaultAsync(x => x.Id == id);
         if (c == null) return (false, "Không tìm thấy.");
+        if (c.Status == CertStatus.Revoked) return (false, "Chứng thư đã được thu hồi trước đó.");
         c.Status = CertStatus.Revoked; await db.SaveChangesAsync();
         return (true, "Đã thu hồi chứng thư.");
     }
@@ -90,7 +97,105 @@ public class SignService(AppDbContext db) : ISignService
         DateTime? signedAt = ok ? (await db.SignLogs.IgnoreQueryFilters()
             .Where(l => l.CertificateId == c.Id && l.Signature == signatureB64.Trim())
             .OrderByDescending(l => l.Id).Select(l => (DateTime?)l.CreatedAt).FirstOrDefaultAsync()) : null;
-        return new(ok, ok ? "Chữ ký HỢP LỆ — nội dung toàn vẹn." : "Chữ ký KHÔNG hợp lệ — nội dung đã bị thay đổi hoặc sai chữ ký.", c.Subject, c.Serial, signedAt);
+        return new(ok, ok ? "Chữ ký HỢP LỆ — nội dung toàn vẹn." : "Chữ ký KHÔNG hợp lệ — nội dung đã bị thay đổi hoặc sai chữ ký.", c.Subject, c.Serial, signedAt, Ui.Cert(c).text);
+    }
+
+    public Task<List<SignEnvelope>> EnvelopesAsync() =>
+        db.SignEnvelopes.Include(e => e.Signers.OrderBy(s => s.StepOrder)).ThenInclude(s => s.Certificate)
+            .OrderByDescending(e => e.Id).ToListAsync();
+
+    public Task<SignEnvelope?> GetEnvelopeAsync(int id) =>
+        db.SignEnvelopes.Include(e => e.Signers.OrderBy(s => s.StepOrder)).ThenInclude(s => s.Certificate)
+            .FirstOrDefaultAsync(e => e.Id == id);
+
+    public async Task<(bool ok, string msg, int id)> CreateEnvelopeAsync(string docName, string content, List<CreateSignerInput> signers)
+    {
+        if (string.IsNullOrWhiteSpace(docName)) return (false, "Cần tên tài liệu.", 0);
+        if (string.IsNullOrWhiteSpace(content)) return (false, "Cần nội dung tài liệu.", 0);
+        if (signers == null || signers.Count == 0) return (false, "Cần ít nhất 1 người ký.", 0);
+
+        foreach (var s in signers)
+        {
+            if (string.IsNullOrWhiteSpace(s.SignerName)) return (false, "Thiếu tên người ký.", 0);
+            var cert = await db.Certificates.FirstOrDefaultAsync(c => c.Id == s.CertificateId);
+            if (cert == null || !cert.IsUsable) return (false, $"Chứng thư của {s.SignerName} không hợp lệ.", 0);
+        }
+
+        var code = $"HS-{DateTime.UtcNow:yyyyMMdd}-{Guid.NewGuid().ToString("N")[..4].ToUpperInvariant()}";
+        var env = new SignEnvelope
+        {
+            Code = code,
+            DocName = docName.Trim(),
+            Content = content,
+            ContentHash = Sha256Hex(content),
+            Status = EnvelopeStatus.Pending
+        };
+        db.SignEnvelopes.Add(env);
+        await db.SaveChangesAsync();
+
+        for (int i = 0; i < signers.Count; i++)
+        {
+            var s = signers[i];
+            db.EnvelopeSigners.Add(new EnvelopeSigner
+            {
+                EnvelopeId = env.Id,
+                StepOrder = i + 1,
+                SignerName = s.SignerName.Trim(),
+                SignerEmail = (s.SignerEmail ?? "").Trim(),
+                CertificateId = s.CertificateId,
+                OtpCode = RandomNumberGenerator.GetInt32(100000, 999999).ToString(),
+                Status = i == 0 ? SignerStatus.Pending : SignerStatus.Waiting
+            });
+        }
+        await db.SaveChangesAsync();
+        return (true, "Đã tạo hồ sơ trình ký.", env.Id);
+    }
+
+    public async Task<(bool ok, string msg)> SignEnvelopeStepAsync(int envelopeId, int signerId, string otp)
+    {
+        var env = await db.SignEnvelopes.Include(e => e.Signers.OrderBy(s => s.StepOrder)).FirstOrDefaultAsync(e => e.Id == envelopeId);
+        if (env == null) return (false, "Không tìm thấy hồ sơ.");
+        if (env.Status != EnvelopeStatus.Pending) return (false, "Hồ sơ không ở trạng thái chờ ký.");
+        var signer = env.Signers.FirstOrDefault(s => s.Id == signerId);
+        if (signer == null) return (false, "Không tìm thấy người ký.");
+        if (signer.Status != SignerStatus.Pending) return (false, "Chưa đến lượt ký hoặc đã xử lý.");
+        if (!string.Equals(signer.OtpCode, (otp ?? "").Trim(), StringComparison.Ordinal))
+            return (false, "Mã OTP xác thực không đúng.");
+
+        var signRes = await SignAsync(signer.CertificateId, env.DocName, env.Content);
+        if (!signRes.ok) return (false, signRes.msg);
+
+        signer.Status = SignerStatus.Signed;
+        signer.Signature = signRes.signature;
+        signer.SignedAt = DateTime.UtcNow;
+
+        var next = env.Signers.Where(s => s.StepOrder > signer.StepOrder && s.Status == SignerStatus.Waiting)
+            .OrderBy(s => s.StepOrder).FirstOrDefault();
+        if (next != null)
+        {
+            next.Status = SignerStatus.Pending;
+        }
+        else
+        {
+            env.Status = EnvelopeStatus.Completed;
+            env.CompletedAt = DateTime.UtcNow;
+        }
+        await db.SaveChangesAsync();
+        return (true, next != null ? $"Đã ký bước {signer.StepOrder}, chuyển sang {next.SignerName}." : "Đã hoàn tất toàn bộ chữ ký trên hồ sơ.");
+    }
+
+    public async Task<(bool ok, string msg)> RejectEnvelopeStepAsync(int envelopeId, int signerId, string? reason)
+    {
+        var env = await db.SignEnvelopes.Include(e => e.Signers).FirstOrDefaultAsync(e => e.Id == envelopeId);
+        if (env == null) return (false, "Không tìm thấy hồ sơ.");
+        if (env.Status != EnvelopeStatus.Pending) return (false, "Hồ sơ không ở trạng thái chờ ký.");
+        var signer = env.Signers.FirstOrDefault(s => s.Id == signerId);
+        if (signer == null || signer.Status != SignerStatus.Pending) return (false, "Người ký không hợp lệ.");
+        signer.Status = SignerStatus.Rejected;
+        signer.RejectReason = string.IsNullOrWhiteSpace(reason) ? "Từ chối ký" : reason.Trim();
+        env.Status = EnvelopeStatus.Rejected;
+        await db.SaveChangesAsync();
+        return (true, "Đã từ chối hồ sơ trình ký.");
     }
 
     public Task<List<SignLog>> SignLogsAsync(int? certId)

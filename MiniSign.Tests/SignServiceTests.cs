@@ -92,4 +92,43 @@ public class SignServiceTests
             Assert.Single(logs);
         }
     }
+
+    [Fact]
+    public async Task Envelope_MultiSignerRouting_And_OtpEnforcement()
+    {
+        var (db, svc, conn) = NewSvc(); using (conn)
+        {
+            var (_, _, c1) = await svc.CreateCertAsync("Giám đốc A", 3);
+            var (_, _, c2) = await svc.CreateCertAsync("Kế toán B", 3);
+            var (ok, _, envId) = await svc.CreateEnvelopeAsync("HopDong.pdf", "Điều khoản hợp đồng", new()
+            {
+                new("Ông A", "a@cty.vn", c1),
+                new("Bà B", "b@cty.vn", c2)
+            });
+            Assert.True(ok);
+            var env = await svc.GetEnvelopeAsync(envId);
+            var s1 = env!.Signers.First(s => s.StepOrder == 1);
+            var s2 = env.Signers.First(s => s.StepOrder == 2);
+
+            // Bước 2 chưa đến lượt -> bị chặn
+            var (earlyOk, _) = await svc.SignEnvelopeStepAsync(envId, s2.Id, s2.OtpCode);
+            Assert.False(earlyOk);
+
+            // Sai OTP -> bị chặn
+            var (badOtp, _) = await svc.SignEnvelopeStepAsync(envId, s1.Id, "000000");
+            Assert.False(badOtp);
+
+            // Bước 1 ký đúng OTP -> chuyển sang bước 2
+            var (step1Ok, _) = await svc.SignEnvelopeStepAsync(envId, s1.Id, s1.OtpCode);
+            Assert.True(step1Ok);
+
+            // Bước 2 ký đúng OTP -> hoàn tất hồ sơ
+            var (step2Ok, _) = await svc.SignEnvelopeStepAsync(envId, s2.Id, s2.OtpCode);
+            Assert.True(step2Ok);
+
+            var done = await svc.GetEnvelopeAsync(envId);
+            Assert.Equal(EnvelopeStatus.Completed, done!.Status);
+            Assert.NotNull(done.CompletedAt);
+        }
+    }
 }
