@@ -433,9 +433,24 @@ function EnvelopeDetailDrawer({ id, onClose, onChanged }) {
 
   const activeSigner = e.signers.find(s => s.status === 1)
 
-  const doSign = async () => {
+  const doSendOtp = async () => {
     try {
-      const r = await api.signEnvelopeStep(e.id, activeSigner.id, otp || activeSigner.otpCode)
+      const r = await api.sendEnvelopeOtp(e.id, activeSigner.id)
+      const dest = r.data.maskedEmail ? ` (${r.data.maskedEmail})` : ''
+      const otpHint = r.data.otp ? ` Mã OTP: ${r.data.otp}` : ''
+      setMsg({ ok: true, text: `${r.data.msg}${dest}.${otpHint}` })
+      await load()
+    } catch (err) { setMsg({ ok: false, text: err.message }) }
+  }
+
+  const doSign = async () => {
+    const code = otp.trim()
+    if (!code) {
+      setMsg({ ok: false, text: 'Vui lòng nhập mã OTP đã nhận để xác thực ký số.' })
+      return
+    }
+    try {
+      const r = await api.signEnvelopeStep(e.id, activeSigner.id, code)
       setMsg({ ok: true, text: r.data.msg })
       setOtp('')
       await load(); onChanged()
@@ -477,11 +492,17 @@ function EnvelopeDetailDrawer({ id, onClose, onChanged }) {
         <div className="card" style={{ background: '#eef2ff', borderColor: '#c7d2fe' }}>
           <div className="section-h" style={{ marginTop: 0 }}>Lượt ký hiện tại: Bước {activeSigner.stepOrder} — {activeSigner.signerName}</div>
           <div className="muted" style={{ marginBottom: 8 }}>Chứng thư sử dụng: <strong>{activeSigner.certSubject}</strong> (<span className="mono">{activeSigner.certSerial}</span>)</div>
-          <div className="muted" style={{ marginBottom: 10 }}>Mã OTP xác thực phiên: <span className="badge primary mono">{activeSigner.otpCode}</span></div>
+          <div className="muted" style={{ marginBottom: 10 }}>
+            Trạng thái OTP:{' '}
+            {activeSigner.hasActiveOtp
+              ? <span className="badge success">Đang hiệu lực{activeSigner.otpExpiresAt ? ` đến ${fmtDateTime(activeSigner.otpExpiresAt)}` : ''}</span>
+              : <span className="badge warning">Chưa cấp / Đã hết hạn</span>}
+          </div>
           <div className="row" style={{ alignItems: 'flex-end' }}>
             <Field label="Nhập mã OTP xác nhận ký số">
-              <input placeholder={activeSigner.otpCode} value={otp} onChange={ev => setOtp(ev.target.value)} />
+              <input placeholder="Nhập mã OTP 6 chữ số" value={otp} onChange={ev => setOtp(ev.target.value)} />
             </Field>
+            <button type="button" className="btn ghost sm" onClick={doSendOtp}>Gửi mã OTP</button>
             <button type="button" className="btn sm" onClick={doSign}><Icon name="pen" size={14} /> Ký xác thực OTP</button>
             <button type="button" className="btn danger sm" onClick={doReject}>Từ chối</button>
           </div>

@@ -74,6 +74,7 @@ public class EnvelopeSigner : IOrgOwned
     public int CertificateId { get; set; }
     public Certificate? Certificate { get; set; }
     public string OtpCode { get; set; } = "";
+    public DateTime? OtpExpiresAt { get; set; }
     public SignerStatus Status { get; set; } = SignerStatus.Waiting;
     public string? Signature { get; set; }
     public DateTime? SignedAt { get; set; }

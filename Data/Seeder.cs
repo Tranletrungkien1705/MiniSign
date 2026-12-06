@@ -68,7 +68,7 @@ public static class Seeder
                 {
                     EnvelopeId = env.Id, StepOrder = 2, SignerName = "Trần Thị Thu Hà",
                     SignerEmail = "ha.ttt@dongdo.vn", CertificateId = cert2.Id,
-                    OtpCode = "654321", Status = SignerStatus.Pending
+                    OtpCode = "654321", OtpExpiresAt = DateTime.UtcNow.AddMinutes(30), Status = SignerStatus.Pending
                 }
             );
             db.SignLogs.Add(new SignLog { CertificateId = cert.Id, DocName = env.DocName, Hash = envHash, Signature = envSig1, ContentLength = Encoding.UTF8.GetByteCount(envText) });
@@ -83,7 +83,8 @@ public static class Seeder
         {
             "CREATE TABLE IF NOT EXISTS \"SignEnvelopes\" (\"Id\" INTEGER NOT NULL CONSTRAINT \"PK_SignEnvelopes\" PRIMARY KEY AUTOINCREMENT, \"OrgId\" TEXT NOT NULL, \"Code\" TEXT NOT NULL, \"DocName\" TEXT NOT NULL, \"Content\" TEXT NOT NULL, \"ContentHash\" TEXT NOT NULL, \"Status\" INTEGER NOT NULL, \"CreatedAt\" TEXT NOT NULL, \"CompletedAt\" TEXT NULL)",
             "CREATE UNIQUE INDEX IF NOT EXISTS \"IX_SignEnvelopes_OrgId_Code\" ON \"SignEnvelopes\" (\"OrgId\", \"Code\")",
-            "CREATE TABLE IF NOT EXISTS \"EnvelopeSigners\" (\"Id\" INTEGER NOT NULL CONSTRAINT \"PK_EnvelopeSigners\" PRIMARY KEY AUTOINCREMENT, \"OrgId\" TEXT NOT NULL, \"EnvelopeId\" INTEGER NOT NULL, \"StepOrder\" INTEGER NOT NULL, \"SignerName\" TEXT NOT NULL, \"SignerEmail\" TEXT NOT NULL, \"CertificateId\" INTEGER NOT NULL, \"OtpCode\" TEXT NOT NULL, \"Status\" INTEGER NOT NULL, \"Signature\" TEXT NULL, \"SignedAt\" TEXT NULL, \"RejectReason\" TEXT NULL)",
+            "CREATE TABLE IF NOT EXISTS \"EnvelopeSigners\" (\"Id\" INTEGER NOT NULL CONSTRAINT \"PK_EnvelopeSigners\" PRIMARY KEY AUTOINCREMENT, \"OrgId\" TEXT NOT NULL, \"EnvelopeId\" INTEGER NOT NULL, \"StepOrder\" INTEGER NOT NULL, \"SignerName\" TEXT NOT NULL, \"SignerEmail\" TEXT NOT NULL, \"CertificateId\" INTEGER NOT NULL, \"OtpCode\" TEXT NOT NULL, \"OtpExpiresAt\" TEXT NULL, \"Status\" INTEGER NOT NULL, \"Signature\" TEXT NULL, \"SignedAt\" TEXT NULL, \"RejectReason\" TEXT NULL)",
+            "ALTER TABLE \"EnvelopeSigners\" ADD COLUMN \"OtpExpiresAt\" TEXT NULL",
             "CREATE INDEX IF NOT EXISTS \"IX_EnvelopeSigners_EnvelopeId_StepOrder\" ON \"EnvelopeSigners\" (\"EnvelopeId\", \"StepOrder\")"
         };
         foreach (var s in sql)
@@ -103,7 +104,8 @@ public static class Seeder
             "CREATE UNIQUE INDEX IF NOT EXISTS \"IX_Orgs_ApiKey\" ON minisign.\"Orgs\" (\"ApiKey\")",
             $"CREATE TABLE IF NOT EXISTS minisign.\"SignEnvelopes\" (\"Id\" serial PRIMARY KEY, \"OrgId\" uuid NOT NULL DEFAULT '{def}', \"Code\" text NOT NULL DEFAULT '', \"DocName\" text NOT NULL DEFAULT '', \"Content\" text NOT NULL DEFAULT '', \"ContentHash\" text NOT NULL DEFAULT '', \"Status\" integer NOT NULL DEFAULT 1, \"CreatedAt\" timestamp NOT NULL DEFAULT now(), \"CompletedAt\" timestamp NULL)",
             "CREATE UNIQUE INDEX IF NOT EXISTS \"IX_SignEnvelopes_OrgId_Code\" ON minisign.\"SignEnvelopes\" (\"OrgId\", \"Code\")",
-            $"CREATE TABLE IF NOT EXISTS minisign.\"EnvelopeSigners\" (\"Id\" serial PRIMARY KEY, \"OrgId\" uuid NOT NULL DEFAULT '{def}', \"EnvelopeId\" integer NOT NULL, \"StepOrder\" integer NOT NULL, \"SignerName\" text NOT NULL DEFAULT '', \"SignerEmail\" text NOT NULL DEFAULT '', \"CertificateId\" integer NOT NULL, \"OtpCode\" text NOT NULL DEFAULT '', \"Status\" integer NOT NULL DEFAULT 0, \"Signature\" text NULL, \"SignedAt\" timestamp NULL, \"RejectReason\" text NULL)",
+            $"CREATE TABLE IF NOT EXISTS minisign.\"EnvelopeSigners\" (\"Id\" serial PRIMARY KEY, \"OrgId\" uuid NOT NULL DEFAULT '{def}', \"EnvelopeId\" integer NOT NULL, \"StepOrder\" integer NOT NULL, \"SignerName\" text NOT NULL DEFAULT '', \"SignerEmail\" text NOT NULL DEFAULT '', \"CertificateId\" integer NOT NULL, \"OtpCode\" text NOT NULL DEFAULT '', \"OtpExpiresAt\" timestamp NULL, \"Status\" integer NOT NULL DEFAULT 0, \"Signature\" text NULL, \"SignedAt\" timestamp NULL, \"RejectReason\" text NULL)",
+            "ALTER TABLE minisign.\"EnvelopeSigners\" ADD COLUMN IF NOT EXISTS \"OtpExpiresAt\" timestamp NULL",
             "CREATE INDEX IF NOT EXISTS \"IX_EnvelopeSigners_EnvelopeId_StepOrder\" ON minisign.\"EnvelopeSigners\" (\"EnvelopeId\", \"StepOrder\")"
         };
         foreach (var t in tables) sql.Add($"ALTER TABLE minisign.\"{t}\" ADD COLUMN IF NOT EXISTS \"OrgId\" uuid NOT NULL DEFAULT '{def}'");

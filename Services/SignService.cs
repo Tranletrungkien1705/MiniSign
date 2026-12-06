@@ -24,6 +24,7 @@ public interface ISignService
     Task<List<SignEnvelope>> EnvelopesAsync();
     Task<SignEnvelope?> GetEnvelopeAsync(int id);
     Task<(bool ok, string msg, int id)> CreateEnvelopeAsync(string docName, string content, List<CreateSignerInput> signers);
+    Task<(bool ok, string msg, string? otp, DateTime? expiresAt, string? maskedEmail)> SendSignerOtpAsync(int envelopeId, int signerId);
     Task<(bool ok, string msg)> SignEnvelopeStepAsync(int envelopeId, int signerId, string otp);
     Task<(bool ok, string msg)> RejectEnvelopeStepAsync(int envelopeId, int signerId, string? reason);
     Task<SignDash> DashboardAsync();
@@ -144,11 +145,39 @@ public class SignService(AppDbContext db) : ISignService
                 SignerEmail = (s.SignerEmail ?? "").Trim(),
                 CertificateId = s.CertificateId,
                 OtpCode = RandomNumberGenerator.GetInt32(100000, 999999).ToString(),
+                OtpExpiresAt = DateTime.UtcNow.AddMinutes(15),
                 Status = i == 0 ? SignerStatus.Pending : SignerStatus.Waiting
             });
         }
         await db.SaveChangesAsync();
         return (true, "Đã tạo hồ sơ trình ký.", env.Id);
+    }
+
+    public async Task<(bool ok, string msg, string? otp, DateTime? expiresAt, string? maskedEmail)> SendSignerOtpAsync(int envelopeId, int signerId)
+    {
+        var env = await db.SignEnvelopes.Include(e => e.Signers).FirstOrDefaultAsync(e => e.Id == envelopeId);
+        if (env == null) return (false, "Không tìm thấy hồ sơ.", null, null, null);
+        if (env.Status != EnvelopeStatus.Pending) return (false, "Hồ sơ không ở trạng thái chờ ký.", null, null, null);
+        var signer = env.Signers.FirstOrDefault(s => s.Id == signerId);
+        if (signer == null) return (false, "Không tìm thấy người ký.", null, null, null);
+        if (signer.Status != SignerStatus.Pending) return (false, "Chưa đến lượt ký hoặc đã xử lý.", null, null, null);
+
+        var otp = RandomNumberGenerator.GetInt32(100000, 999999).ToString();
+        signer.OtpCode = otp;
+        signer.OtpExpiresAt = DateTime.UtcNow.AddMinutes(15);
+        await db.SaveChangesAsync();
+
+        var masked = MaskEmail(signer.SignerEmail);
+        return (true, $"Đã cấp mã OTP xác thực mới (hiệu lực 15 phút) cho {signer.SignerName}.", otp, signer.OtpExpiresAt, masked);
+    }
+
+    private static string MaskEmail(string? email)
+    {
+        if (string.IsNullOrWhiteSpace(email) || !email.Contains('@')) return email ?? "";
+        var parts = email.Split('@', 2);
+        var local = parts[0];
+        var prefix = local.Length == 0 ? "***" : local[..1] + "***";
+        return $"{prefix}@{parts[1]}";
     }
 
     public async Task<(bool ok, string msg)> SignEnvelopeStepAsync(int envelopeId, int signerId, string otp)
@@ -159,6 +188,10 @@ public class SignService(AppDbContext db) : ISignService
         var signer = env.Signers.FirstOrDefault(s => s.Id == signerId);
         if (signer == null) return (false, "Không tìm thấy người ký.");
         if (signer.Status != SignerStatus.Pending) return (false, "Chưa đến lượt ký hoặc đã xử lý.");
+        if (string.IsNullOrEmpty(signer.OtpCode))
+            return (false, "Chưa có mã OTP hiệu lực. Vui lòng gửi mã OTP mới.");
+        if (signer.OtpExpiresAt.HasValue && signer.OtpExpiresAt.Value < DateTime.UtcNow)
+            return (false, "Mã OTP đã hết hạn. Vui lòng gửi lại mã mới.");
         if (!string.Equals(signer.OtpCode, (otp ?? "").Trim(), StringComparison.Ordinal))
             return (false, "Mã OTP xác thực không đúng.");
 
@@ -168,12 +201,15 @@ public class SignService(AppDbContext db) : ISignService
         signer.Status = SignerStatus.Signed;
         signer.Signature = signRes.signature;
         signer.SignedAt = DateTime.UtcNow;
+        signer.OtpCode = "";
+        signer.OtpExpiresAt = null;
 
         var next = env.Signers.Where(s => s.StepOrder > signer.StepOrder && s.Status == SignerStatus.Waiting)
             .OrderBy(s => s.StepOrder).FirstOrDefault();
         if (next != null)
         {
             next.Status = SignerStatus.Pending;
+            next.OtpExpiresAt = DateTime.UtcNow.AddMinutes(15);
         }
         else
         {

@@ -25,6 +25,7 @@ export const api = {
   envelopes: () => req('/envelopes'),
   envelope: (id) => req(`/envelopes/${id}`),
   createEnvelope: (b) => req('/envelopes', { method: 'POST', body: b }),
+  sendEnvelopeOtp: (id, signerId) => req(`/envelopes/${id}/signers/${signerId}/send-otp`, { method: 'POST' }),
   signEnvelopeStep: (id, signerId, otp) => req(`/envelopes/${id}/signers/${signerId}/sign`, { method: 'POST', body: { otp } }),
   rejectEnvelopeStep: (id, signerId, reason) => req(`/envelopes/${id}/signers/${signerId}/reject`, { method: 'POST', body: { reason } })
 }

@@ -91,6 +91,13 @@ public class ApiV1Controller(ISignService svc, ICache cache, ITenantContext tena
         return ok ? Ok(new { id, msg }) : BadRequest(new { error = msg });
     }
 
+    [HttpPost("envelopes/{id:int}/signers/{signerId:int}/send-otp")]
+    public async Task<IActionResult> SendEnvelopeOtp(int id, int signerId)
+    {
+        var (ok, msg, otp, expiresAt, maskedEmail) = await svc.SendSignerOtpAsync(id, signerId);
+        return ok ? Ok(new { ok, msg, otp, otpExpiresAt = expiresAt, maskedEmail }) : BadRequest(new { ok, error = msg });
+    }
+
     [HttpPost("envelopes/{id:int}/signers/{signerId:int}/sign")]
     public async Task<IActionResult> SignEnvelopeStep(int id, int signerId, [FromBody] OtpReq r)
     {
@@ -115,7 +122,9 @@ public class ApiV1Controller(ISignService svc, ICache cache, ITenantContext tena
         {
             s.Id, s.StepOrder, s.SignerName, s.SignerEmail, s.CertificateId,
             certSubject = s.Certificate?.Subject, certSerial = s.Certificate?.Serial,
-            s.OtpCode, status = (int)s.Status, statusText = Ui.Signer(s.Status).text, statusCss = Ui.Signer(s.Status).css,
+            hasActiveOtp = !string.IsNullOrEmpty(s.OtpCode) && (!s.OtpExpiresAt.HasValue || s.OtpExpiresAt.Value > DateTime.UtcNow),
+            otpExpiresAt = s.OtpExpiresAt,
+            status = (int)s.Status, statusText = Ui.Signer(s.Status).text, statusCss = Ui.Signer(s.Status).css,
             s.Signature, s.SignedAt, s.RejectReason
         })
     };

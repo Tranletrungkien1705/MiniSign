@@ -1,5 +1,8 @@
+using System.Text.Json;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using MiniSign.Controllers;
 using MiniSign.Data;
 using MiniSign.Models;
 using MiniSign.Services;
@@ -129,6 +132,84 @@ public class SignServiceTests
             var done = await svc.GetEnvelopeAsync(envId);
             Assert.Equal(EnvelopeStatus.Completed, done!.Status);
             Assert.NotNull(done.CompletedAt);
+        }
+    }
+
+    private sealed class NoopCache : ICache
+    {
+        public bool Enabled => false;
+        public Task<T?> GetAsync<T>(string key) => Task.FromResult<T?>(default);
+        public Task SetAsync<T>(string key, T value, TimeSpan ttl) => Task.CompletedTask;
+        public Task RemoveByPrefixAsync(string prefix) => Task.CompletedTask;
+    }
+
+    [Fact]
+    public async Task ApiV1_GetEnvelopes_DoesNotExposePlaintextOtpCode()
+    {
+        var (_, svc, conn) = NewSvc();
+        using (conn)
+        {
+            var (_, _, c1) = await svc.CreateCertAsync("Giám đốc A", 3);
+            var (_, _, c2) = await svc.CreateCertAsync("Kế toán B", 3);
+            var (ok, _, envId) = await svc.CreateEnvelopeAsync("HopDong_BaoMat.pdf", "Nội dung cần ký", new()
+            {
+                new("Ông A", "a@cty.vn", c1),
+                new("Bà B", "b@cty.vn", c2)
+            });
+            Assert.True(ok);
+
+            var env = await svc.GetEnvelopeAsync(envId);
+            var s1 = env!.Signers.First(s => s.StepOrder == 1);
+            var s2 = env.Signers.First(s => s.StepOrder == 2);
+            var otp1 = s1.OtpCode;
+            var otp2 = s2.OtpCode;
+            Assert.False(string.IsNullOrEmpty(otp1));
+
+            var ctrl = new ApiV1Controller(svc, new NoopCache(), new TenantContext { OrgId = TenantContext.DefaultOrgId });
+
+            var listRes = Assert.IsType<OkObjectResult>(await ctrl.Envelopes());
+            var listJson = JsonSerializer.Serialize(listRes.Value);
+            Assert.DoesNotContain("otpCode", listJson, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain(otp1, listJson, StringComparison.Ordinal);
+            Assert.DoesNotContain(otp2, listJson, StringComparison.Ordinal);
+            Assert.Contains("hasActiveOtp", listJson, StringComparison.Ordinal);
+            Assert.Contains("otpExpiresAt", listJson, StringComparison.Ordinal);
+
+            var detailRes = Assert.IsType<OkObjectResult>(await ctrl.Envelope(envId));
+            var detailJson = JsonSerializer.Serialize(detailRes.Value);
+            Assert.DoesNotContain("otpCode", detailJson, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain(otp1, detailJson, StringComparison.Ordinal);
+            Assert.DoesNotContain(otp2, detailJson, StringComparison.Ordinal);
+            Assert.Contains("hasActiveOtp", detailJson, StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
+    public async Task SendSignerOtp_RotatesOtp_And_InvalidatesPreviousOtp()
+    {
+        var (_, svc, conn) = NewSvc();
+        using (conn)
+        {
+            var (_, _, c1) = await svc.CreateCertAsync("Giám đốc A", 3);
+            var (_, _, envId) = await svc.CreateEnvelopeAsync("Doc.pdf", "Content", new() { new("Ông A", "a@cty.vn", c1) });
+            var env = await svc.GetEnvelopeAsync(envId);
+            var s1 = env!.Signers.First();
+            var oldOtp = s1.OtpCode;
+
+            var (ok, _, newOtp, expiresAt, masked) = await svc.SendSignerOtpAsync(envId, s1.Id);
+            Assert.True(ok);
+            Assert.False(string.IsNullOrEmpty(newOtp));
+            Assert.NotNull(expiresAt);
+            Assert.Equal("a***@cty.vn", masked);
+
+            if (oldOtp != newOtp)
+            {
+                var (oldFail, _) = await svc.SignEnvelopeStepAsync(envId, s1.Id, oldOtp);
+                Assert.False(oldFail);
+            }
+
+            var (newOk, _) = await svc.SignEnvelopeStepAsync(envId, s1.Id, newOtp!);
+            Assert.True(newOk);
         }
     }
 }
