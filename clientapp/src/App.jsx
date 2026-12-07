@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react'
 import { Routes, Route, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
-import { api, fmtDate, fmtDateTime } from './api'
+import { api, exportUrls, fmtDate, fmtDateTime } from './api'
 
 const Icon = ({ name, size = 16 }) => {
   const p = { width: size, height: size, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 2, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true }
@@ -17,6 +17,8 @@ const Icon = ({ name, size = 16 }) => {
     case 'ext': return <svg {...p}><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" /><polyline points="15 3 21 3 21 9" /><line x1="10" y1="14" x2="21" y2="3" /></svg>
     case 'plus': return <svg {...p}><line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" /></svg>
     case 'close': return <svg {...p}><line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" /></svg>
+    case 'excel': return <svg {...p}><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" /><polyline points="14 2 14 8 20 8" /><path d="M8 13h8" /><path d="M8 17h8" /><path d="M10 9v8" /></svg>
+    case 'printer': return <svg {...p}><polyline points="6 9 6 2 18 2 18 9" /><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2" /><rect x="6" y="14" width="12" height="8" /></svg>
     default: return <svg {...p}><circle cx="12" cy="12" r="9" /></svg>
   }
 }
@@ -198,6 +200,8 @@ function Layout() {
               <strong>{activeSub?.label}</strong>
             </div>
             <div className="row" style={{ gap: 8 }}>
+              <a className="btn ghost sm" href={exportUrls.excel} download="minisign-bao-cao-ky-so.xlsx"><Icon name="excel" size={14} /> Xuất Excel (.xlsx)</a>
+              <a className="btn ghost sm" href={exportUrls.pdf} target="_blank" rel="noopener noreferrer"><Icon name="printer" size={14} /> In / Tải PDF</a>
               <button type="button" className="btn ghost sm" onClick={() => nav('/verify')}><Icon name="shield" size={14} /> Xác thực chữ ký</button>
               <button type="button" className="btn sm" onClick={() => nav('/envelopes')}><Icon name="plus" size={14} /> Trình ký mới</button>
             </div>
@@ -335,7 +339,14 @@ function Dashboard() {
                   <td>{e.signers.filter(s => s.status === 2).length}/{e.signers.length} đã ký</td>
                   <td><Badge text={e.statusText} css={e.statusCss} /></td>
                   <td className="muted tnum">{fmtDateTime(e.createdAt)}</td>
-                  <td className="right"><span className="row-arrow">›</span></td>
+                  <td className="right">
+                    <div className="row" style={{ justifyContent: 'flex-end', gap: 8, flexWrap: 'nowrap' }}>
+                      <a className="btn ghost xs" href={exportUrls.envelopeCertificate(e.id)} target="_blank" rel="noopener noreferrer" onClick={ev => ev.stopPropagation()} title="Tải / In Chứng nhận Ký số (PDF)">
+                        <Icon name="printer" size={12} /> Chứng nhận Ký số
+                      </a>
+                      <span className="row-arrow">›</span>
+                    </div>
+                  </td>
                 </tr>
               ))}
               {envs.length === 0 && <tr><td colSpan={6} className="muted">Chưa có hồ sơ trình ký.</td></tr>}
@@ -392,7 +403,11 @@ function Envelopes() {
       <div className="card">
         <div className="card-header">
           <h1 className="card-title">Hồ sơ trình ký đa bước (Multi-Signer Routing)</h1>
-          <button type="button" className="btn sm" onClick={() => setShowCreate(true)}><Icon name="plus" size={14} /> Tạo hồ sơ trình ký</button>
+          <div className="row" style={{ gap: 8 }}>
+            <a className="btn ghost sm" href={exportUrls.excel} download="minisign-bao-cao-ky-so.xlsx"><Icon name="excel" size={14} /> Xuất Excel (.xlsx)</a>
+            <a className="btn ghost sm" href={exportUrls.pdf} target="_blank" rel="noopener noreferrer"><Icon name="printer" size={14} /> In / Tải PDF</a>
+            <button type="button" className="btn sm" onClick={() => setShowCreate(true)}><Icon name="plus" size={14} /> Tạo hồ sơ trình ký</button>
+          </div>
         </div>
         <div className="table-wrap">
           <table>
@@ -406,7 +421,14 @@ function Envelopes() {
                   <td className="tnum">{e.signers.filter(s => s.status === 2).length}/{e.signers.length} người ký</td>
                   <td><Badge text={e.statusText} css={e.statusCss} /></td>
                   <td className="muted tnum">{fmtDateTime(e.createdAt)}</td>
-                  <td className="right"><span className="row-arrow">›</span></td>
+                  <td className="right">
+                    <div className="row" style={{ justifyContent: 'flex-end', gap: 8, flexWrap: 'nowrap' }}>
+                      <a className="btn ghost xs" href={exportUrls.envelopeCertificate(e.id)} target="_blank" rel="noopener noreferrer" onClick={ev => ev.stopPropagation()} title="Tải / In Chứng nhận Ký số (PDF)">
+                        <Icon name="printer" size={12} /> Chứng nhận Ký số
+                      </a>
+                      <span className="row-arrow">›</span>
+                    </div>
+                  </td>
                 </tr>
               ))}
               {rows.length === 0 && <tr><td colSpan={7} className="muted" style={{ padding: 20 }}>Chưa có hồ sơ trình ký.</td></tr>}
@@ -466,7 +488,15 @@ function EnvelopeDetailDrawer({ id, onClose, onChanged }) {
   }
 
   return (
-    <Drawer title={`Hồ sơ ${e.code}`} subtitle={e.docName} badge={<Badge text={e.statusText} css={e.statusCss} />} onClose={onClose}>
+    <Drawer title={`Hồ sơ ${e.code}`} subtitle={e.docName} badge={<Badge text={e.statusText} css={e.statusCss} />} onClose={onClose}
+      footer={
+        <>
+          <span className="muted">Chứng nhận kiểm toán chữ ký điện tử (PDF)</span>
+          <a className="btn ghost sm" href={exportUrls.envelopeCertificate(e.id)} target="_blank" rel="noopener noreferrer">
+            <Icon name="printer" size={14} /> Chứng nhận Ký số (PDF)
+          </a>
+        </>
+      }>
       <Flash msg={msg} />
 
       <div className="stepper">

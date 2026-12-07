@@ -30,5 +30,11 @@ export const api = {
   rejectEnvelopeStep: (id, signerId, reason) => req(`/envelopes/${id}/signers/${signerId}/reject`, { method: 'POST', body: { reason } })
 }
 
+export const exportUrls = {
+  excel: `${base}/export/sign.xlsx`,
+  pdf: `${base}/export/sign.pdf`,
+  envelopeCertificate: (id) => `${base}/export/envelopes/${id}/certificate.pdf`
+}
+
 export const fmtDate = (s) => s ? new Date(s).toLocaleDateString('vi-VN') : '—'
 export const fmtDateTime = (s) => s ? new Date(s).toLocaleString('vi-VN') : '—'
