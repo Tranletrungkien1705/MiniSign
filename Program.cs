@@ -44,6 +44,7 @@ app.Use(async (ctx, next) =>
     await next();
 });
 
+app.UseDefaultFiles();
 app.UseStaticFiles();
 app.MapGet("/healthz", () => "ok");
 app.MapGet("/api/summary", async (ISignService svc) =>
@@ -94,6 +95,7 @@ app.MapPost("/api/import/certs", async (List<ImportCertDto> rows, ISignService s
 });
 
 app.MapControllerRoute(name: "default", pattern: "{controller=Home}/{action=Index}/{id?}");
+app.MapFallbackToFile("index.html");
 app.Run();
 
 record SignDto(int CertId, string? DocName, string? Content);
