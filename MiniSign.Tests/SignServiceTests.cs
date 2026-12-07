@@ -212,4 +212,23 @@ public class SignServiceTests
             Assert.True(newOk);
         }
     }
+
+    [Fact]
+    public async Task Seeder_IsIdempotent_AndSeedsEnterpriseCertsAndEnvelopes()
+    {
+        var (db, svc, conn) = NewSvc(); using (conn)
+        {
+            await Seeder.SeedAsync(db);
+            await Seeder.SeedAsync(db); // idempotent check
+            Assert.Equal(9, await db.Certificates.CountAsync());
+            Assert.Equal(13, await db.SignEnvelopes.CountAsync());
+            Assert.True(await db.SignLogs.CountAsync() >= 18);
+
+            var env = await db.SignEnvelopes.Include(e => e.Signers).ThenInclude(s => s.Certificate)
+                .FirstAsync(e => e.Code == "HS-2026-DS01");
+            var s1 = env.Signers.First(s => s.StepOrder == 1);
+            var verify = await svc.VerifyAsync(s1.Certificate!.Serial, env.Content, s1.Signature!);
+            Assert.True(verify.valid);
+        }
+    }
 }
