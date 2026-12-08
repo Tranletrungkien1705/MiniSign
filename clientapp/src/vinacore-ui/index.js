@@ -10,3 +10,14 @@ export {
   submitVinaConsent
 } from './components/VinaConsentCheckbox.jsx';
 export { VinaCopilotDrawer } from './components/VinaCopilotDrawer.jsx';
+export { VinaSecureShadowHost } from './components/VinaSecureShadowHost.jsx';
+export {
+  createVinaEdgeClient,
+  secureFetch,
+  handshakeEdgeSession,
+  encryptPayloadWithSession,
+  decryptPayloadWithSession,
+  clearEdgeSessionCache,
+  extractUpstreamPath,
+  isDirectOriginEnvironment
+} from './security/vinaEdgeClient.js';

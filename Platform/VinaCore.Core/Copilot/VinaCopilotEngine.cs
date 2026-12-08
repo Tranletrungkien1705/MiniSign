@@ -6,6 +6,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using VinaCore.Core.Consent;
 using VinaCore.Core.Data;
+using VinaCore.Core.Security;
 
 namespace VinaCore.Core.Copilot;
 
@@ -149,22 +150,36 @@ public sealed class VinaCopilotEngine : IAsyncDisposable
     private readonly VinaCopilotOptions _options;
     private readonly VinaGeminiOpenAiClient _llmClient;
     private readonly VinaConsentStore? _consentStore;
+    private readonly VinaCopilotEthicalGuard _ethicalGuard;
     private readonly SemaphoreSlim _schemaGate = new(1, 1);
-    private readonly ConcurrentDictionary<string, PendingCopilotAction> _pendingActions = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, PendingActionSlot> _pendingActions = new(StringComparer.OrdinalIgnoreCase);
     private bool _schemaReady;
+
+    private sealed class PendingActionSlot
+    {
+        public readonly SemaphoreSlim Gate = new(1, 1);
+        public PendingCopilotAction Action;
+
+        public PendingActionSlot(PendingCopilotAction action)
+        {
+            Action = action;
+        }
+    }
 
     public VinaCopilotEngine(
         string connectionString,
         IEnumerable<IVinaCopilotTool> tools,
         VinaCopilotOptions options,
         VinaGeminiOpenAiClient llmClient,
-        VinaConsentStore? consentStore = null)
+        VinaConsentStore? consentStore = null,
+        VinaCopilotEthicalGuard? ethicalGuard = null)
     {
         _pool = new VinaDbConnectionPool(connectionString);
         _tools = tools.ToList();
         _options = options;
         _llmClient = llmClient;
         _consentStore = consentStore;
+        _ethicalGuard = ethicalGuard ?? new VinaCopilotEthicalGuard(options.RateLimitMaxRequests, options.RateLimitWindowSeconds);
     }
 
     public IReadOnlyList<IVinaCopilotTool> GetAllowedTools(CopilotActorContext actor)
@@ -220,6 +235,54 @@ public sealed class VinaCopilotEngine : IAsyncDisposable
                 SuggestedPrompts: _options.Persona.SuggestedPrompts);
         }
 
+        // 1. High-speed sliding-window rate guard
+        if (!_ethicalGuard.CheckRateLimit(actor))
+        {
+            const string rateMsg = "Vượt quá giới hạn tần suất gửi yêu cầu Copilot. Vui lòng thử lại sau ít phút.";
+            await WriteAuditAsync(
+                actor,
+                prompt,
+                null,
+                "RateGuard",
+                JsonSerializer.Serialize(new { rule = "RATE_LIMIT_EXCEEDED" }),
+                null,
+                "BLOCKED_SECURITY_GUARD",
+                "security-guard",
+                ct);
+            return new CopilotChatResponse(
+                ConversationId: conversationId,
+                BotName: _options.Persona.BotName,
+                ProviderUsed: "security-guard",
+                Reply: rateMsg,
+                BlockedByRbac: true,
+                SuggestedPrompts: _options.Persona.SuggestedPrompts,
+                HttpStatusCode: 429);
+        }
+
+        // 2. High-speed Ethical / Prompt-Injection / SQLi / XSS / Tenant Firewall BEFORE LLM or Router
+        var promptGuard = _ethicalGuard.InspectPrompt(prompt, actor);
+        if (!promptGuard.Allowed)
+        {
+            await WriteAuditAsync(
+                actor,
+                prompt,
+                null,
+                "SecurityGuard",
+                JsonSerializer.Serialize(new { rule = promptGuard.RuleCode, category = promptGuard.Category }),
+                null,
+                "BLOCKED_SECURITY_GUARD",
+                "security-guard",
+                ct);
+            return new CopilotChatResponse(
+                ConversationId: conversationId,
+                BotName: _options.Persona.BotName,
+                ProviderUsed: "security-guard",
+                Reply: promptGuard.Reason ?? "Yêu cầu bị chặn bởi tường lửa bảo mật Copilot.",
+                BlockedByRbac: true,
+                SuggestedPrompts: _options.Persona.SuggestedPrompts,
+                HttpStatusCode: 403);
+        }
+
         await TrySaveHistoryAsync(conversationId, actor, "user", prompt, null, ct);
 
         var allowedTools = GetAllowedTools(actor);
@@ -253,7 +316,8 @@ public sealed class VinaCopilotEngine : IAsyncDisposable
                 ProviderUsed: "rbac",
                 Reply: deniedReply,
                 BlockedByRbac: true,
-                SuggestedPrompts: _options.Persona.SuggestedPrompts);
+                SuggestedPrompts: _options.Persona.SuggestedPrompts,
+                HttpStatusCode: 403);
         }
 
         // Try Gemini/OpenAI first if key configured; otherwise fallback deterministically
@@ -281,7 +345,7 @@ public sealed class VinaCopilotEngine : IAsyncDisposable
                         : "Từ chối thực thi công cụ không hợp lệ theo phân quyền RBAC.";
 
                     await WriteAuditAsync(actor, prompt, llmDecision.ToolName, "Unknown", "{}", null, "BlockedByRbac", providerUsed, ct);
-                    return new CopilotChatResponse(conversationId, _options.Persona.BotName, providerUsed, blockMsg, BlockedByRbac: true);
+                    return new CopilotChatResponse(conversationId, _options.Persona.BotName, providerUsed, blockMsg, BlockedByRbac: true, HttpStatusCode: 403);
                 }
 
                 toolArgs = llmDecision.Arguments;
@@ -315,6 +379,30 @@ public sealed class VinaCopilotEngine : IAsyncDisposable
 
         toolArgs ??= new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
 
+        // 3. Tool parameter firewall (SQLi / XSS / Command Injection / Cross-Tenant OrgId / Actor Spoofing)
+        var argGuard = _ethicalGuard.InspectToolArguments(toolArgs, actor);
+        if (!argGuard.Allowed)
+        {
+            await WriteAuditAsync(
+                actor,
+                prompt,
+                selectedTool.Name,
+                selectedTool.AccessMode.ToString(),
+                JsonSerializer.Serialize(new { rule = argGuard.RuleCode, category = argGuard.Category }),
+                null,
+                "BLOCKED_SECURITY_GUARD",
+                "security-guard",
+                ct);
+            return new CopilotChatResponse(
+                ConversationId: conversationId,
+                BotName: _options.Persona.BotName,
+                ProviderUsed: "security-guard",
+                Reply: argGuard.Reason ?? "Tham số thực thi bị chặn bởi tường lửa bảo mật.",
+                BlockedByRbac: true,
+                SuggestedPrompts: _options.Persona.SuggestedPrompts,
+                HttpStatusCode: 403);
+        }
+
         // Confirm-Before-Write for any Mutating tool
         if (selectedTool.AccessMode == CopilotAccessMode.Mutating)
         {
@@ -336,9 +424,11 @@ public sealed class VinaCopilotEngine : IAsyncDisposable
                 OriginalPrompt: prompt,
                 CreatedAtUtc: now,
                 ExpiresAtUtc: now.Add(_options.PendingActionTtl),
-                Status: PendingActionStatus.Pending);
+                Status: PendingActionStatus.Pending,
+                ActorEmail: actor.Email?.Trim(),
+                ActorTenantId: actor.TenantId?.Trim());
 
-            _pendingActions[actionId] = pending;
+            _pendingActions[actionId] = new PendingActionSlot(pending);
 
             await WriteAuditAsync(
                 actor,
@@ -398,81 +488,136 @@ public sealed class VinaCopilotEngine : IAsyncDisposable
         await EnsureSchemaAsync(ct);
         PurgeExpiredPending();
 
-        if (!_pendingActions.TryGetValue(actionId, out var pending))
+        if (!_pendingActions.TryGetValue(actionId, out var slot))
         {
             return new CopilotChatResponse(
                 ConversationId: actionId,
                 BotName: _options.Persona.BotName,
                 ProviderUsed: "confirm",
-                Reply: $"Không tìm thấy mã xác nhận '{actionId}' hoặc thao tác đã hết hạn.");
+                Reply: $"Không tìm thấy mã xác nhận '{actionId}' hoặc thao tác đã hết hạn.",
+                HttpStatusCode: 404);
         }
 
-        if (!pending.ActorUserId.Equals(actor.UserId, StringComparison.OrdinalIgnoreCase))
+        await slot.Gate.WaitAsync(ct);
+        try
         {
-            await WriteAuditAsync(actor, pending.OriginalPrompt, pending.ToolName, "Mutating", "{}", actionId, "BlockedByOwnerMismatch", "confirm", ct);
-            return new CopilotChatResponse(
-                ConversationId: actionId,
-                BotName: _options.Persona.BotName,
-                ProviderUsed: "rbac",
-                Reply: "Chỉ người khởi tạo thao tác mới được phép xác nhận thực thi.",
-                BlockedByRbac: true);
-        }
+            var pending = slot.Action;
 
-        if (pending.Status != PendingActionStatus.Pending)
-        {
+            var userIdMatches = pending.ActorUserId.Equals(actor.UserId, StringComparison.OrdinalIgnoreCase);
+            var emailMismatch = (!string.IsNullOrWhiteSpace(pending.ActorEmail) || !string.IsNullOrWhiteSpace(actor.Email)) &&
+                                !string.Equals(pending.ActorEmail?.Trim(), actor.Email?.Trim(), StringComparison.OrdinalIgnoreCase);
+            var tenantMismatch = (!string.IsNullOrWhiteSpace(pending.ActorTenantId) || !string.IsNullOrWhiteSpace(actor.TenantId)) &&
+                                 !string.Equals(pending.ActorTenantId?.Trim(), actor.TenantId?.Trim(), StringComparison.OrdinalIgnoreCase);
+
+            if (!userIdMatches || emailMismatch || tenantMismatch)
+            {
+                await WriteAuditAsync(
+                    actor,
+                    pending.OriginalPrompt,
+                    pending.ToolName,
+                    "Mutating",
+                    JsonSerializer.Serialize(new { rule = "CONFIRM_OWNER_MISMATCH", actionId }),
+                    actionId,
+                    "BLOCKED_SECURITY_GUARD",
+                    "security-guard",
+                    ct);
+                return new CopilotChatResponse(
+                    ConversationId: actionId,
+                    BotName: _options.Persona.BotName,
+                    ProviderUsed: "security-guard",
+                    Reply: "Chỉ người khởi tạo thao tác (khớp UserId, Email & TenantId) mới được phép xác nhận thực thi.",
+                    BlockedByRbac: true,
+                    HttpStatusCode: 403);
+            }
+
+            if (pending.Status != PendingActionStatus.Pending)
+            {
+                await WriteAuditAsync(
+                    actor,
+                    pending.OriginalPrompt,
+                    pending.ToolName,
+                    "Mutating",
+                    JsonSerializer.Serialize(new { rule = "CONFIRM_REPLAY_BLOCKED", status = pending.Status.ToString(), actionId }),
+                    actionId,
+                    "BLOCKED_SECURITY_GUARD",
+                    "security-guard",
+                    ct);
+                return new CopilotChatResponse(
+                    ConversationId: actionId,
+                    BotName: _options.Persona.BotName,
+                    ProviderUsed: "confirm",
+                    Reply: $"Thao tác '{actionId}' đã ở trạng thái {pending.Status}, không thể thực thi lại.",
+                    HttpStatusCode: 409);
+            }
+
+            if (DateTimeOffset.UtcNow > pending.ExpiresAtUtc)
+            {
+                slot.Action = pending with { Status = PendingActionStatus.Expired };
+                return new CopilotChatResponse(
+                    ConversationId: actionId,
+                    BotName: _options.Persona.BotName,
+                    ProviderUsed: "confirm",
+                    Reply: $"Thao tác '{actionId}' đã quá hạn 15 phút. Vui lòng yêu cầu lại.",
+                    HttpStatusCode: 404);
+            }
+
+            var allowed = GetAllowedTools(actor);
+            var tool = allowed.FirstOrDefault(t => t.Name.Equals(pending.ToolName, StringComparison.OrdinalIgnoreCase));
+            if (tool is null)
+            {
+                await WriteAuditAsync(actor, pending.OriginalPrompt, pending.ToolName, "Mutating", "{}", actionId, "BlockedByRbac", "confirm", ct);
+                return new CopilotChatResponse(
+                    ConversationId: actionId,
+                    BotName: _options.Persona.BotName,
+                    ProviderUsed: "rbac",
+                    Reply: "Từ chối phân quyền (RBAC): Vai trò hiện tại không còn quyền thực thi lệnh này.",
+                    BlockedByRbac: true,
+                    HttpStatusCode: 403);
+            }
+
+            // Re-validate arguments against current actor right before execution
+            var argCheck = _ethicalGuard.InspectToolArguments(pending.Arguments, actor);
+            if (!argCheck.Allowed)
+            {
+                await WriteAuditAsync(actor, pending.OriginalPrompt, pending.ToolName, "Mutating", "{}", actionId, "BLOCKED_SECURITY_GUARD", "security-guard", ct);
+                return new CopilotChatResponse(
+                    ConversationId: actionId,
+                    BotName: _options.Persona.BotName,
+                    ProviderUsed: "security-guard",
+                    Reply: argCheck.Reason ?? "Từ chối thực thi do tham số vi phạm tường lửa bảo mật.",
+                    BlockedByRbac: true,
+                    HttpStatusCode: 403);
+            }
+
+            // Mark Confirmed before tool execution so concurrent callers can never double-execute
+            slot.Action = pending with { Status = PendingActionStatus.Confirmed };
+            var executed = await tool.ExecuteAsync(pending.Arguments, actor, ct);
+
+            await WriteAuditAsync(
+                actor,
+                pending.OriginalPrompt,
+                tool.Name,
+                tool.AccessMode.ToString(),
+                JsonSerializer.Serialize(pending.Arguments),
+                executed.EntityCode ?? actionId,
+                "ConfirmedAndExecuted",
+                "confirm",
+                ct);
+
             return new CopilotChatResponse(
                 ConversationId: actionId,
                 BotName: _options.Persona.BotName,
                 ProviderUsed: "confirm",
-                Reply: $"Thao tác '{actionId}' đã ở trạng thái {pending.Status}, không thể thực thi lại.");
+                Reply: executed.Summary,
+                Table: executed.Table,
+                ExportLinks: executed.ExportLinks,
+                ToolExecuted: tool.Name,
+                EntityCode: executed.EntityCode);
         }
-
-        if (DateTimeOffset.UtcNow > pending.ExpiresAtUtc)
+        finally
         {
-            _pendingActions[actionId] = pending with { Status = PendingActionStatus.Expired };
-            return new CopilotChatResponse(
-                ConversationId: actionId,
-                BotName: _options.Persona.BotName,
-                ProviderUsed: "confirm",
-                Reply: $"Thao tác '{actionId}' đã quá hạn 15 phút. Vui lòng yêu cầu lại.");
+            slot.Gate.Release();
         }
-
-        var allowed = GetAllowedTools(actor);
-        var tool = allowed.FirstOrDefault(t => t.Name.Equals(pending.ToolName, StringComparison.OrdinalIgnoreCase));
-        if (tool is null)
-        {
-            await WriteAuditAsync(actor, pending.OriginalPrompt, pending.ToolName, "Mutating", "{}", actionId, "BlockedByRbac", "confirm", ct);
-            return new CopilotChatResponse(
-                ConversationId: actionId,
-                BotName: _options.Persona.BotName,
-                ProviderUsed: "rbac",
-                Reply: "Từ chối phân quyền (RBAC): Vai trò hiện tại không còn quyền thực thi lệnh này.",
-                BlockedByRbac: true);
-        }
-
-        var executed = await tool.ExecuteAsync(pending.Arguments, actor, ct);
-        _pendingActions[actionId] = pending with { Status = PendingActionStatus.Confirmed };
-
-        await WriteAuditAsync(
-            actor,
-            pending.OriginalPrompt,
-            tool.Name,
-            tool.AccessMode.ToString(),
-            JsonSerializer.Serialize(pending.Arguments),
-            executed.EntityCode ?? actionId,
-            "ConfirmedAndExecuted",
-            "confirm",
-            ct);
-
-        return new CopilotChatResponse(
-            ConversationId: actionId,
-            BotName: _options.Persona.BotName,
-            ProviderUsed: "confirm",
-            Reply: executed.Summary,
-            Table: executed.Table,
-            ExportLinks: executed.ExportLinks,
-            ToolExecuted: tool.Name,
-            EntityCode: executed.EntityCode);
     }
 
     public async Task<CopilotChatResponse> CancelActionAsync(
@@ -482,24 +627,41 @@ public sealed class VinaCopilotEngine : IAsyncDisposable
     {
         await EnsureSchemaAsync(ct);
 
-        if (!_pendingActions.TryGetValue(actionId, out var pending))
+        if (!_pendingActions.TryGetValue(actionId, out var slot))
         {
-            return new CopilotChatResponse(actionId, _options.Persona.BotName, "cancel", $"Không tìm thấy thao tác '{actionId}'.");
+            return new CopilotChatResponse(actionId, _options.Persona.BotName, "cancel", $"Không tìm thấy thao tác '{actionId}'.", HttpStatusCode: 404);
         }
 
-        if (!pending.ActorUserId.Equals(actor.UserId, StringComparison.OrdinalIgnoreCase))
+        await slot.Gate.WaitAsync(ct);
+        try
         {
-            return new CopilotChatResponse(actionId, _options.Persona.BotName, "rbac", "Không thể hủy thao tác của người khác.", BlockedByRbac: true);
+            var pending = slot.Action;
+            var emailMismatch = (!string.IsNullOrWhiteSpace(pending.ActorEmail) || !string.IsNullOrWhiteSpace(actor.Email)) &&
+                                !string.Equals(pending.ActorEmail?.Trim(), actor.Email?.Trim(), StringComparison.OrdinalIgnoreCase);
+
+            if (!pending.ActorUserId.Equals(actor.UserId, StringComparison.OrdinalIgnoreCase) || emailMismatch)
+            {
+                return new CopilotChatResponse(actionId, _options.Persona.BotName, "rbac", "Không thể hủy thao tác của người khác.", BlockedByRbac: true, HttpStatusCode: 403);
+            }
+
+            if (pending.Status != PendingActionStatus.Pending)
+            {
+                return new CopilotChatResponse(actionId, _options.Persona.BotName, "cancel", $"Thao tác '{actionId}' đã ở trạng thái {pending.Status}.", HttpStatusCode: 409);
+            }
+
+            slot.Action = pending with { Status = PendingActionStatus.Cancelled };
+            await WriteAuditAsync(actor, pending.OriginalPrompt, pending.ToolName, "Mutating", "{}", actionId, "CancelledByUser", "cancel", ct);
+
+            return new CopilotChatResponse(
+                ConversationId: actionId,
+                BotName: _options.Persona.BotName,
+                ProviderUsed: "cancel",
+                Reply: $"Đã hủy thao tác '{pending.DisplayName}' (Mã {actionId}). Không có dữ liệu nào bị thay đổi.");
         }
-
-        _pendingActions[actionId] = pending with { Status = PendingActionStatus.Cancelled };
-        await WriteAuditAsync(actor, pending.OriginalPrompt, pending.ToolName, "Mutating", "{}", actionId, "CancelledByUser", "cancel", ct);
-
-        return new CopilotChatResponse(
-            ConversationId: actionId,
-            BotName: _options.Persona.BotName,
-            ProviderUsed: "cancel",
-            Reply: $"Đã hủy thao tác '{pending.DisplayName}' (Mã {actionId}). Không có dữ liệu nào bị thay đổi.");
+        finally
+        {
+            slot.Gate.Release();
+        }
     }
 
     public async Task<IReadOnlyList<CopilotHistoryMessage>> GetHistoryAsync(
@@ -729,7 +891,7 @@ public sealed class VinaCopilotEngine : IAsyncDisposable
         var cutoff = DateTimeOffset.UtcNow.AddHours(-1);
         foreach (var kv in _pendingActions)
         {
-            if (kv.Value.CreatedAtUtc < cutoff)
+            if (kv.Value.Action.CreatedAtUtc < cutoff)
             {
                 _pendingActions.TryRemove(kv.Key, out _);
             }

@@ -130,9 +130,20 @@ public static class VinaConsentValidator
             return new ConsentValidationResult(false, "EMAIL_REQUIRED", "Vui lòng cung cấp Email.");
         }
 
-        if (string.IsNullOrWhiteSpace(request.FullName))
+        var trimmedEmail = request.Email.Trim();
+        var atIdx = trimmedEmail.IndexOf('@');
+        if (trimmedEmail.Length > 256 ||
+            atIdx <= 0 ||
+            atIdx >= trimmedEmail.Length - 2 ||
+            trimmedEmail.IndexOf('.', atIdx) <= atIdx + 1 ||
+            trimmedEmail.IndexOfAny(['<', '>', '"', '\'', ';', ' ', '\r', '\n']) >= 0)
         {
-            return new ConsentValidationResult(false, "FULLNAME_REQUIRED", "Vui lòng cung cấp Họ và tên.");
+            return new ConsentValidationResult(false, "INVALID_EMAIL", "Địa chỉ Email không hợp lệ.");
+        }
+
+        if (string.IsNullOrWhiteSpace(request.FullName) || request.FullName.Trim().Length > 200)
+        {
+            return new ConsentValidationResult(false, "FULLNAME_REQUIRED", "Vui lòng cung cấp Họ và tên hợp lệ.");
         }
 
         return new ConsentValidationResult(true);

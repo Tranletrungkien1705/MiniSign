@@ -23,6 +23,13 @@ public static class VinaConsentEndpoints
             string? email,
             CancellationToken ct) =>
         {
+            if (IsWrongAuthenticatedActor(http, userId, email))
+            {
+                return Results.Json(
+                    new { error = "ACTOR_MISMATCH", message = "Không thể truy cập dữ liệu đồng thuận của tài khoản khác." },
+                    statusCode: StatusCodes.Status403Forbidden);
+            }
+
             var (resolvedUid, resolvedEmail) = ResolveIdentity(http, userId, email);
             var status = await store.GetStatusAsync(resolvedUid, resolvedEmail, ct);
             return Results.Ok(status);
@@ -44,6 +51,13 @@ public static class VinaConsentEndpoints
                 });
             }
 
+            if (IsWrongAuthenticatedActor(http, request.UserId, request.Email))
+            {
+                return Results.Json(
+                    new { error = "ACTOR_MISMATCH", message = "Không thể ghi nhận đồng thuận thay cho tài khoản khác." },
+                    statusCode: StatusCodes.Status403Forbidden);
+            }
+
             var (claimUid, claimEmail) = ResolveIdentity(http, request.UserId, request.Email);
             var normalizedReq = request with
             {
@@ -63,6 +77,13 @@ public static class VinaConsentEndpoints
             RevokeConsentRequest request,
             CancellationToken ct) =>
         {
+            if (IsWrongAuthenticatedActor(http, request.UserId, request.Email))
+            {
+                return Results.Json(
+                    new { error = "ACTOR_MISMATCH", message = "Không được phép thu hồi đồng thuận của người dùng khác." },
+                    statusCode: StatusCodes.Status403Forbidden);
+            }
+
             var (resolvedUid, resolvedEmail) = ResolveIdentity(http, request.UserId, request.Email);
             if (string.IsNullOrWhiteSpace(resolvedUid) && string.IsNullOrWhiteSpace(resolvedEmail))
             {
@@ -88,6 +109,13 @@ public static class VinaConsentEndpoints
             int? download,
             CancellationToken ct) =>
         {
+            if (IsWrongAuthenticatedActor(http, userId, email))
+            {
+                return Results.Json(
+                    new { error = "ACTOR_MISMATCH", message = "Không được phép xuất dữ liệu đồng thuận của người dùng khác." },
+                    statusCode: StatusCodes.Status403Forbidden);
+            }
+
             var (resolvedUid, resolvedEmail) = ResolveIdentity(http, userId, email);
             var package = await store.ExportAsync(resolvedUid, resolvedEmail, ct);
             if (download == 1)
@@ -99,6 +127,43 @@ public static class VinaConsentEndpoints
         });
 
         return group;
+    }
+
+    internal static bool IsWrongAuthenticatedActor(
+        HttpContext http,
+        string? explicitUserId,
+        string? explicitEmail)
+    {
+        if (http.User.Identity?.IsAuthenticated != true)
+        {
+            return false;
+        }
+
+        if (http.User.IsInRole("Admin") || http.User.IsInRole("SuperAdmin"))
+        {
+            return false;
+        }
+
+        var claimUid = http.User.FindFirstValue("sub")
+            ?? http.User.FindFirstValue(ClaimTypes.NameIdentifier);
+        var claimEmail = http.User.FindFirstValue("email")
+            ?? http.User.FindFirstValue(ClaimTypes.Email);
+
+        if (!string.IsNullOrWhiteSpace(explicitUserId) &&
+            !string.IsNullOrWhiteSpace(claimUid) &&
+            !explicitUserId.Trim().Equals(claimUid.Trim(), StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        if (!string.IsNullOrWhiteSpace(explicitEmail) &&
+            !string.IsNullOrWhiteSpace(claimEmail) &&
+            !explicitEmail.Trim().Equals(claimEmail.Trim(), StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        return false;
     }
 
     internal static (string? userId, string? email) ResolveIdentity(

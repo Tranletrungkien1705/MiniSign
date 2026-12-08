@@ -93,7 +93,9 @@ public sealed record PendingCopilotAction(
     string OriginalPrompt,
     DateTimeOffset CreatedAtUtc,
     DateTimeOffset ExpiresAtUtc,
-    PendingActionStatus Status = PendingActionStatus.Pending);
+    PendingActionStatus Status = PendingActionStatus.Pending,
+    string? ActorEmail = null,
+    string? ActorTenantId = null);
 
 public sealed record CopilotChatRequest(
     string Message,
@@ -111,7 +113,8 @@ public sealed record CopilotChatResponse(
     string? ToolExecuted = null,
     string? EntityCode = null,
     bool BlockedByRbac = false,
-    IReadOnlyList<string>? SuggestedPrompts = null);
+    IReadOnlyList<string>? SuggestedPrompts = null,
+    int HttpStatusCode = 200);
 
 public sealed record CopilotAuditEntry(
     string Id,
@@ -156,4 +159,6 @@ public sealed class VinaCopilotOptions
     public string? OpenAiModel { get; set; }
     public TimeSpan PendingActionTtl { get; set; } = TimeSpan.FromMinutes(15);
     public bool RequireConsentRecordForHistory { get; set; } = true;
+    public int RateLimitMaxRequests { get; set; } = 40;
+    public int RateLimitWindowSeconds { get; set; } = 60;
 }

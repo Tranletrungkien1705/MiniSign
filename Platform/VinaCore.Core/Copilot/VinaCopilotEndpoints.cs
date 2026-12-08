@@ -32,9 +32,7 @@ public static class VinaCopilotEndpoints
         {
             var actor = resolveActor is not null ? resolveActor(http) : DefaultResolveActor(http, request.Role);
             var resp = await engine.ChatAsync(request, actor, ct);
-            return resp.BlockedByRbac
-                ? Results.Json(resp, statusCode: StatusCodes.Status403Forbidden)
-                : Results.Ok(resp);
+            return ToHttpResult(resp);
         });
 
         group.MapPost("/confirm/{actionId}", async (
@@ -45,9 +43,7 @@ public static class VinaCopilotEndpoints
         {
             var actor = resolveActor is not null ? resolveActor(http) : DefaultResolveActor(http, null);
             var resp = await engine.ConfirmActionAsync(actionId, actor, ct);
-            return resp.BlockedByRbac
-                ? Results.Json(resp, statusCode: StatusCodes.Status403Forbidden)
-                : Results.Ok(resp);
+            return ToHttpResult(resp);
         });
 
         group.MapPost("/cancel/{actionId}", async (
@@ -58,9 +54,7 @@ public static class VinaCopilotEndpoints
         {
             var actor = resolveActor is not null ? resolveActor(http) : DefaultResolveActor(http, null);
             var resp = await engine.CancelActionAsync(actionId, actor, ct);
-            return resp.BlockedByRbac
-                ? Results.Json(resp, statusCode: StatusCodes.Status403Forbidden)
-                : Results.Ok(resp);
+            return ToHttpResult(resp);
         });
 
         group.MapGet("/history", async (
@@ -93,6 +87,17 @@ public static class VinaCopilotEndpoints
         });
 
         return group;
+    }
+
+    private static IResult ToHttpResult(CopilotChatResponse resp)
+    {
+        if (resp.HttpStatusCode != StatusCodes.Status200OK)
+        {
+            return Results.Json(resp, statusCode: resp.HttpStatusCode);
+        }
+        return resp.BlockedByRbac
+            ? Results.Json(resp, statusCode: StatusCodes.Status403Forbidden)
+            : Results.Ok(resp);
     }
 
     public static CopilotActorContext DefaultResolveActor(HttpContext http, string? requestedRole)

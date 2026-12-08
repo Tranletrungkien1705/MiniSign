@@ -194,6 +194,18 @@ public sealed class VinaConsentStore : IAsyncDisposable
         var latest = await GetLatestAsync(request.UserId, request.Email, ct);
         if (latest is null) return null;
 
+        // Prevent cross-user splicing if both UserId and Email are passed for different accounts
+        if (!string.IsNullOrWhiteSpace(request.UserId) &&
+            !latest.UserId.Equals(request.UserId.Trim(), StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+        if (!string.IsNullOrWhiteSpace(request.Email) &&
+            !latest.Email.Equals(request.Email.Trim(), StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
         var now = DateTimeOffset.UtcNow;
 
         return await _pool.ExecuteAsync(async conn =>
@@ -215,7 +227,7 @@ public sealed class VinaConsentStore : IAsyncDisposable
                 cmd.CommandText = $"""
                     UPDATE "VinaCoreUserConsents"
                     SET "RevokedAtUtc" = @revoked
-                    WHERE ({string.Join(" OR ", clauses)})
+                    WHERE ({string.Join(" AND ", clauses)})
                       AND "RevokedAtUtc" IS NULL;
                     """;
                 VinaDbUtil.AddParameter(cmd, "@revoked", now.ToString("O"));

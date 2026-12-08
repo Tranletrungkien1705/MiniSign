@@ -7,6 +7,7 @@ using VinaCore.Core.Consent;
 using VinaCore.Core.Copilot;
 using VinaCore.Core.Data;
 using VinaCore.Core.Pdf;
+using VinaCore.Core.Security;
 
 namespace VinaCore.Core;
 
@@ -22,6 +23,9 @@ public sealed class VinaCoreOptions
     public string? OpenAiModel { get; set; }
     public TimeSpan PendingActionTtl { get; set; } = TimeSpan.FromMinutes(15);
     public bool RequireConsentRecordForHistory { get; set; } = true;
+    public int CopilotRateLimitMaxRequests { get; set; } = 40;
+    public int CopilotRateLimitWindowSeconds { get; set; } = 60;
+    public VinaEdgeShieldOptions EdgeShield { get; set; } = new();
     public Func<HttpContext, CopilotActorContext>? ResolveActor { get; set; }
 }
 
@@ -37,6 +41,9 @@ public static class VinaCoreServiceExtensions
         VinaUnicodeFontResolver.EnsureRegistered();
 
         services.AddSingleton(options);
+        services.AddSingleton(options.EdgeShield);
+        services.AddSingleton(sp => new VinaPayloadShield(options.EdgeShield));
+        services.AddSingleton(new VinaCopilotEthicalGuard(options.CopilotRateLimitMaxRequests, options.CopilotRateLimitWindowSeconds));
         services.AddSingleton(new VinaCopilotOptions
         {
             SystemCode = options.SystemCode,
@@ -47,7 +54,9 @@ public static class VinaCoreServiceExtensions
             OpenAiApiKey = options.OpenAiApiKey,
             OpenAiModel = options.OpenAiModel,
             PendingActionTtl = options.PendingActionTtl,
-            RequireConsentRecordForHistory = options.RequireConsentRecordForHistory
+            RequireConsentRecordForHistory = options.RequireConsentRecordForHistory,
+            RateLimitMaxRequests = options.CopilotRateLimitMaxRequests,
+            RateLimitWindowSeconds = options.CopilotRateLimitWindowSeconds
         });
 
         services.TryAddSingleton<VinaSeedCoordinator>();
@@ -64,7 +73,8 @@ public static class VinaCoreServiceExtensions
             var copilotOpts = sp.GetRequiredService<VinaCopilotOptions>();
             var llmClient = sp.GetRequiredService<VinaGeminiOpenAiClient>();
             var consentStore = sp.GetService<VinaConsentStore>();
-            return new VinaCopilotEngine(options.ConnectionString, tools, copilotOpts, llmClient, consentStore);
+            var guard = sp.GetRequiredService<VinaCopilotEthicalGuard>();
+            return new VinaCopilotEngine(options.ConnectionString, tools, copilotOpts, llmClient, consentStore, guard);
         });
 
         return services;

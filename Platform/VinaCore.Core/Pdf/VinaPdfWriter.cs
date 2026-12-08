@@ -57,7 +57,7 @@ public sealed class VinaUnicodeFontResolver : IFontResolver
                 }
                 catch (InvalidOperationException)
                 {
-                    // FontResolver already settled in process
+                    // Another PdfSharpCore font resolver was already locked by the host app.
                 }
             }
             _initialized = true;

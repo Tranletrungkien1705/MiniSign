@@ -1,4 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { VinaSecureShadowHost } from './VinaSecureShadowHost.jsx';
+import { secureFetch } from '../security/vinaEdgeClient.js';
 
 export function VinaCopilotDrawer({
   apiBase = '',
@@ -9,8 +11,11 @@ export function VinaCopilotDrawer({
   welcomeMessage = 'Xin chào! Tôi có thể tra cứu nhanh hoặc chuẩn bị thao tác nghiệp vụ (luôn có Thẻ Xác Nhận trước khi ghi DB).',
   authToken = null,
   defaultOpen = false,
+  useClosedShadow = true,
+  edgeClient = null,
   onActionConfirmed = null
 }) {
+  const fetchFn = edgeClient?.fetch || secureFetch;
   const [open, setOpen] = useState(defaultOpen);
   const [input, setInput] = useState('');
   const [busy, setBusy] = useState(false);
@@ -43,7 +48,7 @@ export function VinaCopilotDrawer({
 
   useEffect(() => {
     if (!open || meta) return;
-    fetch(`${apiBase}/api/v1/copilot/meta`, {
+    fetchFn(`${apiBase}/api/v1/copilot/meta`, {
       headers: buildHeaders(),
       credentials: 'include'
     })
@@ -78,7 +83,7 @@ export function VinaCopilotDrawer({
     setBusy(true);
 
     try {
-      const res = await fetch(`${apiBase}/api/v1/copilot/chat`, {
+      const res = await fetchFn(`${apiBase}/api/v1/copilot/chat`, {
         method: 'POST',
         headers: buildHeaders(),
         credentials: 'include',
@@ -117,7 +122,7 @@ export function VinaCopilotDrawer({
     if (busy) return;
     setBusy(true);
     try {
-      const res = await fetch(`${apiBase}/api/v1/copilot/confirm/${encodeURIComponent(actionId)}`, {
+      const res = await fetchFn(`${apiBase}/api/v1/copilot/confirm/${encodeURIComponent(actionId)}`, {
         method: 'POST',
         headers: buildHeaders(),
         credentials: 'include'
@@ -153,7 +158,7 @@ export function VinaCopilotDrawer({
     if (busy) return;
     setBusy(true);
     try {
-      const res = await fetch(`${apiBase}/api/v1/copilot/cancel/${encodeURIComponent(actionId)}`, {
+      const res = await fetchFn(`${apiBase}/api/v1/copilot/cancel/${encodeURIComponent(actionId)}`, {
         method: 'POST',
         headers: buildHeaders(),
         credentials: 'include'
@@ -178,7 +183,7 @@ export function VinaCopilotDrawer({
   };
 
   return (
-    <>
+    <VinaSecureShadowHost enabled={useClosedShadow}>
       <button
         type="button"
         className="vc-copilot-fab"
@@ -347,6 +352,6 @@ export function VinaCopilotDrawer({
           </form>
         </section>
       ) : null}
-    </>
+    </VinaSecureShadowHost>
   );
 }
