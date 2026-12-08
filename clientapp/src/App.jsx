@@ -14,33 +14,48 @@ import { VinaCopilotDrawer, VinaConsentCheckbox, submitVinaConsent } from './vin
 const MODULES = [
   {
     key: 'overview', label: 'Tổng quan & BI', icon: 'dash', path: '/',
-    match: (p) => p === '/' || p.startsWith('/reports'),
+    match: (p) => p === '/' || p.startsWith('/reports') || p.startsWith('/masters/orgs'),
     subs: [
-      { to: '/', label: 'Bảng điều khiển', icon: 'dash', end: true, group: 'Điều hành' },
-      { to: '/reports', label: 'Báo cáo SLA & BI', icon: 'bar', group: 'Điều hành' }
+      { to: '/', label: 'Tổng quan Luồng Ký số 7 bước', icon: 'dash', end: true, group: 'Tầng 4 · SLA BI & Hệ thống (B7)' },
+      { to: '/reports', label: 'B7 · SLA Ký số, Hạn CTS & SL', icon: 'bar', group: 'Tầng 4 · SLA BI & Hệ thống (B7)' },
+      { to: '/masters/orgs', label: 'Tổ chức / Multi-Tenant', icon: 'org', group: 'Tầng 4 · SLA BI & Hệ thống (B7)' }
     ]
   },
   {
-    key: 'signing', label: 'Trình ký & Xác thực', icon: 'pen', path: '/envelopes',
-    match: (p) => p.startsWith('/envelopes') || p.startsWith('/sign') || p.startsWith('/usb-token') || p.toLowerCase().startsWith('/verify') || p.startsWith('/logs'),
+    key: 'ca', label: 'CA, Token & Danh bạ', icon: 'key', path: '/certs',
+    match: (p) => p.startsWith('/certs') || p.startsWith('/usb-token') || p.startsWith('/contacts') || p.startsWith('/masters/contacts'),
     subs: [
-      { to: '/envelopes', label: 'Hồ sơ trình ký đa bước', icon: 'doc', group: 'Luồng ký số' },
-      { to: '/sign', label: 'Ký tài liệu nhanh', icon: 'pen', group: 'Luồng ký số' },
-      { to: '/signgate', label: 'SignGate Gateway Console', icon: 'org', group: 'Cổng & Token PKCS#11' },
-      { to: '/usb-token', label: 'Ký số USB Token / HSM', icon: 'key', group: 'Cổng & Token PKCS#11' },
-      { to: '/verify', label: 'Cổng xác thực công khai', icon: 'shield', group: 'Kiểm chứng' },
-      { to: '/logs', label: 'Nhật ký ký số', icon: 'list', group: 'Kiểm chứng' }
+      { to: '/certs', label: 'B1 · Nhà CC CA & Chứng thư số', icon: 'key', group: 'Tầng 1 · PKI & Danh bạ (B1–B2)' },
+      { to: '/usb-token', label: 'USB Token PKCS#11 / HSM', icon: 'key', group: 'Tầng 1 · PKI & Danh bạ (B1–B2)' },
+      { to: '/contacts', label: 'B2 · Danh bạ Người ký & Hồ sơ', icon: 'users', group: 'Tầng 1 · PKI & Danh bạ (B1–B2)' }
     ]
   },
   {
-    key: 'ca', label: 'Chứng thư & Master', icon: 'key', path: '/certs',
-    match: (p) => p.startsWith('/certs') || p.startsWith('/contacts') || p.startsWith('/masters'),
+    key: 'signing', label: 'Luồng Ký & TSA', icon: 'pen', path: '/envelopes',
+    match: (p, s = '') => (p.startsWith('/envelopes') && !s.includes('tab=governance')) || p.startsWith('/sign') || p.startsWith('/signgate'),
     subs: [
-      { to: '/certs', label: 'Chứng thư số & Thu hồi', icon: 'key', group: 'PKI & Danh mục' },
-      { to: '/contacts', label: 'Danh bạ người ký', icon: 'users', group: 'PKI & Danh mục' },
-      { to: '/masters/orgs', label: 'Tổ chức / Multi-Tenant', icon: 'org', group: 'Hệ thống' }
+      { to: '/envelopes?tab=routing', label: 'B3 · Luồng Tuần tự / Song song', icon: 'doc', group: 'Tầng 2 · Trình ký & Ký số (B3–B5)' },
+      { to: '/sign', label: 'B4 · Cổng Ký Công khai & Nhanh', icon: 'pen', group: 'Tầng 2 · Trình ký & Ký số (B3–B5)' },
+      { to: '/signgate?tab=tsa', label: 'B5 · XAdES/PAdES & Dấu TSA', icon: 'org', group: 'Tầng 2 · Trình ký & Ký số (B3–B5)' },
+      { to: '/envelopes', label: 'Danh sách Hồ sơ Trình ký', icon: 'doc', end: true, group: 'Tầng 2 · Trình ký & Ký số (B3–B5)' }
+    ]
+  },
+  {
+    key: 'control', label: 'Ủy quyền & Xác thực', icon: 'shield', path: '/envelopes?tab=governance',
+    match: (p, s = '') => (p.startsWith('/envelopes') && s.includes('tab=governance')) || p.toLowerCase().startsWith('/verify') || p.startsWith('/logs'),
+    subs: [
+      { to: '/envelopes?tab=governance', label: 'B6 · Ủy quyền, Trả sửa & Thu hồi', icon: 'shield', group: 'Tầng 3 · Kiểm soát & Xác thực (B6)' },
+      { to: '/verify', label: 'Cổng Xác thực SHA-256 / CRL', icon: 'shield', group: 'Tầng 3 · Kiểm soát & Xác thực (B6)' },
+      { to: '/logs', label: 'Nhật ký Ký số Toàn hệ thống', icon: 'list', group: 'Tầng 3 · Kiểm soát & Xác thực (B6)' }
     ]
   }
+]
+
+const SIDEBAR_TIERS = [
+  ...MODULES[1].subs,
+  ...MODULES[2].subs,
+  ...MODULES[3].subs,
+  ...MODULES[0].subs
 ]
 
 const ALL_SUBS = MODULES.flatMap(m => m.subs)
@@ -74,8 +89,12 @@ function Layout({ orgState, reloadOrgs }) {
 
   useEffect(() => { setMobileNavOpen(false) }, [loc.pathname])
 
-  const activeMod = useMemo(() => MODULES.find(m => m.match(loc.pathname)) || MODULES[0], [loc.pathname])
-  const activeSub = useMemo(() => ALL_SUBS.find(s => loc.pathname.toLowerCase() === s.to.toLowerCase() || (s.to !== '/' && loc.pathname.toLowerCase().startsWith(s.to.toLowerCase()))) || activeMod.subs[0], [activeMod, loc.pathname])
+  const activeMod = useMemo(() => MODULES.find(m => m.match(loc.pathname, loc.search)) || MODULES[0], [loc.pathname, loc.search])
+  const activeSub = useMemo(() => ALL_SUBS.find(s => {
+    const [sp, sq] = s.to.split('?')
+    if (sq) return loc.pathname.toLowerCase() === sp.toLowerCase() && loc.search.includes(sq)
+    return loc.pathname.toLowerCase() === sp.toLowerCase() || (sp !== '/' && loc.pathname.toLowerCase().startsWith(sp.toLowerCase()))
+  }) || activeMod.subs[0], [activeMod, loc.pathname, loc.search])
 
   useEffect(() => {
     const h = (e) => {
@@ -105,7 +124,7 @@ function Layout({ orgState, reloadOrgs }) {
     return q ? all.filter(x => x.label.toLowerCase().includes(q) || x.cat.toLowerCase().includes(q)) : all
   }, [cmdQ])
 
-  const filteredSubs = ALL_SUBS.filter(s => !subFilter || s.label.toLowerCase().includes(subFilter.toLowerCase()))
+  const filteredSubs = SIDEBAR_TIERS.filter(s => !subFilter || `${s.label} ${s.group}`.toLowerCase().includes(subFilter.toLowerCase()))
 
   const handleOrgSwitch = async (id) => {
     await api.switchOrg(id)
@@ -170,10 +189,16 @@ function Layout({ orgState, reloadOrgs }) {
           <nav className="vc-subnav" aria-label="Menu chức năng">
             {filteredSubs.map((s, idx) => {
               const showGroup = idx === 0 || filteredSubs[idx - 1].group !== s.group
+              const [spPath, spQuery] = s.to.split('?')
+              const isItemActive = spQuery
+                ? loc.pathname.toLowerCase() === spPath.toLowerCase() && loc.search.includes(spQuery)
+                : (s.end
+                    ? loc.pathname.toLowerCase() === spPath.toLowerCase() && !loc.search.includes('tab=')
+                    : loc.pathname.toLowerCase() === spPath.toLowerCase() || (spPath !== '/' && loc.pathname.toLowerCase().startsWith(spPath.toLowerCase()) && !loc.search.includes('tab=governance')))
               return (
                 <React.Fragment key={s.to}>
                   {showGroup && <div className="vc-nav-group">{s.group}</div>}
-                  <NavLink to={s.to} end={s.end} onClick={() => setMobileNavOpen(false)} className={({ isActive }) => `vc-sublink ${isActive ? 'active' : ''}`}>
+                  <NavLink to={s.to} end={s.end} onClick={() => setMobileNavOpen(false)} className={`vc-sublink ${isItemActive ? 'active' : ''}`}>
                     <Icon name={s.icon} size={15} />
                     <span>{s.label}</span>
                   </NavLink>
@@ -282,7 +307,20 @@ function Layout({ orgState, reloadOrgs }) {
         </div>
       )}
 
-      <VinaCopilotDrawer key={signRole} botName="SignCopilot" roleLabel={signRole} />
+      <VinaCopilotDrawer
+        key={signRole}
+        botName="SignCopilot"
+        roleLabel={signRole}
+        providerLabel="Gemini 3.5 Flash"
+        welcomeMessage="Xin chào! Tôi là SignCopilot (Gemini 3.5 Flash AI v1.2.0) — trợ lý Trình ký số & PKI của MiniSign. Hãy hỏi danh sách hồ sơ đang chờ ký, kiểm tra hạn chứng thư số CA, chuẩn bị phiên USB Token hoặc tra cứu nhật ký xác thực chữ ký."
+        onActionConfirmed={() => window.dispatchEvent(new CustomEvent('minisign-refresh'))}
+        suggestedPrompts={[
+          'Danh sách hồ sơ đang chờ trình ký',
+          'Kiểm tra kho chứng thư số và hạn CKS',
+          'Chuẩn bị phiên ký USB Token cho tài liệu Hợp đồng dịch vụ 2026',
+          'Kiểm tra nhật ký xác thực chữ ký gần đây'
+        ]}
+      />
 
       {cmdOpen && (
         <div className="modal-bg" onClick={() => setCmdOpen(false)}>

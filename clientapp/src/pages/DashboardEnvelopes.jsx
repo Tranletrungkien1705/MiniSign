@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import { api, fmtDateTime, fmtNum } from '../api'
 import { Badge, Drawer, Field, Flash, Icon, Modal, Pager, QrImg } from '../components/Ui'
+import { VinaWorkflowMap } from '../vinacore-ui/index.js'
 
 export function Dashboard() {
   const nav = useNavigate()
@@ -11,16 +12,30 @@ export function Dashboard() {
   const [certs, setCerts] = useState([])
   const [monitor, setMonitor] = useState(null)
   const [bi, setBi] = useState(null)
+  const [extra, setExtra] = useState({ contacts: 0, tsaCount: 0, sgSigned: 0 })
   const [openEnvId, setOpenEnvId] = useState(null)
   const [openLog, setOpenLog] = useState(null)
 
   const load = async () => {
-    const [rd, re, rl, rc, rm, rbi] = await Promise.all([
-      api.dashboard(), api.envelopes(), api.signlogs(), api.certs(), api.certMonitor(), api.signBi()
+    const [rd, re, rl, rc, rm, rbi, rct, rsg] = await Promise.all([
+      api.dashboard(), api.envelopes(), api.signlogs(), api.certs(), api.certMonitor(), api.signBi(),
+      api.contacts().catch(() => ({ data: [] })),
+      api.signgateOverview().catch(() => ({ data: null }))
     ])
     setD(rd.data); setEnvs(re.data); setLogs(rl.data); setCerts(rc.data); setMonitor(rm.data); setBi(rbi.data)
+    const cList = rct.data?.items || rct.data || []
+    setExtra({
+      contacts: rct.data?.totalCount ?? cList.length,
+      tsaCount: rsg.data?.tsaCount ?? 0,
+      sgSigned: rsg.data?.signedCount ?? 0
+    })
   }
-  useEffect(() => { load() }, [])
+  useEffect(() => {
+    load()
+    const onRefresh = () => load()
+    window.addEventListener('minisign-refresh', onRefresh)
+    return () => window.removeEventListener('minisign-refresh', onRefresh)
+  }, [])
 
   if (!d) return <div className="card muted">Đang tải tổng quan ký số…</div>
 
@@ -39,9 +54,91 @@ export function Dashboard() {
   ]
   const maxCert = Math.max(1, ...certGroups.map(x => x.count))
   const warnCount = (monitor?.expiring7Count || 0) + (monitor?.expiring30Count || 0)
+  const pendingEnvs = envs.filter(e => e.status === 1).length
+  const governanceIssues = envs.filter(e => e.status === 3 || e.status === 4).length + (monitor?.revokedCount || 0)
+
+  const workflowSteps = [
+    {
+      id: 'b1', stepNo: 1, phase: 'input',
+      title: 'Nhà cung cấp CA & Chứng thư số/USB Token',
+      subtitle: 'Cấp phát & quản trị VNPT SmartCA, Viettel-CA, FPT.CA, USB PKCS#11',
+      role: 'Quản trị',
+      count: `${d.certs} CTS`,
+      status: warnCount > 0 ? 'warn' : 'ok',
+      to: '/certs'
+    },
+    {
+      id: 'b2', stepNo: 2, phase: 'input',
+      title: 'Danh bạ Người ký & Thiết lập Hồ sơ',
+      subtitle: 'Quản lý danh bạ đối tác, vai trò ký & khởi tạo hồ sơ trình ký',
+      role: 'Vận hành',
+      count: extra.contacts,
+      countLabel: 'người ký',
+      status: 'ok',
+      to: '/contacts'
+    },
+    {
+      id: 'b3', stepNo: 3, phase: 'process',
+      title: 'Cấu hình Luồng Ký Tuần tự/Song song',
+      subtitle: 'Thiết lập thứ tự ký Sequential/Parallel, hạn SLA & ký hàng loạt',
+      role: 'Nghiệp vụ',
+      count: envs.length,
+      countLabel: 'hồ sơ',
+      status: 'ok',
+      to: '/envelopes?tab=routing'
+    },
+    {
+      id: 'b4', stepNo: 4, phase: 'approve',
+      title: 'Cổng Ký Công khai (SmartCA/USB/OTP)',
+      subtitle: 'Ký nhanh RSA-2048, ký USB Token, OTP đa bước & cổng xác thực',
+      role: 'Người ký',
+      count: pendingEnvs,
+      countLabel: 'chờ ký',
+      pendingCount: pendingEnvs,
+      status: pendingEnvs > 0 ? 'warn' : 'ok',
+      to: '/sign'
+    },
+    {
+      id: 'b5', stepNo: 5, phase: 'process',
+      title: 'Ký số XAdES-BES / PAdES-LTV & Dấu TSA',
+      subtitle: 'Ký hash tập trung SignGate, đóng dấu thời gian RFC-3161 TSA & OCSP',
+      role: 'Hệ thống',
+      count: `${extra.tsaCount} TSA`,
+      status: 'ok',
+      to: '/signgate?tab=tsa'
+    },
+    {
+      id: 'b6', stepNo: 6, phase: 'finance',
+      title: 'Xử lý Ủy quyền, Trả sửa & Thu hồi',
+      subtitle: 'Xử lý hồ sơ bị từ chối/quá hạn, ủy quyền người ký & thu hồi CRL',
+      role: 'Kiểm soát',
+      count: governanceIssues,
+      countLabel: 'xử lý',
+      pendingCount: governanceIssues,
+      status: governanceIssues > 0 ? 'warn' : 'ok',
+      to: '/envelopes?tab=governance'
+    },
+    {
+      id: 'b7', stepNo: 7, phase: 'done',
+      title: 'SLA Ký số, Hạn CTS & Sản lượng',
+      subtitle: 'Theo dõi Turnaround SLA, nút thắt bước ký & cảnh báo hết hạn CKS',
+      role: 'Quản lý',
+      count: `${fmtNum(bi?.summary?.slaCompliancePct ?? 100)}% SLA`,
+      status: 'ok',
+      to: '/reports'
+    }
+  ]
 
   return (
     <>
+      <VinaWorkflowMap
+        title="Bản đồ Luồng Ký số & PKI Đầu – Cuối (7 Bước)"
+        subtitle="Chọn vai trò phụ trách hoặc bấm vào từng bước để mở trực tiếp Chứng thư số, Luồng ký, Cổng TSA hay Bàn xử lý Thu hồi."
+        steps={workflowSteps}
+        activeStepId="b1"
+        onSelectStep={(step) => step?.to && nav(step.to)}
+      />
+
       <div className="kpi-grid">
         <div className="kpi" style={{ cursor: 'pointer' }} onClick={() => nav('/certs')}>
           <div className="kpi-top"><span className="kpi-label">Chứng thư số (CA)</span><div className="kpi-icon"><Icon name="key" size={17} /></div></div>
@@ -173,7 +270,21 @@ export function Dashboard() {
 }
 
 export function Envelopes() {
+  const nav = useNavigate()
+  const [sp, setSp] = useSearchParams()
+  const initTab = sp.get('tab')
+  const [tab, setTabState] = useState(initTab === 'routing' || initTab === 'governance' ? initTab : 'all')
+  const setTab = (next) => {
+    setTabState(next)
+    setSp(next === 'all' ? {} : { tab: next }, { replace: true })
+  }
+  useEffect(() => {
+    const t = sp.get('tab')
+    if (t === 'routing' || t === 'governance') setTabState(t)
+    else if (!t) setTabState('all')
+  }, [sp])
   const [paged, setPaged] = useState({ items: [], totalCount: 0, page: 1, pageSize: 15, totalPages: 1 })
+  const [allEnvs, setAllEnvs] = useState([])
   const [certs, setCerts] = useState([])
   const [contacts, setContacts] = useState([])
   const [q, setQ] = useState('')
@@ -189,12 +300,14 @@ export function Envelopes() {
   const [msg, setMsg] = useState(null)
 
   const load = async (p = page, ps = pageSize) => {
-    const [re, rc, rct] = await Promise.all([
+    const [re, rAll, rc, rct] = await Promise.all([
       api.envelopes({ q, status, stage, page: p, pageSize: ps }),
+      api.envelopes(),
       api.certs(),
       api.contacts()
     ])
     setPaged(re.data)
+    setAllEnvs(rAll.data || [])
     setCerts(rc.data)
     setContacts(rct.data)
     setSelectedIds([])
@@ -253,9 +366,142 @@ export function Envelopes() {
     return type === 'xlsx' ? api.exportTableExcel(payload) : api.exportTablePdf(payload)
   }
 
+  const seqEnvs = allEnvs.filter(e => (e.routingMode || 'Sequential') === 'Sequential')
+  const parEnvs = allEnvs.filter(e => e.routingMode === 'Parallel')
+  const govEnvs = allEnvs.filter(e => e.status === 3 || e.status === 4 || e.status === 1)
+  const riskCerts = certs.filter(c => c.status !== 0 || c.daysUntilExpiry <= 30)
+
+  const doRemind = async (id, ev) => {
+    ev.stopPropagation()
+    try {
+      const r = await api.remindEnvelope(id)
+      setMsg({ ok: true, text: r.data.msg })
+    } catch (e) { setMsg({ ok: false, text: e.message }) }
+  }
+
   return (
     <>
       <Flash msg={msg} />
+      <div className="tabs">
+        <button type="button" className={`tab-btn ${tab === 'all' ? 'active' : ''}`} onClick={() => setTab('all')}>
+          Hồ sơ Trình ký Đa bước ({paged.totalCount})
+        </button>
+        <button type="button" className={`tab-btn ${tab === 'routing' ? 'active' : ''}`} onClick={() => setTab('routing')}>
+          Cấu hình Luồng Tuần tự / Song song (B3)
+        </button>
+        <button type="button" className={`tab-btn ${tab === 'governance' ? 'active' : ''}`} onClick={() => setTab('governance')}>
+          Ủy quyền, Trả sửa &amp; Thu hồi (B6 · {allEnvs.filter(e => e.status === 3 || e.status === 4).length + riskCerts.length})
+        </button>
+      </div>
+
+      {tab === 'routing' && (
+        <div className="card">
+          <div className="card-header">
+            <div>
+              <h1 className="card-title">Cấu hình &amp; Giám sát Luồng Ký Tuần tự / Song song (B3)</h1>
+              <div className="muted">So sánh hồ sơ định tuyến Sequential (theo thứ tự #1 → #2 → #3) vs Parallel (đồng thời) và điều chỉnh bước ký</div>
+            </div>
+            <button type="button" className="btn sm" onClick={() => { setEditEnv(null); setShowCreate(true) }}>
+              <Icon name="plus" size={14} /> Thiết lập Hồ sơ &amp; Luồng mới
+            </button>
+          </div>
+          <div className="kpi-grid">
+            <div className="kpi"><div className="kpi-label">Luồng Tuần tự (Sequential)</div><div className="kpi-val">{seqEnvs.length}</div><div className="kpi-sub"><span>Ký chặt chẽ từng cấp duyệt</span></div></div>
+            <div className="kpi"><div className="kpi-label">Luồng Song song (Parallel)</div><div className="kpi-val">{parEnvs.length}</div><div className="kpi-sub"><span>Nhiều bên ký đồng thời</span></div></div>
+            <div className="kpi"><div className="kpi-label">Hồ sơ đang chạy (Pending)</div><div className="kpi-val" style={{ color: 'var(--brand)' }}>{allEnvs.filter(e => e.status === 1).length}</div><div className="kpi-sub"><span>Nháp sẵn sàng phát hành: {allEnvs.filter(e => e.status === 0).length}</span></div></div>
+          </div>
+          <div className="table-wrap">
+            <table>
+              <thead><tr><th>Mã HS</th><th>Tài liệu</th><th>Chế độ định tuyến</th><th>Chuỗi người ký</th><th>Trạng thái</th><th className="right">Điều chỉnh</th></tr></thead>
+              <tbody>
+                {allEnvs.slice(0, 12).map(e => (
+                  <tr key={e.id} className="clickable" onClick={() => setOpenId(e.id)}>
+                    <td className="mono"><strong>{e.code}</strong></td>
+                    <td>{e.docName}</td>
+                    <td><Badge text={e.routingMode || 'Sequential'} css={e.routingMode === 'Parallel' ? 'info' : 'primary'} /></td>
+                    <td>
+                      <div className="row" style={{ gap: 4 }}>
+                        {(e.signers || []).map(s => (
+                          <span key={s.id} className={`badge ${s.status === 2 ? 'success' : s.status === 1 ? 'warning' : 'secondary'}`}>
+                            #{s.stepOrder} {s.signerName}
+                          </span>
+                        ))}
+                      </div>
+                    </td>
+                    <td><Badge text={e.statusText} css={e.statusCss} /></td>
+                    <td className="right" onClick={ev => ev.stopPropagation()}>
+                      {e.status === 0 ? (
+                        <button type="button" className="btn success xs" onClick={ev => doPublish(e.id, ev)}>Phát hành</button>
+                      ) : (
+                        <button type="button" className="btn ghost xs" onClick={() => setOpenId(e.id)}>Xem bước ký</button>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {tab === 'governance' && (
+        <div className="card">
+          <div className="card-header">
+            <div>
+              <h1 className="card-title">Bàn Kiểm soát Ủy quyền, Trả sửa &amp; Thu hồi Chứng thư (B6)</h1>
+              <div className="muted">Xử lý hồ sơ bị từ chối/quá hạn SLA, ủy quyền lại người ký và kiểm soát thu hồi chứng thư số CRL</div>
+            </div>
+            <div className="row" style={{ gap: 8 }}>
+              <button type="button" className="btn ghost sm" onClick={doExpireCheck}>Quét quá hạn SLA</button>
+              <button type="button" className="btn sm" onClick={() => nav('/certs')}>Quản trị Thu hồi CTS (CRL)</button>
+            </div>
+          </div>
+          <div className="table-wrap" style={{ marginBottom: 14 }}>
+            <table>
+              <thead><tr><th>Mã HS</th><th>Tài liệu</th><th>Trạng thái</th><th>Người ký / Lý do</th><th className="right">Xử lý Ủy quyền / Trả sửa</th></tr></thead>
+              <tbody>
+                {govEnvs.slice(0, 10).map(e => (
+                  <tr key={e.id}>
+                    <td className="mono"><strong>{e.code}</strong></td>
+                    <td>{e.docName}</td>
+                    <td><Badge text={e.statusText} css={e.statusCss} /></td>
+                    <td className="muted">{e.declineReason || `${e.signers.filter(s => s.status === 2).length}/${e.signers.length} đã ký`}</td>
+                    <td className="right">
+                      <div className="row" style={{ justifyContent: 'flex-end', gap: 5 }}>
+                        <button type="button" className="btn ghost xs" onClick={ev => doRemind(e.id, ev)}>Gửi nhắc ký</button>
+                        {(e.status === 0 || (e.status === 1 && !e.signers.some(s => s.status === 2))) && (
+                          <button type="button" className="btn xs" onClick={() => { setEditEnv(e); setShowCreate(true) }}>Ủy quyền / Đổi người ký</button>
+                        )}
+                        <button type="button" className="btn ghost xs" onClick={() => setOpenId(e.id)}>Chi tiết</button>
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <div className="section-h">Chứng thư số Cần chú ý (Thu hồi CRL / Hết hạn / Sắp hết hạn &le;30 ngày)</div>
+          <div className="table-wrap">
+            <table>
+              <thead><tr><th>Chủ thể (CN)</th><th>Serial</th><th>Nhà cung cấp</th><th>Trạng thái</th><th>Hạn còn lại</th></tr></thead>
+              <tbody>
+                {riskCerts.map(c => (
+                  <tr key={c.id}>
+                    <td><strong>{c.subject}</strong></td>
+                    <td className="mono">{c.serial}</td>
+                    <td>{c.providerName}</td>
+                    <td><Badge text={c.statusText} css={c.statusCss} /></td>
+                    <td className="tnum">{c.status === 1 ? 'Đã thu hồi CRL' : `${c.daysUntilExpiry} ngày`}</td>
+                  </tr>
+                ))}
+                {riskCerts.length === 0 && <tr><td colSpan={5} className="muted" style={{ padding: 16 }}>Không có chứng thư số rủi ro thu hồi/hết hạn.</td></tr>}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {tab === 'all' && (
       <div className="card">
         <div className="card-header">
           <div>
@@ -363,6 +609,7 @@ export function Envelopes() {
         <Pager page={paged.page} pageSize={paged.pageSize} totalCount={paged.totalCount} totalPages={paged.totalPages}
           onPage={p => setPage(p)} onPageSize={ps => { setPageSize(ps); setPage(1) }} />
       </div>
+      )}
 
       {openId && <EnvelopeDetailDrawer id={openId} certs={usableCerts} onClose={() => setOpenId(null)} onChanged={() => load()} />}
       {showCreate && (

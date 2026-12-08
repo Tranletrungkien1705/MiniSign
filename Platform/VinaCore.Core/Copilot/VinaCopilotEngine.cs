@@ -320,13 +320,23 @@ public sealed class VinaCopilotEngine : IAsyncDisposable
                 HttpStatusCode: 403);
         }
 
-        // Try Gemini/OpenAI first if key configured; otherwise fallback deterministically
+        // Try Gemini/OpenAI (or Central Cloudflare AI Gateway on Render) with multi-turn context first; fallback deterministically
         IVinaCopilotTool? selectedTool = null;
         Dictionary<string, object?>? toolArgs = null;
         var providerUsed = "fallback";
         string? llmDirectText = null;
 
-        var llmDecision = await _llmClient.TryInvokeAsync(prompt, _options.Persona, actor, allowedTools, ct);
+        IReadOnlyList<CopilotHistoryMessage>? recentHistory = null;
+        if (_llmClient.GetActiveProviderLabel() != "fallback")
+        {
+            var hist = await GetHistoryAsync(actor, conversationId, 6, ct);
+            if (hist.Count > 1)
+            {
+                recentHistory = hist.Take(hist.Count - 1).ToList();
+            }
+        }
+
+        var llmDecision = await _llmClient.TryInvokeAsync(prompt, _options.Persona, actor, allowedTools, ct, recentHistory);
         if (llmDecision is not null)
         {
             providerUsed = llmDecision.ProviderUsed;

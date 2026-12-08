@@ -104,8 +104,8 @@ public class SignService(AppDbContext db) : ISignService
             PublicKeyPem = rsa.ExportSubjectPublicKeyInfoPem(),
             PrivateKeyPem = rsa.ExportPkcs8PrivateKeyPem(),
             Algorithm = "SHA256withRSA",
-            NotBefore = DateTime.Today,
-            NotAfter = DateTime.Today.AddYears(years <= 0 ? 3 : years)
+            NotBefore = DateTime.UtcNow.Date,
+            NotAfter = DateTime.UtcNow.Date.AddYears(years <= 0 ? 3 : years)
         };
         db.Certificates.Add(cert);
         await db.SaveChangesAsync();
@@ -157,7 +157,7 @@ public class SignService(AppDbContext db) : ISignService
         if (c == null) return (false, "Không tìm thấy chứng thư số.");
         if (c.Status == CertStatus.Revoked) return (false, "Chứng thư đã bị thu hồi vĩnh viễn, không thể gia hạn.");
         var addYears = years <= 0 ? 1 : Math.Min(years, 10);
-        var baseDate = c.NotAfter > DateTime.Today ? c.NotAfter : DateTime.Today;
+        var baseDate = c.NotAfter > DateTime.UtcNow.Date ? c.NotAfter : DateTime.UtcNow.Date;
         c.NotAfter = baseDate.AddYears(addYears);
         if (c.Status == CertStatus.Expired || c.Status == CertStatus.Suspended) c.Status = CertStatus.Active;
         await db.SaveChangesAsync();

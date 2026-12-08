@@ -731,3 +731,324 @@ svg.vc-chart {
     grid-template-columns: 1fr;
   }
 }
+
+/* ==========================================================================
+   VinaWorkflowMap — End-to-End Visual Business Process Pipeline (Desktop + Mobile)
+   ========================================================================== */
+.vc-wf-card {
+  background: linear-gradient(180deg, #ffffff 0%, #f8fafc 100%);
+  border: 1px solid #dbe4f0;
+  border-radius: 16px;
+  padding: 16px 18px;
+  margin-bottom: 18px;
+  box-shadow: 0 6px 20px rgba(15, 23, 42, 0.05);
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+}
+
+.vc-wf-compact {
+  padding: 12px 14px;
+  margin-bottom: 14px;
+}
+
+.vc-wf-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.vc-wf-title-wrap {
+  min-width: 0;
+  flex: 1 1 280px;
+}
+
+.vc-wf-eyebrow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  color: #1d4ed8;
+  margin-bottom: 4px;
+}
+
+.vc-wf-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: #10b981;
+  box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.2);
+}
+
+.vc-wf-pending-pill {
+  background: #fef3c7;
+  color: #92400e;
+  border: 1px solid #fcd34d;
+  border-radius: 999px;
+  padding: 2px 9px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0;
+}
+
+.vc-wf-title {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 800;
+  color: #0f172a;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+.vc-wf-subtitle {
+  margin: 3px 0 0;
+  font-size: 12.5px;
+  color: #475569;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.vc-wf-header-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.vc-wf-next-btn {
+  padding: 7px 12px;
+  border-radius: 10px;
+  border: 1px solid #2563eb;
+  background: #2563eb;
+  color: #ffffff;
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.vc-wf-next-btn:hover {
+  background: #1d4ed8;
+}
+
+.vc-wf-toggle-btn {
+  padding: 7px 11px;
+  border-radius: 10px;
+  border: 1px solid #cbd5e1;
+  background: #ffffff;
+  color: #334155;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.vc-wf-roles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 12px;
+  padding-bottom: 10px;
+  border-bottom: 1px dashed #e2e8f0;
+}
+
+.vc-wf-role-chip {
+  padding: 5px 11px;
+  border-radius: 999px;
+  border: 1px solid #cbd5e1;
+  background: #ffffff;
+  color: #334155;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.14s ease;
+}
+
+.vc-wf-role-chip.active {
+  background: #0f172a;
+  border-color: #0f172a;
+  color: #ffffff;
+}
+
+.vc-wf-track {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: stretch;
+  gap: 8px;
+  max-width: 100%;
+}
+
+.vc-wf-step {
+  flex: 1 1 200px;
+  min-width: 185px;
+  max-width: 100%;
+  text-align: left;
+  background: #ffffff;
+  border: 1.5px solid var(--wf-border, #cbd5e1);
+  border-top: 4px solid var(--wf-accent, #2563eb);
+  border-radius: 12px;
+  padding: 11px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  cursor: pointer;
+  transition: transform 0.14s ease, box-shadow 0.14s ease, border-color 0.14s ease;
+  box-sizing: border-box;
+}
+
+.vc-wf-step:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 8px 18px rgba(15, 23, 42, 0.08);
+  border-color: var(--wf-accent, #2563eb);
+}
+
+.vc-wf-step.active {
+  background: var(--wf-soft, #eff6ff);
+  border-color: var(--wf-accent, #2563eb);
+  box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.2);
+}
+
+.vc-wf-step-top {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.vc-wf-step-no {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 26px;
+  height: 22px;
+  padding: 0 6px;
+  border-radius: 6px;
+  background: var(--wf-accent, #2563eb);
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 800;
+}
+
+.vc-wf-phase-tag {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: #64748b;
+}
+
+.vc-wf-count {
+  margin-left: auto;
+  font-size: 11px;
+  font-weight: 800;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: #f1f5f9;
+  color: #0f172a;
+}
+
+.vc-wf-count.warn {
+  background: #fef3c7;
+  color: #92400e;
+}
+
+.vc-wf-count.danger {
+  background: #fee2e2;
+  color: #b91c1c;
+}
+
+.vc-wf-step-title {
+  font-size: 13.5px;
+  font-weight: 800;
+  color: #0f172a;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+.vc-wf-step-desc {
+  font-size: 12px;
+  color: #475569;
+  line-height: 1.4;
+  flex: 1 1 auto;
+  overflow-wrap: anywhere;
+}
+
+.vc-wf-step-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding-top: 6px;
+  border-top: 1px solid #f1f5f9;
+  margin-top: 2px;
+}
+
+.vc-wf-owner {
+  font-size: 11px;
+  font-weight: 700;
+  color: #334155;
+  background: #f1f5f9;
+  padding: 2px 7px;
+  border-radius: 6px;
+}
+
+.vc-wf-go {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--wf-accent, #2563eb);
+  white-space: nowrap;
+}
+
+.vc-wf-arrow {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #94a3b8;
+  font-weight: 800;
+  font-size: 16px;
+  user-select: none;
+  flex: 0 0 auto;
+}
+
+.vc-wf-arrow-v {
+  display: none;
+}
+
+@media (max-width: 768px) {
+  .vc-wf-card {
+    padding: 12px;
+    border-radius: 12px;
+  }
+
+  .vc-wf-track {
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .vc-wf-step {
+    flex: 1 1 auto;
+    min-width: 0;
+    width: 100%;
+  }
+
+  .vc-wf-arrow {
+    padding: 2px 0;
+    font-size: 14px;
+  }
+
+  .vc-wf-arrow-h {
+    display: none;
+  }
+
+  .vc-wf-arrow-v {
+    display: inline;
+  }
+
+  .vc-wf-next-btn {
+    white-space: normal;
+    text-align: left;
+  }
+}

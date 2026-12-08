@@ -1,9 +1,21 @@
 import React, { useEffect, useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import { api, fmtDateTime } from '../api'
 import { Badge, Field, Flash, Icon, Modal, Pager } from '../components/Ui'
 
 export function SignGateConsolePage() {
-  const [tab, setTab] = useState('queue') // vaults | queue | tsa | crl | ledger | webhooks
+  const [sp, setSp] = useSearchParams()
+  const initTab = sp.get('tab')
+  const validTabs = ['queue', 'vaults', 'tsa', 'crl', 'ledger', 'webhooks']
+  const [tab, setTabState] = useState(validTabs.includes(initTab) ? initTab : 'queue')
+  const setTab = (next) => {
+    setTabState(next)
+    setSp({ tab: next }, { replace: true })
+  }
+  useEffect(() => {
+    const t = sp.get('tab')
+    if (validTabs.includes(t)) setTabState(t)
+  }, [sp])
   const [overview, setOverview] = useState(null)
   const [certs, setCerts] = useState([])
   const [data, setData] = useState({ items: [], totalCount: 0, page: 1, pageSize: 15, totalPages: 1 })
@@ -161,11 +173,17 @@ export function SignGateConsolePage() {
         <div className="tabs">
           <button type="button" className={`tab-btn ${tab === 'queue' ? 'active' : ''}`} onClick={() => { setTab('queue'); setPage(1) }}>Hàng đợi &amp; Remote Hash</button>
           <button type="button" className={`tab-btn ${tab === 'vaults' ? 'active' : ''}`} onClick={() => { setTab('vaults'); setPage(1) }}>CKS Tenant Vault</button>
-          <button type="button" className={`tab-btn ${tab === 'tsa' ? 'active' : ''}`} onClick={() => { setTab('tsa'); setPage(1) }}>TSA Timestamp</button>
+          <button type="button" className={`tab-btn ${tab === 'tsa' ? 'active' : ''}`} onClick={() => { setTab('tsa'); setPage(1) }}>TSA Timestamp (XAdES/PAdES)</button>
           <button type="button" className={`tab-btn ${tab === 'crl' ? 'active' : ''}`} onClick={() => { setTab('crl'); setPage(1) }}>CRL / OCSP Guard</button>
           <button type="button" className={`tab-btn ${tab === 'ledger' ? 'active' : ''}`} onClick={() => { setTab('ledger'); setPage(1) }}>Audit Ledger</button>
           <button type="button" className={`tab-btn ${tab === 'webhooks' ? 'active' : ''}`} onClick={() => { setTab('webhooks'); setPage(1) }}>Webhook Callbacks</button>
         </div>
+
+        {(tab === 'tsa' || tab === 'queue') && (
+          <div className="flash ok" style={{ marginBottom: 12 }}>
+            <span><strong>Chuẩn Ký số B5:</strong> Hỗ trợ đồng thời <b>XAdES-BES</b> (XML TT78), <b>PAdES-LTV</b> (PDF dài hạn) &amp; đóng dấu thời gian <b>RFC-3161 TSA</b> (SHA-256).</span>
+          </div>
+        )}
 
         <div className="filter-bar">
           <div className="f-item"><label>Tìm kiếm</label><input placeholder="Mã yêu cầu, tài liệu, serial, SHA-256..." value={q} onChange={e => { setQ(e.target.value); setPage(1) }} /></div>

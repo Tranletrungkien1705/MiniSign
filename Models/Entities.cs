@@ -38,8 +38,8 @@ public class Certificate : IOrgOwned
     public string PublicKeyPem { get; set; } = "";
     public string PrivateKeyPem { get; set; } = "";     // (lab: lưu thẳng; thực tế nằm trong HSM/USB token)
     public string Algorithm { get; set; } = "SHA256withRSA";
-    public DateTime NotBefore { get; set; } = DateTime.Today;
-    public DateTime NotAfter { get; set; } = DateTime.Today.AddYears(3);
+    public DateTime NotBefore { get; set; } = DateTime.UtcNow.Date;
+    public DateTime NotAfter { get; set; } = DateTime.UtcNow.Date.AddYears(3);
     public CertStatus Status { get; set; } = CertStatus.Active;
     public DateTime? RevokedAt { get; set; }
     public string? RevocationReasonCode { get; set; }

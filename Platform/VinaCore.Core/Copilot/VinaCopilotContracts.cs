@@ -153,6 +153,7 @@ public sealed class VinaCopilotOptions
     public string SystemCode { get; set; } = "VinaCore";
     public VinaCopilotPersona Persona { get; set; } = new();
     public string? AiProvider { get; set; }
+    public string? AiGatewayUrl { get; set; }
     public string? GeminiApiKey { get; set; }
     public string? GeminiModel { get; set; }
     public string? OpenAiApiKey { get; set; }

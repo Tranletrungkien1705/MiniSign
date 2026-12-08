@@ -29,6 +29,7 @@ public static partial class SignCopilotPlatformExtensions
         {
             opts.ConnectionString = connectionString;
             opts.SystemCode = "MiniSign";
+            opts.GeminiModel = VinaGeminiOpenAiClient.DefaultGeminiModel;
             opts.Persona = new VinaCopilotPersona(
                 BotName: "SignCopilot",
                 SystemCode: "MiniSign",
