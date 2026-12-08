@@ -15,6 +15,12 @@ public class AppDbContext : DbContext
     public DbSet<EnvelopeSigner> EnvelopeSigners => Set<EnvelopeSigner>();
     public DbSet<SignerContact> SignerContacts => Set<SignerContact>();
     public DbSet<VerifyAuditLog> VerifyAuditLogs => Set<VerifyAuditLog>();
+    public DbSet<SignGateTenantVault> SignGateTenantVaults => Set<SignGateTenantVault>();
+    public DbSet<SignGateRequest> SignGateRequests => Set<SignGateRequest>();
+    public DbSet<SignGateTsaStamp> SignGateTsaStamps => Set<SignGateTsaStamp>();
+    public DbSet<SignGateCrlOcspCheck> SignGateCrlOcspChecks => Set<SignGateCrlOcspCheck>();
+    public DbSet<SignGateWebhookEvent> SignGateWebhookEvents => Set<SignGateWebhookEvent>();
+    public DbSet<UsbTokenSession> UsbTokenSessions => Set<UsbTokenSession>();
 
     protected override void OnModelCreating(ModelBuilder b)
     {
@@ -53,6 +59,38 @@ public class AppDbContext : DbContext
         b.Entity<VerifyAuditLog>(e =>
         {
             e.HasIndex(x => new { x.OrgId, x.VerifiedAt });
+            e.HasQueryFilter(x => x.OrgId == _orgId);
+        });
+        b.Entity<SignGateTenantVault>(e =>
+        {
+            e.HasIndex(x => new { x.OrgId, x.VaultCode }).IsUnique();
+            e.HasOne(x => x.Certificate).WithMany().HasForeignKey(x => x.CertificateId);
+            e.HasQueryFilter(x => x.OrgId == _orgId);
+        });
+        b.Entity<SignGateRequest>(e =>
+        {
+            e.HasIndex(x => new { x.OrgId, x.RequestCode }).IsUnique();
+            e.HasOne(x => x.Certificate).WithMany().HasForeignKey(x => x.CertificateId);
+            e.HasQueryFilter(x => x.OrgId == _orgId);
+        });
+        b.Entity<SignGateTsaStamp>(e =>
+        {
+            e.HasIndex(x => new { x.OrgId, x.StampToken }).IsUnique();
+            e.HasQueryFilter(x => x.OrgId == _orgId);
+        });
+        b.Entity<SignGateCrlOcspCheck>(e =>
+        {
+            e.HasIndex(x => new { x.OrgId, x.CheckedAtUtc });
+            e.HasQueryFilter(x => x.OrgId == _orgId);
+        });
+        b.Entity<SignGateWebhookEvent>(e =>
+        {
+            e.HasIndex(x => new { x.OrgId, x.EventCode }).IsUnique();
+            e.HasQueryFilter(x => x.OrgId == _orgId);
+        });
+        b.Entity<UsbTokenSession>(e =>
+        {
+            e.HasIndex(x => new { x.OrgId, x.SessionCode }).IsUnique();
             e.HasQueryFilter(x => x.OrgId == _orgId);
         });
     }

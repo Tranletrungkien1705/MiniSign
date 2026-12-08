@@ -432,6 +432,203 @@ public static class Seeder
             );
             await db.SaveChangesAsync();
         }
+
+        await SeedSignGateAndUsbTokenAsync(db, orgId, certMap);
+    }
+
+    private static async Task SeedSignGateAndUsbTokenAsync(
+        AppDbContext db,
+        Guid orgId,
+        Dictionary<string, Certificate> certMap)
+    {
+        var now = DateTime.UtcNow;
+        var c1 = certMap.GetValueOrDefault("vnptca202601aabbcc01") ?? certMap.Values.FirstOrDefault();
+        var c2 = certMap.GetValueOrDefault("hsmcloud20260455667704") ?? c1;
+        var c3 = certMap.GetValueOrDefault("fptca2026031122334403") ?? c1;
+        var c4 = certMap.GetValueOrDefault("viettelca202602ddeef2") ?? c1;
+        var cRev = certMap.GetValueOrDefault("bkavca2026079988776607") ?? c1;
+
+        if (!await db.SignGateTenantVaults.IgnoreQueryFilters().AnyAsync(v => v.OrgId == orgId))
+        {
+            db.SignGateTenantVaults.AddRange(
+                new SignGateTenantVault
+                {
+                    OrgId = orgId, VaultCode = "SGV-TVAN-01", TaxCode = "0108998877",
+                    TenantOrgName = "VinaCore TVAN Gateway Hub", CertificateId = c1?.Id,
+                    CertSerial = c1?.Serial ?? "vnptca202601aabbcc01", ProviderName = c1?.ProviderName ?? "VNPT SmartCA",
+                    HsmSlotLabel = "HSM-TVAN-SLOT01", SigningMode = "RemoteHSM", PinPolicy = "SHA256withRSA · OTP+mTLS",
+                    Status = "ACTIVE", WebhookUrl = "https://tvan.vinacore.vn/api/hooks/signgate",
+                    CreatedAt = now.AddDays(-20), UpdatedAt = now.AddHours(-2)
+                },
+                new SignGateTenantVault
+                {
+                    OrgId = orgId, VaultCode = "SGV-QINV-02", TaxCode = "0102345678",
+                    TenantOrgName = "QinvoiceLite TT78 Pos Hub", CertificateId = c2?.Id,
+                    CertSerial = c2?.Serial ?? "hsmcloud20260455667704", ProviderName = c2?.ProviderName ?? "VinaSign HSM",
+                    HsmSlotLabel = "HSM-TT78-SLOT02", SigningMode = "CloudRSSP", PinPolicy = "XAdES-BES · SHA256",
+                    Status = "ACTIVE", WebhookUrl = "https://qinvoice.vinacore.vn/hooks/tt78-signed",
+                    CreatedAt = now.AddDays(-14), UpdatedAt = now.AddHours(-4)
+                },
+                new SignGateTenantVault
+                {
+                    OrgId = orgId, VaultCode = "SGV-QCON-03", TaxCode = "0106677889",
+                    TenantOrgName = "QContract USB Token Client Bridge", CertificateId = c3?.Id,
+                    CertSerial = c3?.Serial ?? "fptca2026031122334403", ProviderName = c3?.ProviderName ?? "FPT.CA",
+                    HsmSlotLabel = "PKCS11-USB-01", SigningMode = "UsbToken", PinPolicy = "PKCS#11 DigestInfo + PIN",
+                    Status = "ACTIVE", WebhookUrl = "https://qcontract.vinacore.vn/hooks/esign",
+                    CreatedAt = now.AddDays(-9), UpdatedAt = now.AddHours(-1)
+                },
+                new SignGateTenantVault
+                {
+                    OrgId = orgId, VaultCode = "SGV-WMS-04", TaxCode = "0312556677",
+                    TenantOrgName = "VietLog Chính ngạch Customs Signer", CertificateId = c4?.Id,
+                    CertSerial = c4?.Serial ?? "viettelca202602ddeef2", ProviderName = c4?.ProviderName ?? "Viettel-CA",
+                    HsmSlotLabel = "HSM-CUS-SLOT04", SigningMode = "RemoteHSM", PinPolicy = "SHA256withRSA · Batch",
+                    Status = "ACTIVE", WebhookUrl = "https://vietlog.vn/api/callbacks/customs-sign",
+                    CreatedAt = now.AddDays(-5), UpdatedAt = now.AddMinutes(-30)
+                }
+            );
+            await db.SaveChangesAsync();
+        }
+
+        if (!await db.SignGateTsaStamps.IgnoreQueryFilters().AnyAsync(t => t.OrgId == orgId))
+        {
+            db.SignGateTsaStamps.AddRange(
+                new SignGateTsaStamp
+                {
+                    OrgId = orgId, StampToken = "TSA-2026-0001", HashHex = Sha256Hex("ToKhai_01GTGT_032026.xml"),
+                    SerialHex = "9A8B7C6D5E4F0001", TsaAuthority = "VinaCore TSA Authority (RFC-3161)",
+                    RequestCode = "SG-REQ-26001", AccuracyMs = 8, GenTimeUtc = now.AddHours(-12)
+                },
+                new SignGateTsaStamp
+                {
+                    OrgId = orgId, StampToken = "TSA-2026-0002", HashHex = Sha256Hex("HD_0000124_C26TVN.xml"),
+                    SerialHex = "9A8B7C6D5E4F0002", TsaAuthority = "VNPT TimeStamping Service (TSA)",
+                    RequestCode = "SG-REQ-26002", AccuracyMs = 11, GenTimeUtc = now.AddHours(-4)
+                }
+            );
+            await db.SaveChangesAsync();
+        }
+
+        if (!await db.SignGateRequests.IgnoreQueryFilters().AnyAsync(r => r.OrgId == orgId))
+        {
+            var xml1 = "<HDon><DLHDon Id=\" SigningData\"><TTChung><KHMSHDon>1</KHMSHDon><KHHDon>C26TVN</KHHDon><SHDon>0000124</SHDon></TTChung></DLHDon></HDon>";
+            var h1 = Sha256Hex(xml1);
+            var req2Sig = "";
+            if (c2 != null)
+            {
+                using var rsa = RSA.Create();
+                rsa.ImportFromPem(c2.PrivateKeyPem);
+                req2Sig = Convert.ToBase64String(rsa.SignData(Encoding.UTF8.GetBytes(xml1), HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1));
+            }
+            var tvanXml = "<HSoThueDTu><TTinChung><MaTKhai>01/GTGT</MaTKhai><MST>0108998877</MST></TTinChung></HSoThueDTu>";
+            var h2 = Sha256Hex(tvanXml);
+            var req1Sig = "";
+            if (c1 != null)
+            {
+                using var rsa1 = RSA.Create();
+                rsa1.ImportFromPem(c1.PrivateKeyPem);
+                req1Sig = Convert.ToBase64String(rsa1.SignData(Encoding.UTF8.GetBytes(tvanXml), HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1));
+            }
+            var pendingXml = "<HopDong><SoHD>HD-2026-USB-09</SoHD><BenA>Công ty CP Ô tô Đông Đô</BenA></HopDong>";
+            var h3 = Sha256Hex(pendingXml);
+
+            db.SignGateRequests.AddRange(
+                new SignGateRequest
+                {
+                    OrgId = orgId, RequestCode = "SG-REQ-26001", Channel = "TVAN", DocType = "XML_TVAN",
+                    DocName = "ToKhai_01GTGT_032026.xml", SourceContent = tvanXml, PayloadHashSha256 = h2,
+                    CertificateId = c1?.Id, CertSerial = c1?.Serial ?? "", TsaTokenId = "TSA-2026-0001",
+                    SignatureBase64 = req1Sig, Status = "SIGNED",
+                    CallbackWebhookUrl = "https://tvan.vinacore.vn/api/hooks/signgate", WebhookStatus = "DELIVERED",
+                    RequestedBy = "TVAN Scheduler", CreatedAt = now.AddHours(-12), SignedAt = now.AddHours(-12)
+                },
+                new SignGateRequest
+                {
+                    OrgId = orgId, RequestCode = "SG-REQ-26002", Channel = "QINVOICE", DocType = "XML_TT78",
+                    DocName = "HD_0000124_C26TVN.xml", SourceContent = xml1, PayloadHashSha256 = h1,
+                    CertificateId = c2?.Id, CertSerial = c2?.Serial ?? "", TsaTokenId = "TSA-2026-0002",
+                    SignatureBase64 = req2Sig, Status = "VERIFIED",
+                    CallbackWebhookUrl = "https://qinvoice.vinacore.vn/hooks/tt78-signed", WebhookStatus = "DELIVERED",
+                    RequestedBy = "POS Terminal #02", CreatedAt = now.AddHours(-4), SignedAt = now.AddHours(-4)
+                },
+                new SignGateRequest
+                {
+                    OrgId = orgId, RequestCode = "SG-REQ-26003", Channel = "QCONTRACT", DocType = "PDF_PADES",
+                    DocName = "HopDong_DaiLy_Hyundai3S_2026.pdf", SourceContent = pendingXml, PayloadHashSha256 = h3,
+                    CertificateId = c3?.Id, CertSerial = c3?.Serial ?? "", Status = "QUEUED",
+                    CallbackWebhookUrl = "https://qcontract.vinacore.vn/hooks/esign", WebhookStatus = "PENDING",
+                    RequestedBy = "Legal Reviewer", CreatedAt = now.AddMinutes(-25)
+                }
+            );
+            await db.SaveChangesAsync();
+        }
+
+        if (!await db.SignGateCrlOcspChecks.IgnoreQueryFilters().AnyAsync(x => x.OrgId == orgId))
+        {
+            db.SignGateCrlOcspChecks.AddRange(
+                new SignGateCrlOcspCheck
+                {
+                    OrgId = orgId, CertSerial = c1?.Serial ?? "vnptca202601aabbcc01", CheckType = "OCSP",
+                    RevocationStatus = "GOOD", ResponderUrl = "http://ocsp.vnpt-ca.vn/status",
+                    Summary = "OCSP Live Response: GOOD (NextUpdate +24h)", CheckedAtUtc = now.AddHours(-3)
+                },
+                new SignGateCrlOcspCheck
+                {
+                    OrgId = orgId, CertSerial = cRev?.Serial ?? "bkavca2026079988776607", CheckType = "CRL",
+                    RevocationStatus = "REVOKED", ResponderUrl = "http://crl.bkavca.vn/ca2026.crl",
+                    ReasonCode = "KEY_COMPROMISE", Summary = "CRL Entry Detected: Thu hồi khóa cũ khi nâng cấp HSM",
+                    CheckedAtUtc = now.AddHours(-1)
+                }
+            );
+            await db.SaveChangesAsync();
+        }
+
+        if (!await db.SignGateWebhookEvents.IgnoreQueryFilters().AnyAsync(x => x.OrgId == orgId))
+        {
+            db.SignGateWebhookEvents.AddRange(
+                new SignGateWebhookEvent
+                {
+                    OrgId = orgId, EventCode = "WH-2026-0001", RequestCode = "SG-REQ-26001",
+                    TargetUrl = "https://tvan.vinacore.vn/api/hooks/signgate", EventType = "signgate.tvan.signed",
+                    PayloadJson = "{\"requestCode\":\"SG-REQ-26001\",\"status\":\"SIGNED\",\"tsaToken\":\"TSA-2026-0001\"}",
+                    HttpStatus = 200, AttemptCount = 1, Status = "DELIVERED", LastDispatchedAtUtc = now.AddHours(-12)
+                },
+                new SignGateWebhookEvent
+                {
+                    OrgId = orgId, EventCode = "WH-2026-0002", RequestCode = "SG-REQ-26002",
+                    TargetUrl = "https://qinvoice.vinacore.vn/hooks/tt78-signed", EventType = "signgate.invoice.verified",
+                    PayloadJson = "{\"requestCode\":\"SG-REQ-26002\",\"status\":\"VERIFIED\",\"tsaToken\":\"TSA-2026-0002\"}",
+                    HttpStatus = 200, AttemptCount = 1, Status = "DELIVERED", LastDispatchedAtUtc = now.AddHours(-4)
+                }
+            );
+            await db.SaveChangesAsync();
+        }
+
+        if (!await db.UsbTokenSessions.IgnoreQueryFilters().AnyAsync(u => u.OrgId == orgId) && c1 != null)
+        {
+            var sampleXml = "<HDon><DLHDon><TTChung><KHMSHDon>1</KHMSHDon><KHHDon>C26TAA</KHHDon><SHDon>0000881</SHDon></TTChung></DLHDon></HDon>";
+            var hashBytes = SHA256.HashData(Encoding.UTF8.GetBytes(sampleXml));
+            var hashHex = Convert.ToHexString(hashBytes).ToLowerInvariant();
+            var digestPrefix = Convert.FromHexString("3031300d060960864801650304020105000420");
+            var digestInfo = digestPrefix.Concat(hashBytes).ToArray();
+            using var rsa = RSA.Create();
+            rsa.ImportFromPem(c1.PrivateKeyPem);
+            var sigB64 = Convert.ToBase64String(rsa.SignHash(hashBytes, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1));
+
+            db.UsbTokenSessions.Add(new UsbTokenSession
+            {
+                OrgId = orgId, SessionCode = "USB-2026-0001", BridgeTransport = "HTTP",
+                BridgeEndpoint = "http://localhost:19898/api/Signature",
+                CertificateId = c1.Id, CertSerial = c1.Serial, CertSubject = c1.Subject,
+                DocName = "HoaDon_C26TAA_0000881.xml", XmlOrPdfMode = "XML", Algorithm = "SHA256withRSA",
+                SourceContent = sampleXml, HashHex = hashHex, DigestInfoBase64 = Convert.ToBase64String(digestInfo),
+                ClientSignedHashBase64 = sigB64, UseServerFallback = true,
+                SignedEnvelopeOutput = $"<Signature xmlns=\"http://www.w3.org/2000/09/xmldsig#\"><SignatureValue>{sigB64}</SignatureValue></Signature>",
+                Status = "SERVER_FALLBACK", CreatedAtUtc = now.AddHours(-5), FinalizedAtUtc = now.AddHours(-5)
+            });
+            await db.SaveChangesAsync();
+        }
     }
 
     private static string Sha256Hex(string text)
@@ -488,7 +685,25 @@ public static class Seeder
             "CREATE UNIQUE INDEX IF NOT EXISTS \"IX_SignerContacts_OrgId_ContactCode\" ON \"SignerContacts\" (\"OrgId\", \"ContactCode\")",
 
             "CREATE TABLE IF NOT EXISTS \"VerifyAuditLogs\" (\"Id\" INTEGER NOT NULL CONSTRAINT \"PK_VerifyAuditLogs\" PRIMARY KEY AUTOINCREMENT, \"OrgId\" TEXT NOT NULL, \"QueryInput\" TEXT NOT NULL, \"Method\" TEXT NOT NULL, \"ResultCode\" TEXT NOT NULL, \"CertSerial\" TEXT NULL, \"EnvelopeCode\" TEXT NULL, \"Summary\" TEXT NULL, \"VerifiedAt\" TEXT NOT NULL)",
-            "CREATE INDEX IF NOT EXISTS \"IX_VerifyAuditLogs_OrgId_VerifiedAt\" ON \"VerifyAuditLogs\" (\"OrgId\", \"VerifiedAt\")"
+            "CREATE INDEX IF NOT EXISTS \"IX_VerifyAuditLogs_OrgId_VerifiedAt\" ON \"VerifyAuditLogs\" (\"OrgId\", \"VerifiedAt\")",
+
+            "CREATE TABLE IF NOT EXISTS \"SignGateTenantVaults\" (\"Id\" INTEGER NOT NULL CONSTRAINT \"PK_SignGateTenantVaults\" PRIMARY KEY AUTOINCREMENT, \"OrgId\" TEXT NOT NULL, \"VaultCode\" TEXT NOT NULL, \"TaxCode\" TEXT NOT NULL, \"TenantOrgName\" TEXT NOT NULL, \"CertificateId\" INTEGER NULL, \"CertSerial\" TEXT NOT NULL, \"ProviderName\" TEXT NOT NULL, \"HsmSlotLabel\" TEXT NOT NULL, \"SigningMode\" TEXT NOT NULL, \"PinPolicy\" TEXT NOT NULL, \"Status\" TEXT NOT NULL, \"WebhookUrl\" TEXT NULL, \"CreatedAt\" TEXT NOT NULL, \"UpdatedAt\" TEXT NOT NULL)",
+            "CREATE UNIQUE INDEX IF NOT EXISTS \"IX_SignGateTenantVaults_OrgId_VaultCode\" ON \"SignGateTenantVaults\" (\"OrgId\", \"VaultCode\")",
+
+            "CREATE TABLE IF NOT EXISTS \"SignGateRequests\" (\"Id\" INTEGER NOT NULL CONSTRAINT \"PK_SignGateRequests\" PRIMARY KEY AUTOINCREMENT, \"OrgId\" TEXT NOT NULL, \"RequestCode\" TEXT NOT NULL, \"Channel\" TEXT NOT NULL, \"DocType\" TEXT NOT NULL, \"DocName\" TEXT NOT NULL, \"SourceContent\" TEXT NOT NULL, \"PayloadHashSha256\" TEXT NOT NULL, \"CertificateId\" INTEGER NULL, \"CertSerial\" TEXT NOT NULL, \"TsaTokenId\" TEXT NULL, \"SignatureBase64\" TEXT NULL, \"Status\" TEXT NOT NULL, \"CallbackWebhookUrl\" TEXT NULL, \"WebhookStatus\" TEXT NOT NULL, \"RequestedBy\" TEXT NOT NULL, \"CreatedAt\" TEXT NOT NULL, \"SignedAt\" TEXT NULL)",
+            "CREATE UNIQUE INDEX IF NOT EXISTS \"IX_SignGateRequests_OrgId_RequestCode\" ON \"SignGateRequests\" (\"OrgId\", \"RequestCode\")",
+
+            "CREATE TABLE IF NOT EXISTS \"SignGateTsaStamps\" (\"Id\" INTEGER NOT NULL CONSTRAINT \"PK_SignGateTsaStamps\" PRIMARY KEY AUTOINCREMENT, \"OrgId\" TEXT NOT NULL, \"StampToken\" TEXT NOT NULL, \"PolicyOid\" TEXT NOT NULL, \"DigestAlgorithm\" TEXT NOT NULL, \"HashHex\" TEXT NOT NULL, \"SerialHex\" TEXT NOT NULL, \"TsaAuthority\" TEXT NOT NULL, \"RequestCode\" TEXT NULL, \"AccuracyMs\" INTEGER NOT NULL, \"GenTimeUtc\" TEXT NOT NULL)",
+            "CREATE UNIQUE INDEX IF NOT EXISTS \"IX_SignGateTsaStamps_OrgId_StampToken\" ON \"SignGateTsaStamps\" (\"OrgId\", \"StampToken\")",
+
+            "CREATE TABLE IF NOT EXISTS \"SignGateCrlOcspChecks\" (\"Id\" INTEGER NOT NULL CONSTRAINT \"PK_SignGateCrlOcspChecks\" PRIMARY KEY AUTOINCREMENT, \"OrgId\" TEXT NOT NULL, \"CertSerial\" TEXT NOT NULL, \"CheckType\" TEXT NOT NULL, \"RevocationStatus\" TEXT NOT NULL, \"ResponderUrl\" TEXT NOT NULL, \"ReasonCode\" TEXT NULL, \"Summary\" TEXT NULL, \"CheckedAtUtc\" TEXT NOT NULL)",
+            "CREATE INDEX IF NOT EXISTS \"IX_SignGateCrlOcspChecks_OrgId_CheckedAtUtc\" ON \"SignGateCrlOcspChecks\" (\"OrgId\", \"CheckedAtUtc\")",
+
+            "CREATE TABLE IF NOT EXISTS \"SignGateWebhookEvents\" (\"Id\" INTEGER NOT NULL CONSTRAINT \"PK_SignGateWebhookEvents\" PRIMARY KEY AUTOINCREMENT, \"OrgId\" TEXT NOT NULL, \"EventCode\" TEXT NOT NULL, \"RequestCode\" TEXT NULL, \"TargetUrl\" TEXT NOT NULL, \"EventType\" TEXT NOT NULL, \"PayloadJson\" TEXT NOT NULL, \"HttpStatus\" INTEGER NOT NULL, \"AttemptCount\" INTEGER NOT NULL, \"Status\" TEXT NOT NULL, \"LastError\" TEXT NULL, \"LastDispatchedAtUtc\" TEXT NOT NULL)",
+            "CREATE UNIQUE INDEX IF NOT EXISTS \"IX_SignGateWebhookEvents_OrgId_EventCode\" ON \"SignGateWebhookEvents\" (\"OrgId\", \"EventCode\")",
+
+            "CREATE TABLE IF NOT EXISTS \"UsbTokenSessions\" (\"Id\" INTEGER NOT NULL CONSTRAINT \"PK_UsbTokenSessions\" PRIMARY KEY AUTOINCREMENT, \"OrgId\" TEXT NOT NULL, \"SessionCode\" TEXT NOT NULL, \"BridgeTransport\" TEXT NOT NULL, \"BridgeEndpoint\" TEXT NOT NULL, \"CertificateId\" INTEGER NOT NULL, \"CertSerial\" TEXT NOT NULL, \"CertSubject\" TEXT NOT NULL, \"DocName\" TEXT NOT NULL, \"XmlOrPdfMode\" TEXT NOT NULL, \"Algorithm\" TEXT NOT NULL, \"SourceContent\" TEXT NOT NULL, \"HashHex\" TEXT NOT NULL, \"DigestInfoBase64\" TEXT NOT NULL, \"ClientSignedHashBase64\" TEXT NULL, \"SignedEnvelopeOutput\" TEXT NULL, \"UseServerFallback\" INTEGER NOT NULL, \"Status\" TEXT NOT NULL, \"CreatedAtUtc\" TEXT NOT NULL, \"FinalizedAtUtc\" TEXT NULL)",
+            "CREATE UNIQUE INDEX IF NOT EXISTS \"IX_UsbTokenSessions_OrgId_SessionCode\" ON \"UsbTokenSessions\" (\"OrgId\", \"SessionCode\")"
         };
         foreach (var s in sql)
         {
@@ -501,7 +716,11 @@ public static class Seeder
     {
         if (!db.Database.IsNpgsql()) return;
         var def = TenantContext.DefaultOrgId;
-        var tables = new[] { "Certificates", "SignLogs", "SignEnvelopes", "EnvelopeSigners", "SignerContacts", "VerifyAuditLogs" };
+        var tables = new[]
+        {
+            "Certificates", "SignLogs", "SignEnvelopes", "EnvelopeSigners", "SignerContacts", "VerifyAuditLogs",
+            "SignGateTenantVaults", "SignGateRequests", "SignGateTsaStamps", "SignGateCrlOcspChecks", "SignGateWebhookEvents", "UsbTokenSessions"
+        };
         var sql = new List<string> {
             "CREATE SCHEMA IF NOT EXISTS minisign",
             "CREATE TABLE IF NOT EXISTS minisign.\"Orgs\" (\"Id\" uuid PRIMARY KEY, \"Code\" text NOT NULL DEFAULT 'ORG-DEFAULT', \"Name\" text NOT NULL DEFAULT '', \"ApiKey\" text NOT NULL DEFAULT '', \"TaxCode\" text NULL, \"LegalRepresentative\" text NULL, \"Address\" text NULL, \"WebhookUrl\" text NULL, \"OtpChannel\" text NOT NULL DEFAULT 'Email', \"IsActive\" boolean NOT NULL DEFAULT true, \"CreatedAt\" timestamp NOT NULL DEFAULT now())",
@@ -552,12 +771,38 @@ public static class Seeder
             "CREATE UNIQUE INDEX IF NOT EXISTS \"IX_SignerContacts_OrgId_ContactCode\" ON minisign.\"SignerContacts\" (\"OrgId\", \"ContactCode\")",
 
             $"CREATE TABLE IF NOT EXISTS minisign.\"VerifyAuditLogs\" (\"Id\" serial PRIMARY KEY, \"OrgId\" uuid NOT NULL DEFAULT '{def}', \"QueryInput\" text NOT NULL DEFAULT '', \"Method\" text NOT NULL DEFAULT 'Hash', \"ResultCode\" text NOT NULL DEFAULT 'VALID', \"CertSerial\" text NULL, \"EnvelopeCode\" text NULL, \"Summary\" text NULL, \"VerifiedAt\" timestamp NOT NULL DEFAULT now())",
-            "CREATE INDEX IF NOT EXISTS \"IX_VerifyAuditLogs_OrgId_VerifiedAt\" ON minisign.\"VerifyAuditLogs\" (\"OrgId\", \"VerifiedAt\")"
+            "CREATE INDEX IF NOT EXISTS \"IX_VerifyAuditLogs_OrgId_VerifiedAt\" ON minisign.\"VerifyAuditLogs\" (\"OrgId\", \"VerifiedAt\")",
+
+            $"CREATE TABLE IF NOT EXISTS minisign.\"SignGateTenantVaults\" (\"Id\" serial PRIMARY KEY, \"OrgId\" uuid NOT NULL DEFAULT '{def}', \"VaultCode\" text NOT NULL DEFAULT '', \"TaxCode\" text NOT NULL DEFAULT '', \"TenantOrgName\" text NOT NULL DEFAULT '', \"CertificateId\" integer NULL, \"CertSerial\" text NOT NULL DEFAULT '', \"ProviderName\" text NOT NULL DEFAULT 'VinaCA HSM', \"HsmSlotLabel\" text NOT NULL DEFAULT 'SLOT-01', \"SigningMode\" text NOT NULL DEFAULT 'RemoteHSM', \"PinPolicy\" text NOT NULL DEFAULT 'SHA256withRSA', \"Status\" text NOT NULL DEFAULT 'ACTIVE', \"WebhookUrl\" text NULL, \"CreatedAt\" timestamp NOT NULL DEFAULT now(), \"UpdatedAt\" timestamp NOT NULL DEFAULT now())",
+            "CREATE UNIQUE INDEX IF NOT EXISTS \"IX_SignGateTenantVaults_OrgId_VaultCode\" ON minisign.\"SignGateTenantVaults\" (\"OrgId\", \"VaultCode\")",
+
+            $"CREATE TABLE IF NOT EXISTS minisign.\"SignGateRequests\" (\"Id\" serial PRIMARY KEY, \"OrgId\" uuid NOT NULL DEFAULT '{def}', \"RequestCode\" text NOT NULL DEFAULT '', \"Channel\" text NOT NULL DEFAULT 'TVAN', \"DocType\" text NOT NULL DEFAULT 'XML_TT78', \"DocName\" text NOT NULL DEFAULT '', \"SourceContent\" text NOT NULL DEFAULT '', \"PayloadHashSha256\" text NOT NULL DEFAULT '', \"CertificateId\" integer NULL, \"CertSerial\" text NOT NULL DEFAULT '', \"TsaTokenId\" text NULL, \"SignatureBase64\" text NULL, \"Status\" text NOT NULL DEFAULT 'QUEUED', \"CallbackWebhookUrl\" text NULL, \"WebhookStatus\" text NOT NULL DEFAULT 'NONE', \"RequestedBy\" text NOT NULL DEFAULT 'SignGate API', \"CreatedAt\" timestamp NOT NULL DEFAULT now(), \"SignedAt\" timestamp NULL)",
+            "CREATE UNIQUE INDEX IF NOT EXISTS \"IX_SignGateRequests_OrgId_RequestCode\" ON minisign.\"SignGateRequests\" (\"OrgId\", \"RequestCode\")",
+
+            $"CREATE TABLE IF NOT EXISTS minisign.\"SignGateTsaStamps\" (\"Id\" serial PRIMARY KEY, \"OrgId\" uuid NOT NULL DEFAULT '{def}', \"StampToken\" text NOT NULL DEFAULT '', \"PolicyOid\" text NOT NULL DEFAULT '1.2.840.113549.1.9.16.2.14', \"DigestAlgorithm\" text NOT NULL DEFAULT 'SHA-256', \"HashHex\" text NOT NULL DEFAULT '', \"SerialHex\" text NOT NULL DEFAULT '', \"TsaAuthority\" text NOT NULL DEFAULT '', \"RequestCode\" text NULL, \"AccuracyMs\" integer NOT NULL DEFAULT 12, \"GenTimeUtc\" timestamp NOT NULL DEFAULT now())",
+            "CREATE UNIQUE INDEX IF NOT EXISTS \"IX_SignGateTsaStamps_OrgId_StampToken\" ON minisign.\"SignGateTsaStamps\" (\"OrgId\", \"StampToken\")",
+
+            $"CREATE TABLE IF NOT EXISTS minisign.\"SignGateCrlOcspChecks\" (\"Id\" serial PRIMARY KEY, \"OrgId\" uuid NOT NULL DEFAULT '{def}', \"CertSerial\" text NOT NULL DEFAULT '', \"CheckType\" text NOT NULL DEFAULT 'OCSP', \"RevocationStatus\" text NOT NULL DEFAULT 'GOOD', \"ResponderUrl\" text NOT NULL DEFAULT '', \"ReasonCode\" text NULL, \"Summary\" text NULL, \"CheckedAtUtc\" timestamp NOT NULL DEFAULT now())",
+            "CREATE INDEX IF NOT EXISTS \"IX_SignGateCrlOcspChecks_OrgId_CheckedAtUtc\" ON minisign.\"SignGateCrlOcspChecks\" (\"OrgId\", \"CheckedAtUtc\")",
+
+            $"CREATE TABLE IF NOT EXISTS minisign.\"SignGateWebhookEvents\" (\"Id\" serial PRIMARY KEY, \"OrgId\" uuid NOT NULL DEFAULT '{def}', \"EventCode\" text NOT NULL DEFAULT '', \"RequestCode\" text NULL, \"TargetUrl\" text NOT NULL DEFAULT '', \"EventType\" text NOT NULL DEFAULT 'signgate.signed', \"PayloadJson\" text NOT NULL DEFAULT '{{}}', \"HttpStatus\" integer NOT NULL DEFAULT 200, \"AttemptCount\" integer NOT NULL DEFAULT 1, \"Status\" text NOT NULL DEFAULT 'DELIVERED', \"LastError\" text NULL, \"LastDispatchedAtUtc\" timestamp NOT NULL DEFAULT now())",
+            "CREATE UNIQUE INDEX IF NOT EXISTS \"IX_SignGateWebhookEvents_OrgId_EventCode\" ON minisign.\"SignGateWebhookEvents\" (\"OrgId\", \"EventCode\")",
+
+            $"CREATE TABLE IF NOT EXISTS minisign.\"UsbTokenSessions\" (\"Id\" serial PRIMARY KEY, \"OrgId\" uuid NOT NULL DEFAULT '{def}', \"SessionCode\" text NOT NULL DEFAULT '', \"BridgeTransport\" text NOT NULL DEFAULT 'HTTP', \"BridgeEndpoint\" text NOT NULL DEFAULT '', \"CertificateId\" integer NOT NULL DEFAULT 0, \"CertSerial\" text NOT NULL DEFAULT '', \"CertSubject\" text NOT NULL DEFAULT '', \"DocName\" text NOT NULL DEFAULT '', \"XmlOrPdfMode\" text NOT NULL DEFAULT 'XML', \"Algorithm\" text NOT NULL DEFAULT 'SHA256withRSA', \"SourceContent\" text NOT NULL DEFAULT '', \"HashHex\" text NOT NULL DEFAULT '', \"DigestInfoBase64\" text NOT NULL DEFAULT '', \"ClientSignedHashBase64\" text NULL, \"SignedEnvelopeOutput\" text NULL, \"UseServerFallback\" boolean NOT NULL DEFAULT false, \"Status\" text NOT NULL DEFAULT 'HASH_PREPARED', \"CreatedAtUtc\" timestamp NOT NULL DEFAULT now(), \"FinalizedAtUtc\" timestamp NULL)",
+            "CREATE UNIQUE INDEX IF NOT EXISTS \"IX_UsbTokenSessions_OrgId_SessionCode\" ON minisign.\"UsbTokenSessions\" (\"OrgId\", \"SessionCode\")"
         };
         foreach (var t in tables) sql.Add($"ALTER TABLE minisign.\"{t}\" ADD COLUMN IF NOT EXISTS \"OrgId\" uuid NOT NULL DEFAULT '{def}'");
+
+        var conn = db.Database.GetDbConnection();
+        if (conn.State != System.Data.ConnectionState.Open) await conn.OpenAsync();
         foreach (var s in sql)
         {
-            try { await db.Database.ExecuteSqlRawAsync(s); }
+            try
+            {
+                await using var cmd = conn.CreateCommand();
+                cmd.CommandText = s;
+                await cmd.ExecuteNonQueryAsync();
+            }
             catch (Exception ex) { Serilog.Log.Debug("MigratePostgresAsync skipped statement: {Msg}", ex.Message); }
         }
     }

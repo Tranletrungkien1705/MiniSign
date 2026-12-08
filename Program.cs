@@ -23,6 +23,7 @@ builder.Services.AddDbContext<AppDbContext>(o =>
 });
 builder.Services.AddScoped<ITenantContext, TenantContext>();
 builder.Services.AddScoped<ISignService, SignService>();
+builder.Services.AddScoped<ISignGateAndUsbTokenService, SignGateAndUsbTokenService>();
 builder.Services.AddScoped<ISignExportService, SignExportService>();
 builder.Services.AddSingleton<StartupSeedState>();
 builder.Services.Configure<ForwardedHeadersOptions>(o =>

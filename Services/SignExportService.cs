@@ -22,6 +22,10 @@ public interface ISignExportService
     Task<byte[]> ExportBiExcelAsync(CancellationToken ct = default);
     Task<byte[]> ExportBiPdfAsync(CancellationToken ct = default);
     Task<byte[]?> ExportVerificationPdfAsync(string? query, string? documentHash, string? envelopeCode, string? serial, CancellationToken ct = default);
+    Task<byte[]> ExportSignGateExcelAsync(CancellationToken ct = default);
+    Task<byte[]> ExportSignGatePdfAsync(CancellationToken ct = default);
+    Task<byte[]> ExportUsbTokenExcelAsync(CancellationToken ct = default);
+    Task<byte[]> ExportUsbTokenPdfAsync(CancellationToken ct = default);
     byte[] ExportTableExcel(TableExportRequest req);
     byte[] ExportTablePdf(TableExportRequest req);
 }
@@ -407,6 +411,190 @@ public sealed class SignExportService(AppDbContext db, ITenantContext tenant) : 
             ("Thuật toán", cert.Algorithm),
             ("Ghi chú thu hồi", cert.RevocationReasonCode ?? "Không thu hồi")
         ], $"https://minisign.app/verify?serial={cert.Serial}", cert.Serial);
+
+        return pdf.Finish();
+    }
+
+    public async Task<byte[]> ExportSignGateExcelAsync(CancellationToken ct = default)
+    {
+        var vaults = await db.SignGateTenantVaults.AsNoTracking().OrderByDescending(v => v.Id).ToListAsync(ct);
+        var reqs = await db.SignGateRequests.AsNoTracking().OrderByDescending(r => r.Id).ToListAsync(ct);
+        var tsas = await db.SignGateTsaStamps.AsNoTracking().OrderByDescending(t => t.Id).ToListAsync(ct);
+        var checks = await db.SignGateCrlOcspChecks.AsNoTracking().OrderByDescending(c => c.Id).ToListAsync(ct);
+        var hooks = await db.SignGateWebhookEvents.AsNoTracking().OrderByDescending(w => w.Id).ToListAsync(ct);
+
+        using var wb = new XLWorkbook();
+
+        var wsV = wb.Worksheets.Add("SignGate_Vault");
+        StyleHeaderRow(wsV, [("Mã Vault", 16), ("MST", 15), ("Đơn vị", 32), ("Serial CTS", 24), ("Chế độ ký", 14), ("HSM Slot", 18), ("Trạng thái", 12)]);
+        for (var i = 0; i < vaults.Count; i++)
+        {
+            var v = vaults[i];
+            var r = i + 2;
+            wsV.Cell(r, 1).Value = v.VaultCode;
+            wsV.Cell(r, 2).Value = v.TaxCode;
+            wsV.Cell(r, 3).Value = v.TenantOrgName;
+            wsV.Cell(r, 4).Value = v.CertSerial;
+            wsV.Cell(r, 5).Value = v.SigningMode;
+            wsV.Cell(r, 6).Value = v.HsmSlotLabel;
+            wsV.Cell(r, 7).Value = v.Status;
+            ApplyDataRowStyle(wsV, r, 7, i % 2 == 1);
+        }
+
+        var wsR = wb.Worksheets.Add("SignGate_Queue");
+        StyleHeaderRow(wsR, [("Mã Yêu cầu", 20), ("Kênh", 12), ("Loại", 14), ("Tài liệu", 30), ("SHA-256", 42), ("TSA Token", 20), ("Trạng thái", 12), ("Webhook", 12)]);
+        for (var i = 0; i < reqs.Count; i++)
+        {
+            var q = reqs[i];
+            var r = i + 2;
+            wsR.Cell(r, 1).Value = q.RequestCode;
+            wsR.Cell(r, 2).Value = q.Channel;
+            wsR.Cell(r, 3).Value = q.DocType;
+            wsR.Cell(r, 4).Value = q.DocName;
+            wsR.Cell(r, 5).Value = q.PayloadHashSha256;
+            wsR.Cell(r, 6).Value = q.TsaTokenId ?? "—";
+            wsR.Cell(r, 7).Value = q.Status;
+            wsR.Cell(r, 8).Value = q.WebhookStatus;
+            ApplyDataRowStyle(wsR, r, 8, i % 2 == 1);
+        }
+
+        var wsT = wb.Worksheets.Add("TSA_CRL_Webhooks");
+        StyleHeaderRow(wsT, [("Nhóm", 12), ("Mã / Serial", 24), ("Đối tượng / URL", 36), ("Kết quả / Trạng thái", 20), ("Thời điểm (UTC)", 20)]);
+        var rowIdx = 2;
+        foreach (var t in tsas)
+        {
+            wsT.Cell(rowIdx, 1).Value = "TSA";
+            wsT.Cell(rowIdx, 2).Value = t.StampToken;
+            wsT.Cell(rowIdx, 3).Value = t.TsaAuthority;
+            wsT.Cell(rowIdx, 4).Value = $"OK ({t.AccuracyMs}ms)";
+            wsT.Cell(rowIdx, 5).Value = FormatDateTime(t.GenTimeUtc);
+            ApplyDataRowStyle(wsT, rowIdx, 5, rowIdx % 2 == 1);
+            rowIdx++;
+        }
+        foreach (var c in checks)
+        {
+            wsT.Cell(rowIdx, 1).Value = c.CheckType;
+            wsT.Cell(rowIdx, 2).Value = c.CertSerial;
+            wsT.Cell(rowIdx, 3).Value = c.ResponderUrl;
+            wsT.Cell(rowIdx, 4).Value = c.RevocationStatus;
+            wsT.Cell(rowIdx, 5).Value = FormatDateTime(c.CheckedAtUtc);
+            ApplyDataRowStyle(wsT, rowIdx, 5, rowIdx % 2 == 1);
+            rowIdx++;
+        }
+        foreach (var h in hooks)
+        {
+            wsT.Cell(rowIdx, 1).Value = "WEBHOOK";
+            wsT.Cell(rowIdx, 2).Value = h.EventCode;
+            wsT.Cell(rowIdx, 3).Value = h.TargetUrl;
+            wsT.Cell(rowIdx, 4).Value = $"{h.Status} ({h.HttpStatus})";
+            wsT.Cell(rowIdx, 5).Value = FormatDateTime(h.LastDispatchedAtUtc);
+            ApplyDataRowStyle(wsT, rowIdx, 5, rowIdx % 2 == 1);
+            rowIdx++;
+        }
+
+        using var ms = new MemoryStream();
+        wb.SaveAs(ms);
+        return ms.ToArray();
+    }
+
+    public async Task<byte[]> ExportSignGatePdfAsync(CancellationToken ct = default)
+    {
+        var orgName = await ResolveOrgNameAsync(ct);
+        var vaults = await db.SignGateTenantVaults.AsNoTracking().OrderByDescending(v => v.Id).ToListAsync(ct);
+        var reqs = await db.SignGateRequests.AsNoTracking().OrderByDescending(r => r.Id).Take(30).ToListAsync(ct);
+        var tsas = await db.SignGateTsaStamps.AsNoTracking().OrderByDescending(t => t.Id).Take(20).ToListAsync(ct);
+
+        using var pdf = new LowMemPdfWriter(
+            "MINISIGN SIGNGATE GATEWAY · BÁO CÁO KÝ TỪ XA, TSA & CRL/OCSP",
+            "TỔNG HỢP KHO CHỨNG THƯ TENANT (CKS VAULT) & HÀNG ĐỢI SIGNGATE",
+            $"Đơn vị: {orgName} · Vaults: {vaults.Count} · Yêu cầu: {reqs.Count} · TSA: {tsas.Count}",
+            $"Ngày xuất: {FormatDateTime(DateTime.UtcNow)} UTC",
+            "MiniSign SignGate Gateway Console · Managed PdfSharpCore",
+            landscape: true);
+
+        pdf.AddKpiRow(
+        [
+            ("CKS Vaults", vaults.Count.ToString(CultureInfo.InvariantCulture)),
+            ("Hàng đợi SignGate", reqs.Count.ToString(CultureInfo.InvariantCulture)),
+            ("Đã ký / Xác thực", reqs.Count(r => r.Status is "SIGNED" or "VERIFIED").ToString(CultureInfo.InvariantCulture)),
+            ("Tem thời gian TSA", tsas.Count.ToString(CultureInfo.InvariantCulture))
+        ]);
+
+        pdf.AddSectionHeading($"1. KHO CHỨNG THƯ TENANT (CKS VAULT) — {vaults.Count} VAULTS");
+        pdf.AddTable(
+            ["Mã Vault", "MST", "Đơn vị", "Serial CTS", "Chế độ", "HSM Slot", "Trạng thái"],
+            [1.1, 1.0, 2.2, 1.5, 1.0, 1.2, 0.8],
+            vaults.Select(v => (IReadOnlyList<string>)new[]
+            {
+                v.VaultCode, v.TaxCode, v.TenantOrgName, v.CertSerial, v.SigningMode, v.HsmSlotLabel, v.Status
+            }).ToList(),
+            "Chưa có Vault nào.");
+
+        pdf.AddSectionHeading($"2. HÀNG ĐỢI KÝ SIGNGATE ({reqs.Count} YÊU CẦU)");
+        pdf.AddTable(
+            ["Mã YC", "Kênh", "Tài liệu", "SHA-256", "TSA", "Trạng thái", "Webhook"],
+            [1.3, 0.8, 2.0, 1.5, 1.2, 0.9, 0.9],
+            reqs.Select(q => (IReadOnlyList<string>)new[]
+            {
+                q.RequestCode, q.Channel, q.DocName, Shorten(q.PayloadHashSha256, 18), q.TsaTokenId ?? "—", q.Status, q.WebhookStatus
+            }).ToList(),
+            "Chưa có yêu cầu ký nào.");
+
+        return pdf.Finish();
+    }
+
+    public async Task<byte[]> ExportUsbTokenExcelAsync(CancellationToken ct = default)
+    {
+        var sessions = await db.UsbTokenSessions.AsNoTracking().OrderByDescending(u => u.Id).ToListAsync(ct);
+        using var wb = new XLWorkbook();
+        var ws = wb.Worksheets.Add("USB_Token_Sessions");
+        StyleHeaderRow(ws,
+        [
+            ("Mã Phiên", 22), ("Bridge", 12), ("Tài liệu", 28), ("Định dạng", 12),
+            ("Chủ thể CTS", 30), ("Serial CTS", 22), ("SHA-256 Hash", 42), ("Trạng thái", 16), ("Thời gian (UTC)", 20)
+        ]);
+        for (var i = 0; i < sessions.Count; i++)
+        {
+            var s = sessions[i];
+            var r = i + 2;
+            ws.Cell(r, 1).Value = s.SessionCode;
+            ws.Cell(r, 2).Value = s.BridgeTransport;
+            ws.Cell(r, 3).Value = s.DocName;
+            ws.Cell(r, 4).Value = s.XmlOrPdfMode;
+            ws.Cell(r, 5).Value = s.CertSubject;
+            ws.Cell(r, 6).Value = s.CertSerial;
+            ws.Cell(r, 7).Value = s.HashHex;
+            ws.Cell(r, 8).Value = s.Status;
+            ws.Cell(r, 9).Value = FormatDateTime(s.FinalizedAtUtc ?? s.CreatedAtUtc);
+            ApplyDataRowStyle(ws, r, 9, i % 2 == 1);
+        }
+        using var ms = new MemoryStream();
+        wb.SaveAs(ms);
+        return ms.ToArray();
+    }
+
+    public async Task<byte[]> ExportUsbTokenPdfAsync(CancellationToken ct = default)
+    {
+        var orgName = await ResolveOrgNameAsync(ct);
+        var sessions = await db.UsbTokenSessions.AsNoTracking().OrderByDescending(u => u.Id).Take(40).ToListAsync(ct);
+
+        using var pdf = new LowMemPdfWriter(
+            "MINISIGN USB TOKEN PKCS#11 BRIDGE · BÁO CÁO PHIÊN KÝ SỐ",
+            "NHẬT KÝ PHIÊN KÝ USB TOKEN & CHẾ ĐỘ SERVER FALLBACK (RSA/XAdES)",
+            $"Đơn vị: {orgName} · Tổng phiên: {sessions.Count}",
+            $"Ngày xuất: {FormatDateTime(DateTime.UtcNow)} UTC",
+            "MiniSign USB Token Bridge Protocol · Managed PdfSharpCore",
+            landscape: true);
+
+        pdf.AddTable(
+            ["Mã phiên", "Bridge", "Tài liệu", "Loại", "Serial CTS", "SHA-256", "Trạng thái", "Thời gian (UTC)"],
+            [1.4, 0.8, 1.9, 0.7, 1.4, 1.5, 1.1, 1.2],
+            sessions.Select(s => (IReadOnlyList<string>)new[]
+            {
+                s.SessionCode, s.BridgeTransport, s.DocName, s.XmlOrPdfMode,
+                s.CertSerial, Shorten(s.HashHex, 18), s.Status, FormatDateTime(s.FinalizedAtUtc ?? s.CreatedAtUtc)
+            }).ToList(),
+            "Chưa có phiên ký USB Token nào.");
 
         return pdf.Finish();
     }

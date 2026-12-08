@@ -58,6 +58,36 @@ public sealed class ExportController(ISignExportService exportService) : Control
         return File(bytes, PdfContentType);
     }
 
+    [HttpGet("signgate.xlsx")]
+    public async Task<IActionResult> ExportSignGateExcel(CancellationToken ct)
+    {
+        var bytes = await exportService.ExportSignGateExcelAsync(ct);
+        return File(bytes, ExcelContentType, $"minisign-signgate-{DateTime.UtcNow:yyyyMMdd}.xlsx");
+    }
+
+    [HttpGet("signgate.pdf")]
+    public async Task<IActionResult> ExportSignGatePdf(CancellationToken ct)
+    {
+        var bytes = await exportService.ExportSignGatePdfAsync(ct);
+        Response.Headers["Content-Disposition"] = $"inline; filename=\"minisign-signgate-{DateTime.UtcNow:yyyyMMdd}.pdf\"";
+        return File(bytes, PdfContentType);
+    }
+
+    [HttpGet("usb-token.xlsx")]
+    public async Task<IActionResult> ExportUsbTokenExcel(CancellationToken ct)
+    {
+        var bytes = await exportService.ExportUsbTokenExcelAsync(ct);
+        return File(bytes, ExcelContentType, $"minisign-usb-token-{DateTime.UtcNow:yyyyMMdd}.xlsx");
+    }
+
+    [HttpGet("usb-token.pdf")]
+    public async Task<IActionResult> ExportUsbTokenPdf(CancellationToken ct)
+    {
+        var bytes = await exportService.ExportUsbTokenPdfAsync(ct);
+        Response.Headers["Content-Disposition"] = $"inline; filename=\"minisign-usb-token-{DateTime.UtcNow:yyyyMMdd}.pdf\"";
+        return File(bytes, PdfContentType);
+    }
+
     [HttpPost("table.xlsx")]
     public IActionResult ExportTableExcel([FromBody] TableExportRequest req)
     {

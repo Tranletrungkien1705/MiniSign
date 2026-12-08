@@ -109,8 +109,37 @@ export const api = {
   exportBiExcel: () => downloadFile(`${base}/export/bi.xlsx`, {}, 'minisign-sla-bi.xlsx'),
   exportBiPdf: () => downloadFile(`${base}/export/bi.pdf`, {}, 'minisign-sla-bi.pdf'),
   exportVerifyReportPdf: (p) => downloadFile(`${base}/export/verify-report.pdf${qs(p)}`, {}, 'minisign-xac-thuc.pdf'),
+  exportSignGateExcel: () => downloadFile(`${base}/export/signgate.xlsx`, {}, 'minisign-signgate.xlsx'),
+  exportSignGatePdf: () => downloadFile(`${base}/export/signgate.pdf`, {}, 'minisign-signgate.pdf'),
+  exportUsbTokenExcel: () => downloadFile(`${base}/export/usb-token.xlsx`, {}, 'minisign-usb-token.xlsx'),
+  exportUsbTokenPdf: () => downloadFile(`${base}/export/usb-token.pdf`, {}, 'minisign-usb-token.pdf'),
   exportTableExcel: (payload) => downloadFile(`${base}/export/table.xlsx`, { method: 'POST', body: payload }, payload?.fileName || 'minisign-table.xlsx'),
-  exportTablePdf: (payload) => downloadFile(`${base}/export/table.pdf`, { method: 'POST', body: payload }, payload?.fileName || 'minisign-table.pdf')
+  exportTablePdf: (payload) => downloadFile(`${base}/export/table.pdf`, { method: 'POST', body: payload }, payload?.fileName || 'minisign-table.pdf'),
+
+  // SignGate Gateway APIs
+  signgateOverview: () => req('/signgate/overview'),
+  signgateVaults: (p) => req(`/signgate/vaults${qs(p)}`),
+  upsertSigngateVault: (b) => req('/signgate/vaults', { method: 'POST', body: b }),
+  deleteSigngateVault: (id) => req(`/signgate/vaults/${id}`, { method: 'DELETE' }),
+  signgateRequests: (p) => req(`/signgate/requests${qs(p)}`),
+  createSigngateRequest: (b) => req('/signgate/requests', { method: 'POST', body: b }),
+  signSigngateRequest: (id, b) => req(`/signgate/requests/${id}/sign`, { method: 'POST', body: b || {} }),
+  signgateRemoteHashSign: (b) => req('/signgate/remote-hash-sign', { method: 'POST', body: b }),
+  signgateTsaStamps: (p) => req(`/signgate/tsa/stamps${qs(p)}`),
+  signgateTsaStamp: (b) => req('/signgate/tsa/stamp', { method: 'POST', body: b }),
+  signgateCrlChecks: (p) => req(`/signgate/crl-ocsp/checks${qs(p)}`),
+  signgateVerifyCrl: (b) => req('/signgate/crl-ocsp/verify', { method: 'POST', body: b }),
+  signgateAuditLedger: (p) => req(`/signgate/audit-ledger${qs(p)}`),
+  signgateWebhooks: (p) => req(`/signgate/webhooks${qs(p)}`),
+  createSigngateWebhook: (b) => req('/signgate/webhooks', { method: 'POST', body: b }),
+  dispatchSigngateWebhook: (id) => req(`/signgate/webhooks/${id}/dispatch`, { method: 'POST' }),
+
+  // USB Token PKCS#11 Bridge Protocol
+  usbCheckApp: (b) => req('/usb-token/check-app', { method: 'POST', body: b || {} }),
+  usbReadCert: (b) => req('/usb-token/read-cert', { method: 'POST', body: b || {} }),
+  usbPrepareHash: (b) => req('/usb-token/prepare-hash', { method: 'POST', body: b }),
+  usbFinalizeSignature: (b) => req('/usb-token/finalize-signature', { method: 'POST', body: b }),
+  usbSessions: (p) => req(`/usb-token/sessions${qs(p)}`)
 }
 
 export const exportUrls = {

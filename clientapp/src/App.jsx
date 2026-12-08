@@ -6,6 +6,8 @@ import { Dashboard, Envelopes } from './pages/DashboardEnvelopes'
 import { Certs, Contacts } from './pages/CertsContacts'
 import { Verify, Sign, Logs } from './pages/VerifySignLogs'
 import { ReportsBi, OrgsMaster } from './pages/ReportsOrgs'
+import { SignGateConsolePage } from './pages/SignGateConsolePage'
+import { UsbTokenStudioPage } from './pages/UsbTokenStudioPage'
 
 const MODULES = [
   {
@@ -18,10 +20,12 @@ const MODULES = [
   },
   {
     key: 'signing', label: 'Trình ký & Xác thực', icon: 'pen', path: '/envelopes',
-    match: (p) => p.startsWith('/envelopes') || p.startsWith('/sign') || p.toLowerCase().startsWith('/verify') || p.startsWith('/logs'),
+    match: (p) => p.startsWith('/envelopes') || p.startsWith('/sign') || p.startsWith('/usb-token') || p.toLowerCase().startsWith('/verify') || p.startsWith('/logs'),
     subs: [
       { to: '/envelopes', label: 'Hồ sơ trình ký đa bước', icon: 'doc', group: 'Luồng ký số' },
       { to: '/sign', label: 'Ký tài liệu nhanh', icon: 'pen', group: 'Luồng ký số' },
+      { to: '/signgate', label: 'SignGate Gateway Console', icon: 'org', group: 'Cổng & Token PKCS#11' },
+      { to: '/usb-token', label: 'Ký số USB Token / HSM', icon: 'key', group: 'Cổng & Token PKCS#11' },
       { to: '/verify', label: 'Cổng xác thực công khai', icon: 'shield', group: 'Kiểm chứng' },
       { to: '/logs', label: 'Nhật ký ký số', icon: 'list', group: 'Kiểm chứng' }
     ]
@@ -43,9 +47,12 @@ function Layout({ orgState, reloadOrgs }) {
   const loc = useLocation()
   const nav = useNavigate()
   const [collapsed, setCollapsed] = useState(false)
+  const [mobileNavOpen, setMobileNavOpen] = useState(false)
   const [subFilter, setSubFilter] = useState('')
   const [cmdOpen, setCmdOpen] = useState(false)
   const [cmdQ, setCmdQ] = useState('')
+
+  useEffect(() => { setMobileNavOpen(false) }, [loc.pathname])
 
   const activeMod = useMemo(() => MODULES.find(m => m.match(loc.pathname)) || MODULES[0], [loc.pathname])
   const activeSub = useMemo(() => ALL_SUBS.find(s => loc.pathname.toLowerCase() === s.to.toLowerCase() || (s.to !== '/' && loc.pathname.toLowerCase().startsWith(s.to.toLowerCase()))) || activeMod.subs[0], [activeMod, loc.pathname])
@@ -66,6 +73,8 @@ function Layout({ orgState, reloadOrgs }) {
       { label: 'Báo cáo Signing Turnaround SLA BI', cat: 'Điều hành', to: '/reports' },
       { label: 'Hồ sơ trình ký đa bước & Ký hàng loạt', cat: 'Luồng ký số', to: '/envelopes' },
       { label: 'Ký tài liệu nhanh (SHA256withRSA)', cat: 'Luồng ký số', to: '/sign' },
+      { label: 'SignGate Gateway Console (HSM Vault / TSA / OCSP)', cat: 'Cổng SignGate', to: '/signgate' },
+      { label: 'Ký số USB Token / HSM Bridge PKCS#11', cat: 'Cổng SignGate', to: '/usb-token' },
       { label: 'Cổng xác thực File SHA-256 & Chữ ký', cat: 'Kiểm chứng', to: '/verify' },
       { label: 'Nhật ký ký số toàn hệ thống', cat: 'Kiểm chứng', to: '/logs' },
       { label: 'Kho Chứng thư số & Giám sát hết hạn', cat: 'Master Data', to: '/certs' },
@@ -86,11 +95,16 @@ function Layout({ orgState, reloadOrgs }) {
   return (
     <div className="vc-shell">
       <header className="vc-topbar">
-        <div className="vc-brand" onClick={() => nav('/')}>
-          <div className="vc-brand-mark"><Icon name="brand" size={18} /></div>
-          <div>
-            <div className="vc-brand-name">MiniSign</div>
-            <div className="vc-brand-sub">Cổng Ký số &amp; PKI</div>
+        <div className="row" style={{ gap: 8, flexWrap: 'nowrap', flexShrink: 0 }}>
+          <button type="button" className="vc-mobile-toggle" onClick={() => setMobileNavOpen(o => !o)} aria-label="Mở menu">
+            <Icon name="menu" size={18} />
+          </button>
+          <div className="vc-brand" onClick={() => nav('/')}>
+            <div className="vc-brand-mark"><Icon name="brand" size={18} /></div>
+            <div>
+              <div className="vc-brand-name">MiniSign</div>
+              <div className="vc-brand-sub">Cổng Ký số &amp; PKI</div>
+            </div>
           </div>
         </div>
 
@@ -122,7 +136,8 @@ function Layout({ orgState, reloadOrgs }) {
       </header>
 
       <div className="vc-body">
-        <aside className={`vc-sidebar ${collapsed ? 'collapsed' : ''}`}>
+        {mobileNavOpen && <div className="mobile-nav-backdrop" onClick={() => setMobileNavOpen(false)} />}
+        <aside className={`vc-sidebar ${collapsed ? 'collapsed' : ''} ${mobileNavOpen ? 'mobile-open' : ''}`}>
           <div className="vc-sidebar-head">
             <span className="vc-sidebar-title">Danh mục &amp; Nghiệp vụ</span>
             <button type="button" className="vc-collapse-btn" onClick={() => setCollapsed(c => !c)} aria-label="Thu gọn menu">
@@ -138,7 +153,7 @@ function Layout({ orgState, reloadOrgs }) {
               return (
                 <React.Fragment key={s.to}>
                   {showGroup && <div className="vc-nav-group">{s.group}</div>}
-                  <NavLink to={s.to} end={s.end} className={({ isActive }) => `vc-sublink ${isActive ? 'active' : ''}`}>
+                  <NavLink to={s.to} end={s.end} onClick={() => setMobileNavOpen(false)} className={({ isActive }) => `vc-sublink ${isActive ? 'active' : ''}`}>
                     <Icon name={s.icon} size={15} />
                     <span>{s.label}</span>
                   </NavLink>
@@ -211,6 +226,8 @@ export default function App() {
         <Route path="contacts" element={<Contacts />} />
         <Route path="masters/contacts" element={<Contacts />} />
         <Route path="sign" element={<Sign />} />
+        <Route path="signgate" element={<SignGateConsolePage />} />
+        <Route path="usb-token" element={<UsbTokenStudioPage />} />
         <Route path="verify" element={<Verify />} />
         <Route path="Verify" element={<Verify />} />
         <Route path="logs" element={<Logs />} />

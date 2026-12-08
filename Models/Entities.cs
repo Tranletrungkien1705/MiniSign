@@ -149,3 +149,114 @@ public class VerifyAuditLog : IOrgOwned
     public string? Summary { get; set; }
     public DateTime VerifiedAt { get; set; } = DateTime.UtcNow;
 }
+
+public class SignGateTenantVault : IOrgOwned
+{
+    public int Id { get; set; }
+    public Guid OrgId { get; set; }
+    public string VaultCode { get; set; } = "";
+    public string TaxCode { get; set; } = "";
+    public string TenantOrgName { get; set; } = "";
+    public int? CertificateId { get; set; }
+    public Certificate? Certificate { get; set; }
+    public string CertSerial { get; set; } = "";
+    public string ProviderName { get; set; } = "VinaCA HSM";
+    public string HsmSlotLabel { get; set; } = "SLOT-01";
+    public string SigningMode { get; set; } = "RemoteHSM"; // RemoteHSM / UsbToken / CloudRSSP
+    public string PinPolicy { get; set; } = "SHA256withRSA";
+    public string Status { get; set; } = "ACTIVE";          // ACTIVE / SUSPENDED / EXPIRED
+    public string? WebhookUrl { get; set; }
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+    public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
+}
+
+public class SignGateRequest : IOrgOwned
+{
+    public int Id { get; set; }
+    public Guid OrgId { get; set; }
+    public string RequestCode { get; set; } = "";
+    public string Channel { get; set; } = "TVAN";          // TVAN / QCONTRACT / QINVOICE / DMS
+    public string DocType { get; set; } = "XML_TT78";      // XML_TT78 / PDF_PADES / HASH_RSSP
+    public string DocName { get; set; } = "";
+    public string SourceContent { get; set; } = "";
+    public string PayloadHashSha256 { get; set; } = "";
+    public int? CertificateId { get; set; }
+    public Certificate? Certificate { get; set; }
+    public string CertSerial { get; set; } = "";
+    public string? TsaTokenId { get; set; }
+    public string? SignatureBase64 { get; set; }
+    public string Status { get; set; } = "QUEUED";         // QUEUED / SIGNED / VERIFIED / FAILED
+    public string? CallbackWebhookUrl { get; set; }
+    public string WebhookStatus { get; set; } = "NONE";    // NONE / DELIVERED / PENDING / FAILED
+    public string RequestedBy { get; set; } = "SignGate API";
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+    public DateTime? SignedAt { get; set; }
+}
+
+public class SignGateTsaStamp : IOrgOwned
+{
+    public int Id { get; set; }
+    public Guid OrgId { get; set; }
+    public string StampToken { get; set; } = "";
+    public string PolicyOid { get; set; } = "1.2.840.113549.1.9.16.2.14";
+    public string DigestAlgorithm { get; set; } = "SHA-256";
+    public string HashHex { get; set; } = "";
+    public string SerialHex { get; set; } = "";
+    public string TsaAuthority { get; set; } = "VinaCore TSA Authority (RFC-3161)";
+    public string? RequestCode { get; set; }
+    public int AccuracyMs { get; set; } = 12;
+    public DateTime GenTimeUtc { get; set; } = DateTime.UtcNow;
+}
+
+public class SignGateCrlOcspCheck : IOrgOwned
+{
+    public int Id { get; set; }
+    public Guid OrgId { get; set; }
+    public string CertSerial { get; set; } = "";
+    public string CheckType { get; set; } = "OCSP";        // OCSP / CRL
+    public string RevocationStatus { get; set; } = "GOOD"; // GOOD / REVOKED / EXPIRED / UNKNOWN
+    public string ResponderUrl { get; set; } = "http://ocsp.vinaca.vn/status";
+    public string? ReasonCode { get; set; }
+    public string? Summary { get; set; }
+    public DateTime CheckedAtUtc { get; set; } = DateTime.UtcNow;
+}
+
+public class SignGateWebhookEvent : IOrgOwned
+{
+    public int Id { get; set; }
+    public Guid OrgId { get; set; }
+    public string EventCode { get; set; } = "";
+    public string? RequestCode { get; set; }
+    public string TargetUrl { get; set; } = "";
+    public string EventType { get; set; } = "signgate.signed";
+    public string PayloadJson { get; set; } = "{}";
+    public int HttpStatus { get; set; } = 200;
+    public int AttemptCount { get; set; } = 1;
+    public string Status { get; set; } = "DELIVERED";      // DELIVERED / PENDING / FAILED
+    public string? LastError { get; set; }
+    public DateTime LastDispatchedAtUtc { get; set; } = DateTime.UtcNow;
+}
+
+public class UsbTokenSession : IOrgOwned
+{
+    public int Id { get; set; }
+    public Guid OrgId { get; set; }
+    public string SessionCode { get; set; } = "";
+    public string BridgeTransport { get; set; } = "HTTP";  // HTTP / WS / SERVER_FALLBACK
+    public string BridgeEndpoint { get; set; } = "http://localhost:19898/api/Signature";
+    public int CertificateId { get; set; }
+    public string CertSerial { get; set; } = "";
+    public string CertSubject { get; set; } = "";
+    public string DocName { get; set; } = "";
+    public string XmlOrPdfMode { get; set; } = "XML";      // XML / PDF / HASH
+    public string Algorithm { get; set; } = "SHA256withRSA";
+    public string SourceContent { get; set; } = "";
+    public string HashHex { get; set; } = "";
+    public string DigestInfoBase64 { get; set; } = "";
+    public string? ClientSignedHashBase64 { get; set; }
+    public string? SignedEnvelopeOutput { get; set; }
+    public bool UseServerFallback { get; set; }
+    public string Status { get; set; } = "HASH_PREPARED";  // HASH_PREPARED / FINALIZED / SERVER_FALLBACK / FAILED
+    public DateTime CreatedAtUtc { get; set; } = DateTime.UtcNow;
+    public DateTime? FinalizedAtUtc { get; set; }
+}
