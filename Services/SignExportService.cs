@@ -3,33 +3,33 @@ using ClosedXML.Excel;
 using Microsoft.EntityFrameworkCore;
 using MiniSign.Data;
 using MiniSign.Models;
-using QuestPDF.Fluent;
-using QuestPDF.Helpers;
-using QuestPDF.Infrastructure;
 
 namespace MiniSign.Services;
+
+public sealed record TableExportRequest(
+    string? Title,
+    string? Subtitle,
+    string? FileName,
+    List<string>? Headers,
+    List<List<object?>>? Rows,
+    List<double>? ColumnWidths);
 
 public interface ISignExportService
 {
     Task<byte[]> ExportExcelAsync(CancellationToken ct = default);
     Task<byte[]> ExportInfrastructurePdfAsync(CancellationToken ct = default);
     Task<byte[]?> ExportEnvelopeCertificatePdfAsync(int envelopeId, CancellationToken ct = default);
+    Task<byte[]> ExportBiExcelAsync(CancellationToken ct = default);
+    Task<byte[]> ExportBiPdfAsync(CancellationToken ct = default);
+    Task<byte[]?> ExportVerificationPdfAsync(string? query, string? documentHash, string? envelopeCode, string? serial, CancellationToken ct = default);
+    byte[] ExportTableExcel(TableExportRequest req);
+    byte[] ExportTablePdf(TableExportRequest req);
 }
 
 public sealed class SignExportService(AppDbContext db, ITenantContext tenant) : ISignExportService
 {
-    private static readonly string PdfFont = OperatingSystem.IsLinux() ? "DejaVu Sans" : "Arial";
     private const string TealHex = "#0F766E";
-    private const string TealSoftHex = "#F0FDFA";
-    private const string SlateHex = "#0F172A";
-    private const string MutedHex = "#475569";
-    private const string BorderHex = "#CBD5E1";
     private const string ZebraHex = "#F8FAFC";
-
-    static SignExportService()
-    {
-        QuestPDF.Settings.License = LicenseType.Community;
-    }
 
     public async Task<byte[]> ExportExcelAsync(CancellationToken ct = default)
     {
@@ -65,198 +65,90 @@ public sealed class SignExportService(AppDbContext db, ITenantContext tenant) : 
 
     public async Task<byte[]> ExportInfrastructurePdfAsync(CancellationToken ct = default)
     {
-        var org = await db.Orgs.AsNoTracking().FirstOrDefaultAsync(o => o.Id == tenant.OrgId, ct);
-        var orgName = org?.Name ?? "Tổ chức mặc định";
-
-        var certs = await db.Certificates
-            .AsNoTracking()
-            .OrderByDescending(c => c.Id)
-            .ToListAsync(ct);
-
-        var envelopes = await db.SignEnvelopes
-            .AsNoTracking()
+        var orgName = await ResolveOrgNameAsync(ct);
+        var certs = await db.Certificates.AsNoTracking().OrderByDescending(c => c.Id).ToListAsync(ct);
+        var envelopes = await db.SignEnvelopes.AsNoTracking()
             .Include(e => e.Signers.OrderBy(s => s.StepOrder))
             .OrderByDescending(e => e.Id)
             .ToListAsync(ct);
-
-        var logs = await db.SignLogs
-            .AsNoTracking()
+        var logs = await db.SignLogs.AsNoTracking()
             .Include(l => l.Certificate)
             .OrderByDescending(l => l.Id)
-            .Take(25)
+            .Take(30)
             .ToListAsync(ct);
 
         var totalSignCount = await db.SignLogs.CountAsync(ct);
         var activeCerts = certs.Count(c => c.IsUsable);
-        var revokedOrExpired = certs.Count - activeCerts;
         var completedEnvs = envelopes.Count(e => e.Status == EnvelopeStatus.Completed);
         var pendingEnvs = envelopes.Count(e => e.Status == EnvelopeStatus.Pending);
-        var exportedAt = FormatDateTime(DateTime.UtcNow);
 
-        var doc = Document.Create(container =>
-        {
-            container.Page(page =>
+        using var pdf = new LowMemPdfWriter(
+            "MINISIGN PKI · BÁO CÁO HẠ TẦNG KÝ SỐ & CHỨNG THƯ SỐ",
+            "BÁO CÁO TỔNG HỢP CHỨNG THƯ SỐ, HỒ SƠ TRÌNH KÝ & NHẬT KÝ SHA256withRSA",
+            $"Đơn vị: {orgName} · CTS: {certs.Count} · Hồ sơ: {envelopes.Count} · Lượt ký: {totalSignCount}",
+            $"Xuất lúc: {FormatDateTime(DateTime.UtcNow)} UTC",
+            "Hệ thống Ký số & Chứng thực PKI MiniSign — Managed PdfSharpCore",
+            landscape: true);
+
+        pdf.AddKpiRow(
+        [
+            ("Chứng thư số", $"{certs.Count} ({activeCerts} hiệu lực)"),
+            ("Hồ sơ trình ký", $"{envelopes.Count} ({completedEnvs} hoàn tất)"),
+            ("Đang trình ký", pendingEnvs.ToString(CultureInfo.InvariantCulture)),
+            ("Tổng lượt ký RSA", totalSignCount.ToString(CultureInfo.InvariantCulture))
+        ]);
+
+        pdf.AddSectionHeading($"1. DANH SÁCH CHỨNG THƯ SỐ (CA) — {certs.Count} CHỨNG THƯ");
+        pdf.AddTable(
+            ["#", "Chủ thể (CN)", "Nhà cung cấp", "Số Serial", "Thuật toán", "Hiệu lực", "Trạng thái"],
+            [0.4, 2.3, 1.1, 1.5, 1.0, 1.4, 1.1],
+            certs.Select((c, i) => (IReadOnlyList<string>)new[]
             {
-                page.Size(PageSizes.A4);
-                page.Margin(24);
-                page.DefaultTextStyle(x => x.FontFamily(PdfFont).FontSize(8.5f).FontColor(SlateHex));
+                (i + 1).ToString(CultureInfo.InvariantCulture),
+                c.Subject,
+                c.ProviderName,
+                c.Serial,
+                c.Algorithm,
+                $"{FormatDate(c.NotBefore)} - {FormatDate(c.NotAfter)}",
+                Ui.Cert(c).text
+            }).ToList(),
+            "Chưa có chứng thư số nào trong hệ thống.");
 
-                page.Header().Column(col =>
+        pdf.AddSectionHeading($"2. HỒ SƠ TRÌNH KÝ ĐA BƯỚC — {envelopes.Count} HỒ SƠ");
+        pdf.AddTable(
+            ["Mã hồ sơ", "Tên tài liệu", "Giai đoạn (Stage)", "Tiến độ", "Trạng thái", "Ngày tạo (UTC)"],
+            [1.2, 2.5, 1.4, 0.8, 1.1, 1.2],
+            envelopes.Select(e =>
+            {
+                var signedCount = e.Signers.Count(s => s.Status == SignerStatus.Signed);
+                return (IReadOnlyList<string>)new[]
                 {
-                    col.Item().Background(TealHex).Padding(12).Row(row =>
-                    {
-                        row.RelativeItem().Column(left =>
-                        {
-                            left.Item().Text("MINISIGN PKI — BÁO CÁO HẠ TẦNG KÝ SỐ & CHỨNG THƯ SỐ")
-                                .FontSize(13).Bold().FontColor("#FFFFFF");
-                            left.Item().PaddingTop(3).Text($"Đơn vị: {orgName}  •  Thời điểm xuất: {exportedAt} UTC")
-                                .FontSize(8.5f).FontColor("#CCFBF1");
-                        });
-                        row.ConstantItem(90).AlignRight().AlignMiddle()
-                            .Text("SHA256withRSA\nRSA-2048")
-                            .FontSize(8).Bold().FontColor("#FFFFFF");
-                    });
-                });
+                    e.Code,
+                    e.DocName,
+                    Ui.Stage(e.WorkflowStage).text,
+                    $"{signedCount}/{e.Signers.Count}",
+                    Ui.Envelope(e.Status).text,
+                    FormatDateTime(e.CreatedAt)
+                };
+            }).ToList(),
+            "Chưa có hồ sơ trình ký nào.");
 
-                page.Content().PaddingTop(12).Column(col =>
-                {
-                    col.Spacing(12);
+        pdf.AddSectionHeading($"3. NHẬT KÝ KÝ SỐ GẦN NHẤT ({logs.Count}/{totalSignCount} LƯỢT)");
+        pdf.AddTable(
+            ["Tài liệu", "Chủ thể ký", "Serial CTS", "Loại", "SHA-256", "Thời điểm (UTC)"],
+            [2.0, 2.1, 1.5, 0.9, 1.5, 1.3],
+            logs.Select(l => (IReadOnlyList<string>)new[]
+            {
+                l.DocName,
+                l.Certificate?.Subject ?? l.SignerName ?? "—",
+                l.Certificate?.Serial ?? "—",
+                l.ActionType,
+                Shorten(l.Hash, 18),
+                FormatDateTime(l.CreatedAt)
+            }).ToList(),
+            "Chưa có nhật ký ký số.");
 
-                    // KPI Summary Row
-                    col.Item().Row(row =>
-                    {
-                        row.Spacing(8);
-                        AddKpiBox(row, "Chứng thư số", certs.Count.ToString(CultureInfo.InvariantCulture), $"Hiệu lực: {activeCerts} | Khác: {revokedOrExpired}");
-                        AddKpiBox(row, "Hồ sơ trình ký", envelopes.Count.ToString(CultureInfo.InvariantCulture), $"Hoàn tất: {completedEnvs} | Đang chờ: {pendingEnvs}");
-                        AddKpiBox(row, "Tổng lượt ký số", totalSignCount.ToString(CultureInfo.InvariantCulture), "Chuẩn PKCS#1 v1.5");
-                    });
-
-                    // Section 1: Certificates
-                    col.Item().Element(c => SectionHeading(c, $"1. Danh sách Chứng thư số (CA) — {certs.Count} chứng thư"));
-                    col.Item().Table(table =>
-                    {
-                        table.ColumnsDefinition(cols =>
-                        {
-                            cols.ConstantColumn(26);
-                            cols.RelativeColumn(3.0f);
-                            cols.RelativeColumn(2.1f);
-                            cols.RelativeColumn(1.4f);
-                            cols.RelativeColumn(1.7f);
-                            cols.RelativeColumn(1.2f);
-                        });
-
-                        AddTableHeader(table, new[] { "#", "Chủ thể (CN)", "Số Serial", "Thuật toán", "Hiệu lực", "Trạng thái" });
-
-                        for (var i = 0; i < certs.Count; i++)
-                        {
-                            var cert = certs[i];
-                            var bg = i % 2 == 1 ? ZebraHex : "#FFFFFF";
-                            var status = Ui.Cert(cert).text;
-                            AddTableRow(table, bg, new[]
-                            {
-                                (i + 1).ToString(CultureInfo.InvariantCulture),
-                                cert.Subject,
-                                cert.Serial,
-                                cert.Algorithm,
-                                $"{FormatDate(cert.NotBefore)} - {FormatDate(cert.NotAfter)}",
-                                status
-                            });
-                        }
-
-                        if (certs.Count == 0)
-                        {
-                            AddEmptyRow(table, 6, "Chưa có chứng thư số nào trong hệ thống.");
-                        }
-                    });
-
-                    // Section 2: Envelopes
-                    col.Item().Element(c => SectionHeading(c, $"2. Hồ sơ trình ký đa bước — {envelopes.Count} hồ sơ"));
-                    col.Item().Table(table =>
-                    {
-                        table.ColumnsDefinition(cols =>
-                        {
-                            cols.RelativeColumn(1.5f);
-                            cols.RelativeColumn(2.8f);
-                            cols.RelativeColumn(1.1f);
-                            cols.RelativeColumn(1.4f);
-                            cols.RelativeColumn(1.6f);
-                        });
-
-                        AddTableHeader(table, new[] { "Mã hồ sơ", "Tên tài liệu", "Tiến độ", "Trạng thái", "Ngày tạo (UTC)" });
-
-                        for (var i = 0; i < envelopes.Count; i++)
-                        {
-                            var env = envelopes[i];
-                            var bg = i % 2 == 1 ? ZebraHex : "#FFFFFF";
-                            var signedCount = env.Signers.Count(s => s.Status == SignerStatus.Signed);
-                            AddTableRow(table, bg, new[]
-                            {
-                                env.Code,
-                                env.DocName,
-                                $"{signedCount}/{env.Signers.Count} ký",
-                                Ui.Envelope(env.Status).text,
-                                FormatDateTime(env.CreatedAt)
-                            });
-                        }
-
-                        if (envelopes.Count == 0)
-                        {
-                            AddEmptyRow(table, 5, "Chưa có hồ sơ trình ký nào.");
-                        }
-                    });
-
-                    // Section 3: Recent Signing Logs
-                    col.Item().Element(c => SectionHeading(c, $"3. Nhật ký ký số gần nhất (Hiển thị {logs.Count}/{totalSignCount} lượt)"));
-                    col.Item().Table(table =>
-                    {
-                        table.ColumnsDefinition(cols =>
-                        {
-                            cols.RelativeColumn(2.4f);
-                            cols.RelativeColumn(2.4f);
-                            cols.RelativeColumn(1.8f);
-                            cols.RelativeColumn(1.8f);
-                            cols.RelativeColumn(1.5f);
-                        });
-
-                        AddTableHeader(table, new[] { "Tài liệu", "Chủ thể ký", "Serial CTS", "SHA-256", "Thời điểm (UTC)" });
-
-                        for (var i = 0; i < logs.Count; i++)
-                        {
-                            var log = logs[i];
-                            var bg = i % 2 == 1 ? ZebraHex : "#FFFFFF";
-                            AddTableRow(table, bg, new[]
-                            {
-                                log.DocName,
-                                log.Certificate?.Subject ?? "—",
-                                log.Certificate?.Serial ?? "—",
-                                Shorten(log.Hash, 18),
-                                FormatDateTime(log.CreatedAt)
-                            });
-                        }
-
-                        if (logs.Count == 0)
-                        {
-                            AddEmptyRow(table, 5, "Chưa có nhật ký ký số.");
-                        }
-                    });
-                });
-
-                page.Footer().PaddingTop(8).BorderTop(1).BorderColor(BorderHex).PaddingTop(4).Row(row =>
-                {
-                    row.RelativeItem().Text("MiniSign PKI — Báo cáo tổng hợp hạ tầng ký số").FontSize(7.5f).FontColor(MutedHex);
-                    row.ConstantItem(100).AlignRight().Text(txt =>
-                    {
-                        txt.DefaultTextStyle(s => s.FontSize(7.5f).FontColor(MutedHex));
-                        txt.Span("Trang ");
-                        txt.CurrentPageNumber();
-                        txt.Span(" / ");
-                        txt.TotalPages();
-                    });
-                });
-            });
-        });
-
-        return doc.GeneratePdf();
+        return pdf.Finish();
     }
 
     public async Task<byte[]?> ExportEnvelopeCertificatePdfAsync(int envelopeId, CancellationToken ct = default)
@@ -269,180 +161,321 @@ public sealed class SignExportService(AppDbContext db, ITenantContext tenant) : 
 
         if (env == null) return null;
 
-        var org = await db.Orgs.AsNoTracking().FirstOrDefaultAsync(o => o.Id == tenant.OrgId, ct);
-        var orgName = org?.Name ?? "Tổ chức mặc định";
+        var orgName = await ResolveOrgNameAsync(ct);
         var statusText = Ui.Envelope(env.Status).text;
-        var exportedAt = FormatDateTime(DateTime.UtcNow);
+        var stageText = Ui.Stage(env.WorkflowStage).text;
         var signedCount = env.Signers.Count(s => s.Status == SignerStatus.Signed);
 
-        var doc = Document.Create(container =>
-        {
-            container.Page(page =>
+        using var pdf = new LowMemPdfWriter(
+            "CHỨNG NHẬN KÝ SỐ ĐIỆN TỬ · ELECTRONIC SIGNATURE AUDIT CERTIFICATE",
+            $"HỒ SƠ TRÌNH KÝ {env.Code}",
+            $"Đơn vị phát hành: {orgName} · Tiến độ: {signedCount}/{env.Signers.Count} ({statusText})",
+            $"Xuất lúc: {FormatDateTime(DateTime.UtcNow)} UTC",
+            $"MiniSign PKI — Chứng nhận kiểm toán hồ sơ {env.Code}",
+            landscape: false);
+
+        pdf.AddSectionHeading("I. THÔNG TIN HỒ SƠ & MÃ BĂM TOÀN VẸN SHA-256");
+        pdf.AddKeyValueGridWithQr(
+        [
+            ("Mã hồ sơ", env.Code),
+            ("Giai đoạn luồng ký", $"{stageText} ({statusText})"),
+            ("Tên tài liệu", env.DocName),
+            ("Phân loại / Định tuyến", $"{env.Category} ({env.RoutingMode})"),
+            ("Khởi tạo (UTC)", FormatDateTime(env.CreatedAt)),
+            ("Hoàn tất (UTC)", env.CompletedAt.HasValue ? FormatDateTime(env.CompletedAt.Value) : "Chưa hoàn tất"),
+            ("SHA-256 Hash", Shorten(env.ContentHash, 34)),
+            ("Hạn SLA", env.ExpiresAt.HasValue ? FormatDateTime(env.ExpiresAt.Value) : "—")
+        ], $"https://minisign.app/verify?code={env.Code}", $"QR {env.Code}");
+
+        pdf.AddNoteBox("Nội dung tài liệu gốc & Mã băm toàn vẹn đầy đủ",
+            $"SHA-256: {env.ContentHash}\nNội dung: {Truncate(env.Content, 600)}");
+
+        pdf.AddSectionHeading("II. NHẬT KÝ XÁC THỰC NGƯỜI KÝ (AUDIT TRAIL)");
+        pdf.AddTable(
+            ["Bước", "Người ký", "Chứng thư số / Serial", "Trạng thái", "Thời gian (UTC)", "Chữ ký / Ghi chú"],
+            [0.5, 1.8, 2.1, 1.1, 1.3, 1.8],
+            env.Signers.OrderBy(s => s.StepOrder).Select(s =>
             {
-                page.Size(PageSizes.A4);
-                page.Margin(26);
-                page.DefaultTextStyle(x => x.FontFamily(PdfFont).FontSize(9f).FontColor(SlateHex));
-
-                page.Header().Column(col =>
+                var certInfo = s.Certificate != null ? $"{s.Certificate.Subject} ({s.Certificate.Serial})" : $"Cert #{s.CertificateId}";
+                var sigOrNote = !string.IsNullOrWhiteSpace(s.Signature)
+                    ? $"RSA: {Shorten(s.Signature, 24)}"
+                    : !string.IsNullOrWhiteSpace(s.RejectReason)
+                        ? $"Lý do: {s.RejectReason}"
+                        : "Chờ xác thực";
+                return (IReadOnlyList<string>)new[]
                 {
-                    col.Item().Background(TealHex).Padding(14).Row(row =>
-                    {
-                        row.RelativeItem().Column(left =>
-                        {
-                            left.Item().Text("CHỨNG NHẬN KÝ SỐ ĐIỆN TỬ").FontSize(15).Bold().FontColor("#FFFFFF");
-                            left.Item().PaddingTop(2).Text("ELECTRONIC SIGNATURE AUDIT CERTIFICATE — MINISIGN PKI")
-                                .FontSize(8.5f).FontColor("#CCFBF1");
-                        });
-                        row.ConstantItem(140).AlignRight().AlignMiddle().Column(right =>
-                        {
-                            right.Item().AlignRight().Text(env.Code).FontSize(12).Bold().FontColor("#FFFFFF");
-                            right.Item().AlignRight().Text(statusText).FontSize(9).Bold().FontColor("#CCFBF1");
-                        });
-                    });
-                });
+                    $"#{s.StepOrder}",
+                    string.IsNullOrWhiteSpace(s.SignerEmail) ? s.SignerName : $"{s.SignerName} ({s.SignerEmail})",
+                    certInfo,
+                    Ui.Signer(s.Status).text,
+                    s.SignedAt.HasValue ? FormatDateTime(s.SignedAt.Value) : "—",
+                    sigOrNote
+                };
+            }).ToList(),
+            "Chưa có người ký trong hồ sơ.");
 
-                page.Content().PaddingTop(14).Column(col =>
+        pdf.AddNoteBox("Xác nhận kỹ thuật & Pháp lý GDĐT 2023",
+            "Chứng nhận kiểm toán này được sinh tự động từ hệ thống MiniSign PKI. Mọi chữ ký số SHA256withRSA có thể đối chiếu công khai qua mã băm SHA-256 và số Serial chứng thư số trên cổng /verify.");
+        pdf.AddSignatureRow("ĐƠN VỊ PHÁT HÀNH", orgName, "CỔNG CHỨNG THỰC PKI", "MiniSign Trust Gateway");
+
+        return pdf.Finish();
+    }
+
+    public async Task<byte[]> ExportBiExcelAsync(CancellationToken ct = default)
+    {
+        var envs = await db.SignEnvelopes.AsNoTracking().Include(e => e.Signers).OrderByDescending(e => e.Id).ToListAsync(ct);
+        var certs = await db.Certificates.AsNoTracking().OrderBy(c => c.NotAfter).ToListAsync(ct);
+
+        using var wb = new XLWorkbook();
+
+        // Sheet 1: SLA Turnaround per Envelope
+        var ws1 = wb.Worksheets.Add("SLA_HoSoTrinhKy");
+        StyleHeaderRow(ws1,
+        [
+            ("Mã hồ sơ", 18), ("Tên tài liệu", 36), ("Danh mục", 18), ("Giai đoạn", 18),
+            ("Trạng thái", 16), ("Số bước", 10), ("Thời gian xử lý (giờ)", 20), ("SLA (giờ)", 12), ("Đạt SLA", 12), ("Ngày tạo (UTC)", 20)
+        ]);
+        for (int i = 0; i < envs.Count; i++)
+        {
+            var e = envs[i];
+            int r = i + 2;
+            var hours = e.CompletedAt.HasValue ? Math.Round(Math.Max(0.1, (e.CompletedAt.Value - (e.SentAt ?? e.CreatedAt)).TotalHours), 1) : 0;
+            var metSla = e.Status == EnvelopeStatus.Completed && (!e.ExpiresAt.HasValue || e.CompletedAt <= e.ExpiresAt);
+            ws1.Cell(r, 1).Value = e.Code;
+            ws1.Cell(r, 2).Value = e.DocName;
+            ws1.Cell(r, 3).Value = e.Category;
+            ws1.Cell(r, 4).Value = Ui.Stage(e.WorkflowStage).text;
+            ws1.Cell(r, 5).Value = Ui.Envelope(e.Status).text;
+            ws1.Cell(r, 6).Value = e.Signers.Count;
+            ws1.Cell(r, 7).Value = hours;
+            ws1.Cell(r, 8).Value = e.SlaHours;
+            ws1.Cell(r, 9).Value = e.Status == EnvelopeStatus.Completed ? (metSla ? "Đạt" : "Trễ SLA") : "—";
+            ws1.Cell(r, 10).Value = FormatDateTime(e.CreatedAt);
+            ApplyDataRowStyle(ws1, r, 10, i % 2 == 1);
+        }
+
+        // Sheet 2: Bottleneck theo bước ký
+        var ws2 = wb.Worksheets.Add("HieuSuat_BuocKy");
+        StyleHeaderRow(ws2, [("Bước ký", 14), ("Tổng lượt", 14), ("Đã ký", 12), ("Đang chờ", 12), ("Từ chối", 12), ("Độ trễ TB (giờ)", 18)]);
+        var stepGroups = envs.SelectMany(e => e.Signers.Select(s => new { e, s })).GroupBy(x => x.s.StepOrder).OrderBy(g => g.Key).ToList();
+        for (int i = 0; i < stepGroups.Count; i++)
+        {
+            var g = stepGroups[i];
+            int r = i + 2;
+            var waits = g.Where(x => x.s.SignedAt.HasValue)
+                .Select(x => Math.Max(0.1, (x.s.SignedAt!.Value - (x.s.ActivatedAt ?? x.e.SentAt ?? x.e.CreatedAt)).TotalHours)).ToList();
+            ws2.Cell(r, 1).Value = $"Bước #{g.Key}";
+            ws2.Cell(r, 2).Value = g.Count();
+            ws2.Cell(r, 3).Value = g.Count(x => x.s.Status == SignerStatus.Signed);
+            ws2.Cell(r, 4).Value = g.Count(x => x.s.Status == SignerStatus.Pending);
+            ws2.Cell(r, 5).Value = g.Count(x => x.s.Status == SignerStatus.Rejected);
+            ws2.Cell(r, 6).Value = waits.Count > 0 ? Math.Round(waits.Average(), 1) : 0;
+            ApplyDataRowStyle(ws2, r, 6, i % 2 == 1);
+        }
+
+        // Sheet 3: Monitor Chứng thư số
+        var ws3 = wb.Worksheets.Add("SucKhoe_ChungThu");
+        StyleHeaderRow(ws3, [("Chủ thể (CN)", 42), ("Nhà cung cấp", 18), ("Serial", 24), ("Hết hạn", 16), ("Còn lại (ngày)", 16), ("Trạng thái", 20)]);
+        for (int i = 0; i < certs.Count; i++)
+        {
+            var c = certs[i];
+            int r = i + 2;
+            ws3.Cell(r, 1).Value = c.Subject;
+            ws3.Cell(r, 2).Value = c.ProviderName;
+            ws3.Cell(r, 3).Value = c.Serial;
+            ws3.Cell(r, 4).Value = FormatDate(c.NotAfter);
+            ws3.Cell(r, 5).Value = c.DaysUntilExpiry;
+            ws3.Cell(r, 6).Value = Ui.Cert(c).text;
+            ApplyDataRowStyle(ws3, r, 6, i % 2 == 1);
+        }
+
+        using var ms = new MemoryStream();
+        wb.SaveAs(ms);
+        return ms.ToArray();
+    }
+
+    public async Task<byte[]> ExportBiPdfAsync(CancellationToken ct = default)
+    {
+        var orgName = await ResolveOrgNameAsync(ct);
+        var envs = await db.SignEnvelopes.AsNoTracking().Include(e => e.Signers).OrderByDescending(e => e.Id).ToListAsync(ct);
+        var certs = await db.Certificates.AsNoTracking().OrderBy(c => c.NotAfter).ToListAsync(ct);
+
+        var completed = envs.Where(e => e.Status == EnvelopeStatus.Completed).ToList();
+        var declined = envs.Count(e => e.Status == EnvelopeStatus.Rejected);
+        var expired = envs.Count(e => e.Status == EnvelopeStatus.Expired);
+        var issued = envs.Count(e => e.Status != EnvelopeStatus.Draft);
+        var avgHours = completed.Where(e => e.CompletedAt.HasValue)
+            .Select(e => Math.Max(0.1, (e.CompletedAt!.Value - (e.SentAt ?? e.CreatedAt)).TotalHours))
+            .DefaultIfEmpty(0).Average();
+        var compRate = issued > 0 ? Math.Round(completed.Count * 100.0 / issued, 1) : 0;
+
+        using var pdf = new LowMemPdfWriter(
+            "MINISIGN SLA BI · BÁO CÁO HIỆU SUẤT KÝ SỐ & SỨC KHỎE CHỨNG THƯ",
+            "BÁO CÁO QUẢN TRỊ TURNAROUND SLA, BOTTLENECK & DỰ BÁO HẾT HẠN CA",
+            $"Đơn vị: {orgName} · Tổng hồ sơ: {envs.Count} · Hoàn tất: {completed.Count}",
+            $"Ngày xuất: {FormatDateTime(DateTime.UtcNow)} UTC",
+            "MiniSign Signing Turnaround SLA BI · Managed PdfSharpCore",
+            landscape: true);
+
+        pdf.AddKpiRow(
+        [
+            ("TAT Trung bình", $"{avgHours:0.1} giờ"),
+            ("Tỷ lệ hoàn tất", $"{compRate:0.1}%"),
+            ("Từ chối / Quá hạn", $"{declined} / {expired}"),
+            ("CTS Sắp hết hạn <=90n", certs.Count(c => c.Status == CertStatus.Active && c.DaysUntilExpiry <= 90).ToString()),
+            ("CTS Đã thu hồi", certs.Count(c => c.Status == CertStatus.Revoked).ToString())
+        ]);
+
+        var stepRows = envs.SelectMany(e => e.Signers.Select(s => new { e, s }))
+            .GroupBy(x => x.s.StepOrder).OrderBy(g => g.Key)
+            .Select(g =>
+            {
+                var waits = g.Where(x => x.s.SignedAt.HasValue)
+                    .Select(x => Math.Max(0.1, (x.s.SignedAt!.Value - (x.s.ActivatedAt ?? x.e.SentAt ?? x.e.CreatedAt)).TotalHours)).ToList();
+                return (IReadOnlyList<string>)new[]
                 {
-                    col.Spacing(12);
+                    $"Bước {g.Key}",
+                    g.Count().ToString(),
+                    g.Count(x => x.s.Status == SignerStatus.Signed).ToString(),
+                    g.Count(x => x.s.Status == SignerStatus.Pending).ToString(),
+                    g.Count(x => x.s.Status == SignerStatus.Rejected).ToString(),
+                    waits.Count > 0 ? $"{waits.Average():0.1} giờ" : "—"
+                };
+            }).ToList();
 
-                    // Envelope Summary Metadata
-                    col.Item().Border(1).BorderColor(BorderHex).Background(ZebraHex).Padding(12).Column(meta =>
-                    {
-                        meta.Spacing(6);
-                        meta.Item().Text("THÔNG TIN HỒ SƠ & TOÀN VẸN DỮ LIỆU").FontSize(10).Bold().FontColor(TealHex);
+        pdf.AddSectionHeading("1. PHÂN TÍCH ĐỘ TRỄ TỪNG BƯỚC KÝ (STEP BOTTLENECK)");
+        pdf.AddTable(["Bước ký", "Tổng lượt", "Đã ký", "Đang chờ", "Từ chối", "Độ trễ TB"], [1.2, 1.0, 1.0, 1.0, 1.0, 1.2], stepRows);
 
-                        meta.Item().Row(r =>
-                        {
-                            r.RelativeItem().Text(t =>
-                            {
-                                t.Span("Mã hồ sơ: ").Bold();
-                                t.Span(env.Code);
-                            });
-                            r.RelativeItem().Text(t =>
-                            {
-                                t.Span("Đơn vị phát hành: ").Bold();
-                                t.Span(orgName);
-                            });
-                        });
+        var certWarnRows = certs.Where(c => c.Status == CertStatus.Revoked || c.DaysUntilExpiry <= 90)
+            .Select(c => (IReadOnlyList<string>)new[]
+            {
+                c.Subject, c.ProviderName, c.Serial, FormatDate(c.NotAfter),
+                c.Status == CertStatus.Revoked ? "Thu hồi" : $"{c.DaysUntilExpiry} ngày",
+                Ui.Cert(c).text
+            }).ToList();
 
-                        meta.Item().Row(r =>
-                        {
-                            r.RelativeItem().Text(t =>
-                            {
-                                t.Span("Tên tài liệu: ").Bold();
-                                t.Span(env.DocName);
-                            });
-                            r.RelativeItem().Text(t =>
-                            {
-                                t.Span("Tiến độ ký: ").Bold();
-                                t.Span($"{signedCount}/{env.Signers.Count} người ký ({statusText})");
-                            });
-                        });
+        pdf.AddSectionHeading("2. GIÁM SÁT CHỨNG THƯ SẮP HẾT HẠN (<=90 NGÀY) & ĐÃ THU HỒI");
+        pdf.AddTable(["Chủ thể (CN)", "Nhà cung cấp", "Serial", "Hết hạn", "Còn lại", "Cảnh báo"], [2.4, 1.2, 1.5, 1.0, 0.9, 1.3], certWarnRows,
+            "Tất cả chứng thư đều an toàn trên 90 ngày.");
 
-                        meta.Item().Row(r =>
-                        {
-                            r.RelativeItem().Text(t =>
-                            {
-                                t.Span("Khởi tạo (UTC): ").Bold();
-                                t.Span(FormatDateTime(env.CreatedAt));
-                            });
-                            r.RelativeItem().Text(t =>
-                            {
-                                t.Span("Hoàn tất (UTC): ").Bold();
-                                t.Span(env.CompletedAt.HasValue ? FormatDateTime(env.CompletedAt.Value) : "Chưa hoàn tất");
-                            });
-                        });
+        return pdf.Finish();
+    }
 
-                        meta.Item().PaddingTop(2).Column(hashBox =>
-                        {
-                            hashBox.Item().Text("Mã băm toàn vẹn tài liệu (SHA-256 Content Hash):").FontSize(8.5f).Bold().FontColor(MutedHex);
-                            hashBox.Item().PaddingTop(2).Background("#FFFFFF").Border(1).BorderColor(BorderHex).Padding(6)
-                                .Text(env.ContentHash).FontSize(8.5f).Bold();
-                        });
-                    });
+    public async Task<byte[]?> ExportVerificationPdfAsync(string? query, string? documentHash, string? envelopeCode, string? serial, CancellationToken ct = default)
+    {
+        var orgName = await ResolveOrgNameAsync(ct);
+        SignEnvelope? env = null;
+        if (!string.IsNullOrWhiteSpace(envelopeCode))
+            env = await db.SignEnvelopes.IgnoreQueryFilters().Include(e => e.Signers.OrderBy(s => s.StepOrder)).ThenInclude(s => s.Certificate)
+                .FirstOrDefaultAsync(e => e.Code.ToLower() == envelopeCode.Trim().ToLower(), ct);
+        if (env == null && !string.IsNullOrWhiteSpace(documentHash))
+            env = await db.SignEnvelopes.IgnoreQueryFilters().Include(e => e.Signers.OrderBy(s => s.StepOrder)).ThenInclude(s => s.Certificate)
+                .FirstOrDefaultAsync(e => e.ContentHash.ToLower() == documentHash.Trim().ToLower(), ct);
 
-                    // Document content preview
-                    col.Item().Column(box =>
-                    {
-                        box.Item().Text("NỘI DUNG TÀI LIỆU GỐC").FontSize(10).Bold().FontColor(TealHex);
-                        box.Item().PaddingTop(4).Border(1).BorderColor(BorderHex).Background("#FFFFFF").Padding(10)
-                            .Text(Truncate(env.Content, 1500)).FontSize(8.5f).LineHeight(1.35f);
-                    });
+        Certificate? cert = null;
+        if (!string.IsNullOrWhiteSpace(serial))
+            cert = await db.Certificates.IgnoreQueryFilters().FirstOrDefaultAsync(c => c.Serial == serial.Trim(), ct);
 
-                    // Audit Trail Table
-                    col.Item().Column(audit =>
-                    {
-                        audit.Item().Text("NHẬT KÝ XÁC THỰC NGƯỜI KÝ (AUDIT TRAIL)").FontSize(10).Bold().FontColor(TealHex);
-                        audit.Item().PaddingTop(5).Table(table =>
-                        {
-                            table.ColumnsDefinition(cols =>
-                            {
-                                cols.ConstantColumn(34);
-                                cols.RelativeColumn(2.1f);
-                                cols.RelativeColumn(2.2f);
-                                cols.RelativeColumn(1.2f);
-                                cols.RelativeColumn(1.5f);
-                                cols.RelativeColumn(2.0f);
-                            });
+        if (env == null && cert == null && !string.IsNullOrWhiteSpace(query))
+        {
+            var q = query.Trim();
+            env = await db.SignEnvelopes.IgnoreQueryFilters().Include(e => e.Signers.OrderBy(s => s.StepOrder)).ThenInclude(s => s.Certificate)
+                .FirstOrDefaultAsync(e => e.Code.ToLower() == q.ToLower() || e.ContentHash.ToLower() == q.ToLower(), ct);
+            cert ??= await db.Certificates.IgnoreQueryFilters().FirstOrDefaultAsync(c => c.Serial == q, ct);
+        }
 
-                            AddTableHeader(table, new[] { "Bước", "Người ký", "Chứng thư số / Serial", "Trạng thái", "Thời gian (UTC)", "Chữ ký / Ghi chú" });
+        if (env != null)
+            return await ExportEnvelopeCertificatePdfAsync(env.Id, ct);
+        if (cert == null) return null;
 
-                            foreach (var signer in env.Signers.OrderBy(s => s.StepOrder))
-                            {
-                                var bg = signer.StepOrder % 2 == 0 ? ZebraHex : "#FFFFFF";
-                                var certInfo = signer.Certificate != null
-                                    ? $"{signer.Certificate.Subject}\nSerial: {signer.Certificate.Serial}"
-                                    : $"Cert #{signer.CertificateId}";
-                                var signerDisplay = string.IsNullOrWhiteSpace(signer.SignerEmail)
-                                    ? signer.SignerName
-                                    : $"{signer.SignerName}\n{signer.SignerEmail}";
-                                var sigOrNote = !string.IsNullOrWhiteSpace(signer.Signature)
-                                    ? $"RSA: {Shorten(signer.Signature, 28)}"
-                                    : !string.IsNullOrWhiteSpace(signer.RejectReason)
-                                        ? $"Lý do: {signer.RejectReason}"
-                                        : "Chờ ký xác thực";
+        using var pdf = new LowMemPdfWriter(
+            "PHIẾU XÁC THỰC CHỨNG THƯ SỐ CÔNG KHAI",
+            $"XÁC MINH SERIAL {cert.Serial}",
+            $"Đơn vị tra cứu: {orgName} · Trạng thái: {Ui.Cert(cert).text}",
+            $"Ngày kiểm tra: {FormatDateTime(DateTime.UtcNow)} UTC",
+            $"MiniSign Trust Verification · {cert.Serial}",
+            landscape: false);
 
-                                AddTableRow(table, bg, new[]
-                                {
-                                    $"#{signer.StepOrder}",
-                                    signerDisplay,
-                                    certInfo,
-                                    Ui.Signer(signer.Status).text,
-                                    signer.SignedAt.HasValue ? FormatDateTime(signer.SignedAt.Value) : "—",
-                                    sigOrNote
-                                });
-                            }
-                        });
-                    });
+        pdf.AddKeyValueGridWithQr(
+        [
+            ("Chủ thể (CN)", cert.Subject),
+            ("Trạng thái hiện tại", Ui.Cert(cert).text),
+            ("Số Serial", cert.Serial),
+            ("Nhà cung cấp CA", cert.ProviderName),
+            ("Hiệu lực từ", FormatDate(cert.NotBefore)),
+            ("Hiệu lực đến", FormatDate(cert.NotAfter)),
+            ("Thuật toán", cert.Algorithm),
+            ("Ghi chú thu hồi", cert.RevocationReasonCode ?? "Không thu hồi")
+        ], $"https://minisign.app/verify?serial={cert.Serial}", cert.Serial);
 
-                    // Cryptographic Attestation Box
-                    col.Item().Border(1).BorderColor(TealHex).Background(TealSoftHex).Padding(10).Column(note =>
-                    {
-                        note.Item().Text("XÁC NHẬN KỸ THUẬT").FontSize(9.5f).Bold().FontColor(TealHex);
-                        note.Item().PaddingTop(3).Text(
-                            "Chứng nhận này được sinh tự động từ hệ thống MiniSign PKI. Mọi chữ ký số RSA-2048 (SHA256withRSA) " +
-                            "có thể được đối chiếu công khai qua mã băm SHA-256 và số Serial chứng thư số trên cổng xác thực."
-                        ).FontSize(8.2f).FontColor(SlateHex).LineHeight(1.3f);
-                    });
-                });
+        return pdf.Finish();
+    }
 
-                page.Footer().PaddingTop(8).BorderTop(1).BorderColor(BorderHex).PaddingTop(4).Row(row =>
-                {
-                    row.RelativeItem().Text($"MiniSign PKI — Chứng nhận hồ sơ {env.Code} • Xuất lúc {exportedAt} UTC")
-                        .FontSize(7.5f).FontColor(MutedHex);
-                    row.ConstantItem(90).AlignRight().Text(txt =>
-                    {
-                        txt.DefaultTextStyle(s => s.FontSize(7.5f).FontColor(MutedHex));
-                        txt.Span("Trang ");
-                        txt.CurrentPageNumber();
-                        txt.Span(" / ");
-                        txt.TotalPages();
-                    });
-                });
-            });
-        });
+    public byte[] ExportTableExcel(TableExportRequest req)
+    {
+        var headers = req.Headers ?? new List<string>();
+        var rows = req.Rows ?? new List<List<object?>>();
+        var sheetName = SanitizeSheetName(string.IsNullOrWhiteSpace(req.Title) ? "DuLieu" : req.Title);
 
-        return doc.GeneratePdf();
+        using var wb = new XLWorkbook();
+        var ws = wb.Worksheets.Add(sheetName);
+        var cols = Enumerable.Range(0, headers.Count).Select(i =>
+        {
+            double w = req.ColumnWidths != null && i < req.ColumnWidths.Count && req.ColumnWidths[i] > 0
+                ? req.ColumnWidths[i]
+                : Math.Clamp((headers[i]?.Length ?? 10) + 8, 14, 42);
+            return (headers[i], w);
+        }).ToArray();
+
+        StyleHeaderRow(ws, cols);
+        for (int r = 0; r < rows.Count; r++)
+        {
+            var row = rows[r];
+            int excelRow = r + 2;
+            for (int c = 0; c < headers.Count; c++)
+            {
+                var v = c < row.Count ? row[c] : null;
+                ws.Cell(excelRow, c + 1).Value = v?.ToString() ?? "";
+            }
+            ApplyDataRowStyle(ws, excelRow, headers.Count, r % 2 == 1);
+        }
+
+        using var ms = new MemoryStream();
+        wb.SaveAs(ms);
+        return ms.ToArray();
+    }
+
+    public byte[] ExportTablePdf(TableExportRequest req)
+    {
+        var headers = req.Headers ?? new List<string>();
+        var rows = req.Rows ?? new List<List<object?>>();
+        var title = string.IsNullOrWhiteSpace(req.Title) ? "BÁO CÁO DỮ LIỆU MINISIGN" : req.Title.Trim();
+        var subtitle = string.IsNullOrWhiteSpace(req.Subtitle)
+            ? $"Tổng số dòng: {rows.Count} | Xuất lúc: {FormatDateTime(DateTime.UtcNow)} UTC"
+            : req.Subtitle.Trim();
+
+        using var pdf = new LowMemPdfWriter(
+            "MINISIGN PKI · XUẤT DỮ LIỆU BẢNG",
+            title.ToUpperInvariant(),
+            subtitle,
+            $"Xuất lúc: {FormatDateTime(DateTime.UtcNow)}",
+            "Hệ thống Ký số & Chứng thực PKI MiniSign",
+            landscape: headers.Count > 5);
+
+        var weights = Enumerable.Range(0, headers.Count)
+            .Select(i => req.ColumnWidths != null && i < req.ColumnWidths.Count && req.ColumnWidths[i] > 0 ? req.ColumnWidths[i] : 1.0)
+            .ToArray();
+        var strRows = rows
+            .Select(r => (IReadOnlyList<string>)Enumerable.Range(0, headers.Count).Select(c => c < r.Count ? (r[c]?.ToString() ?? "") : "").ToArray())
+            .ToList();
+        pdf.AddTable(headers, weights, strRows);
+        return pdf.Finish();
+    }
+
+    private async Task<string> ResolveOrgNameAsync(CancellationToken ct)
+    {
+        var org = await db.Orgs.AsNoTracking().FirstOrDefaultAsync(o => o.Id == tenant.OrgId, ct);
+        return org?.Name ?? "Tổ chức mặc định";
     }
 
     private static void BuildEnvelopesSheet(XLWorkbook wb, List<SignEnvelope> envelopes)
@@ -578,10 +611,7 @@ public sealed class SignExportService(AppDbContext db, ITenantContext tenant) : 
     private static void ApplyDataRowStyle(IXLWorksheet ws, int row, int colCount, bool zebra)
     {
         var range = ws.Range(row, 1, row, colCount);
-        if (zebra)
-        {
-            range.Style.Fill.BackgroundColor = XLColor.FromHtml(ZebraHex);
-        }
+        if (zebra) range.Style.Fill.BackgroundColor = XLColor.FromHtml(ZebraHex);
         range.Style.Alignment.Vertical = XLAlignmentVerticalValues.Center;
         range.Style.Alignment.WrapText = true;
         range.Style.Border.InsideBorder = XLBorderStyleValues.Thin;
@@ -590,48 +620,11 @@ public sealed class SignExportService(AppDbContext db, ITenantContext tenant) : 
         range.Style.Border.OutsideBorderColor = XLColor.FromHtml("#E2E8F0");
     }
 
-    private static void AddKpiBox(RowDescriptor row, string label, string value, string sub)
+    private static string SanitizeSheetName(string name)
     {
-        row.RelativeItem().Border(1).BorderColor(BorderHex).Background(ZebraHex).Padding(9).Column(col =>
-        {
-            col.Item().Text(label).FontSize(8).Bold().FontColor(MutedHex);
-            col.Item().PaddingTop(2).Text(value).FontSize(16).Bold().FontColor(TealHex);
-            col.Item().PaddingTop(2).Text(sub).FontSize(7.5f).FontColor(MutedHex);
-        });
-    }
-
-    private static void SectionHeading(IContainer container, string title)
-    {
-        container.BorderBottom(1.5f).BorderColor(TealHex).PaddingBottom(3)
-            .Text(title).FontSize(10.5f).Bold().FontColor(TealHex);
-    }
-
-    private static void AddTableHeader(TableDescriptor table, string[] headers)
-    {
-        table.Header(header =>
-        {
-            foreach (var h in headers)
-            {
-                header.Cell().Background(TealHex).PaddingVertical(5).PaddingHorizontal(6)
-                    .Text(h).FontSize(8).Bold().FontColor("#FFFFFF");
-            }
-        });
-    }
-
-    private static void AddTableRow(TableDescriptor table, string bgHex, string[] cells)
-    {
-        foreach (var text in cells)
-        {
-            table.Cell().Background(bgHex).BorderBottom(0.5f).BorderColor(BorderHex)
-                .PaddingVertical(4).PaddingHorizontal(6)
-                .Text(text).FontSize(7.8f).FontColor(SlateHex);
-        }
-    }
-
-    private static void AddEmptyRow(TableDescriptor table, int colSpan, string message)
-    {
-        table.Cell().ColumnSpan((uint)colSpan).Padding(8).AlignCenter()
-            .Text(message).FontSize(8.5f).Italic().FontColor(MutedHex);
+        var invalid = new[] { '\\', '/', '?', '*', '[', ']', ':' };
+        var clean = new string(name.Where(c => !invalid.Contains(c)).ToArray()).Trim();
+        return string.IsNullOrEmpty(clean) ? "DuLieu" : (clean.Length > 31 ? clean[..31] : clean);
     }
 
     private static string FormatDate(DateTime dt) => dt.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture);
@@ -646,6 +639,6 @@ public sealed class SignExportService(AppDbContext db, ITenantContext tenant) : 
     private static string Truncate(string? value, int maxLen)
     {
         if (string.IsNullOrWhiteSpace(value)) return "—";
-        return value.Length <= maxLen ? value : value[..maxLen] + "\n... (đã rút gọn)";
+        return value.Length <= maxLen ? value : value[..maxLen] + "... (đã rút gọn)";
     }
 }

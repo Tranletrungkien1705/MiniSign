@@ -1,9 +1,11 @@
+using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.EntityFrameworkCore;
 using MiniSign.Data;
 using MiniSign.Models;
 using MiniSign.Services;
 using Serilog;
 
+LowMemPdfWriter.EnsureFontResolver();
 AppContext.SetSwitch("Npgsql.EnableLegacyTimestampBehavior", true);
 FleetObs.ConfigureLogger("minisign");
 
@@ -13,23 +15,71 @@ builder.WebHost.UseUrls($"http://0.0.0.0:{Environment.GetEnvironmentVariable("PO
 
 var conn = Environment.GetEnvironmentVariable("CONNECTION_STRING")
     ?? builder.Configuration.GetConnectionString("DefaultConnection") ?? "Data Source=minisign.db";
+var usePostgres = DbUtil.IsPostgres(conn);
 builder.Services.AddDbContext<AppDbContext>(o =>
 {
-    if (DbUtil.IsPostgres(conn)) o.UseNpgsql(DbUtil.ToNpgsql(conn));
+    if (usePostgres) o.UseNpgsql(DbUtil.ToNpgsql(conn));
     else o.UseSqlite(conn);
 });
 builder.Services.AddScoped<ITenantContext, TenantContext>();
 builder.Services.AddScoped<ISignService, SignService>();
 builder.Services.AddScoped<ISignExportService, SignExportService>();
+builder.Services.AddSingleton<StartupSeedState>();
+builder.Services.Configure<ForwardedHeadersOptions>(o =>
+{
+    o.ForwardedHeaders = ForwardedHeaders.XForwardedProto | ForwardedHeaders.XForwardedHost;
+    o.KnownNetworks.Clear();
+    o.KnownProxies.Clear();
+});
 builder.Services.AddFleetObs();
-builder.Services.AddControllersWithViews();
+builder.Services.AddControllers();
 
 var app = builder.Build();
-using (var scope = app.Services.CreateScope())
+app.UseForwardedHeaders();
+
+var seedState = app.Services.GetRequiredService<StartupSeedState>();
+if (usePostgres && !app.Environment.IsEnvironment("Testing"))
+{
+    app.Lifetime.ApplicationStarted.Register(() =>
+    {
+        _ = Task.Run(async () =>
+        {
+            for (var attempt = 1; attempt <= 3; attempt++)
+            {
+                try
+                {
+                    using var scope = app.Services.CreateScope();
+                    await Seeder.SeedAsync(scope.ServiceProvider.GetRequiredService<AppDbContext>());
+                    seedState.MarkReady();
+                    Log.Information("MiniSign PostgreSQL background seeding completed.");
+                    break;
+                }
+                catch (Exception ex)
+                {
+                    Log.Warning(ex, "MiniSign PostgreSQL seeding attempt {Attempt} failed.", attempt);
+                    if (attempt < 3) await Task.Delay(3000);
+                    else seedState.MarkFailed(ex);
+                }
+            }
+        });
+    });
+}
+else
+{
+    using var scope = app.Services.CreateScope();
     await Seeder.SeedAsync(scope.ServiceProvider.GetRequiredService<AppDbContext>());
+    seedState.MarkReady();
+}
 
 app.UseFleetObs();
 FleetObs.ReportLicense(Environment.GetEnvironmentVariable("SSO_AUTHORITY") ?? "https://minisso.onrender.com", "minisign");
+
+app.Use(async (ctx, next) =>
+{
+    if (ctx.Request.Path.StartsWithSegments("/api"))
+        await seedState.WaitReadyAsync(ctx.RequestAborted);
+    await next();
+});
 
 app.Use(async (ctx, next) =>
 {
@@ -39,7 +89,7 @@ app.Use(async (ctx, next) =>
     {
         using var lookup = app.Services.CreateScope();
         var ldb = lookup.ServiceProvider.GetRequiredService<AppDbContext>();
-        var org = await ldb.Orgs.FirstOrDefaultAsync(o => o.ApiKey == key);
+        var org = await ldb.Orgs.FirstOrDefaultAsync(o => o.ApiKey == key && o.IsActive);
         if (org != null) ctx.RequestServices.GetRequiredService<ITenantContext>().OrgId = org.Id;
     }
     await next();
@@ -47,7 +97,7 @@ app.Use(async (ctx, next) =>
 
 app.UseDefaultFiles();
 app.UseStaticFiles();
-app.MapGet("/healthz", () => "ok");
+app.MapGet("/healthz", () => Results.Ok(new { status = "ok", seeded = seedState.IsReady }));
 app.MapGet("/api/summary", async (ISignService svc) =>
 {
     var d = await svc.DashboardAsync();
@@ -66,14 +116,20 @@ app.MapPost("/api/sign", async (SignDto dto, ISignService svc) =>
 app.MapPost("/api/verify", async (VerifyDto dto, ISignService svc) =>
 {
     var r = await svc.VerifyAsync(dto.Serial ?? "", dto.Content ?? "", dto.Signature ?? "");
-    return Results.Ok(new { valid = r.valid, msg = r.msg, subject = r.subject, serial = r.serial, signedAt = r.signedAt });
+    return Results.Ok(new { valid = r.valid, msg = r.msg, subject = r.subject, serial = r.serial, signedAt = r.signedAt, verdictCode = r.verdictCode });
 });
 
 app.MapPost("/api/orgs/register", async (RegisterOrgDto dto, AppDbContext db) =>
 {
     if (string.IsNullOrWhiteSpace(dto.Name)) return Results.BadRequest(new { error = "Cần Name." });
-    var org = new Org { Name = dto.Name.Trim(), ApiKey = "sign_" + Guid.NewGuid().ToString("N") };
-    db.Orgs.Add(org); await db.SaveChangesAsync();
+    var org = new Org
+    {
+        Code = "ORG-" + Guid.NewGuid().ToString("N")[..4].ToUpperInvariant(),
+        Name = dto.Name.Trim(),
+        ApiKey = "sign_" + Guid.NewGuid().ToString("N")
+    };
+    db.Orgs.Add(org);
+    await db.SaveChangesAsync();
     return Results.Ok(new { orgId = org.Id, apiKey = org.ApiKey });
 });
 
@@ -95,7 +151,7 @@ app.MapPost("/api/import/certs", async (List<ImportCertDto> rows, ISignService s
     return Results.Ok(new { added, skipped, total = added + skipped });
 });
 
-app.MapControllerRoute(name: "default", pattern: "{controller=Home}/{action=Index}/{id?}");
+app.MapControllers();
 app.MapFallbackToFile("index.html");
 app.Run();
 
@@ -103,3 +159,18 @@ record SignDto(int CertId, string? DocName, string? Content);
 record VerifyDto(string? Serial, string? Content, string? Signature);
 record RegisterOrgDto(string Name);
 record ImportCertDto(string? Subject, int Years);
+
+sealed class StartupSeedState
+{
+    private readonly TaskCompletionSource _tcs = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    public bool IsReady { get; private set; }
+    public void MarkReady() { IsReady = true; _tcs.TrySetResult(); }
+    public void MarkFailed(Exception ex) { _tcs.TrySetException(ex); }
+    public async Task WaitReadyAsync(CancellationToken ct)
+    {
+        if (IsReady) return;
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        cts.CancelAfter(TimeSpan.FromSeconds(20));
+        await _tcs.Task.WaitAsync(cts.Token);
+    }
+}

@@ -13,6 +13,8 @@ public class AppDbContext : DbContext
     public DbSet<SignLog> SignLogs => Set<SignLog>();
     public DbSet<SignEnvelope> SignEnvelopes => Set<SignEnvelope>();
     public DbSet<EnvelopeSigner> EnvelopeSigners => Set<EnvelopeSigner>();
+    public DbSet<SignerContact> SignerContacts => Set<SignerContact>();
+    public DbSet<VerifyAuditLog> VerifyAuditLogs => Set<VerifyAuditLog>();
 
     protected override void OnModelCreating(ModelBuilder b)
     {
@@ -22,6 +24,7 @@ public class AppDbContext : DbContext
         {
             e.HasIndex(x => x.Serial).IsUnique();           // verify công khai xuyên tenant theo serial
             e.Ignore(x => x.IsUsable);
+            e.Ignore(x => x.DaysUntilExpiry);
             e.HasQueryFilter(x => x.OrgId == _orgId);
         });
         b.Entity<SignLog>(e =>
@@ -40,6 +43,16 @@ public class AppDbContext : DbContext
             e.HasIndex(x => new { x.EnvelopeId, x.StepOrder });
             e.HasOne(x => x.Envelope).WithMany(x => x.Signers).HasForeignKey(x => x.EnvelopeId);
             e.HasOne(x => x.Certificate).WithMany().HasForeignKey(x => x.CertificateId);
+            e.HasQueryFilter(x => x.OrgId == _orgId);
+        });
+        b.Entity<SignerContact>(e =>
+        {
+            e.HasIndex(x => new { x.OrgId, x.ContactCode }).IsUnique();
+            e.HasQueryFilter(x => x.OrgId == _orgId);
+        });
+        b.Entity<VerifyAuditLog>(e =>
+        {
+            e.HasIndex(x => new { x.OrgId, x.VerifiedAt });
             e.HasQueryFilter(x => x.OrgId == _orgId);
         });
     }

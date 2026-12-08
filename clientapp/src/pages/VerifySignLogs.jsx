@@ -1,0 +1,344 @@
+import React, { useEffect, useState } from 'react'
+import { useNavigate, useSearchParams } from 'react-router-dom'
+import { api, fmtDate, fmtDateTime } from '../api'
+import { Badge, Field, Flash, Icon, Pager, QrImg } from '../components/Ui'
+import { SignLogDrawer } from './DashboardEnvelopes'
+
+async function sha256FileHex(file) {
+  const buf = await file.arrayBuffer()
+  const hashBuf = await crypto.subtle.digest('SHA-256', buf)
+  return Array.from(new Uint8Array(hashBuf)).map(b => b.toString(16).padStart(2, '0')).join('')
+}
+
+export function Verify() {
+  const [sp] = useSearchParams()
+  const [mode, setMode] = useState('lookup') // lookup | rsa
+  const [query, setQuery] = useState(sp.get('code') || sp.get('serial') || sp.get('hash') || '')
+  const [fileInfo, setFileInfo] = useState(null)
+  const [drag, setDrag] = useState(false)
+
+  const [rsaForm, setRsaForm] = useState({ serial: '', content: '', signature: '' })
+  const [res, setRes] = useState(null)
+  const [err, setErr] = useState('')
+
+  const runPublicVerify = async (overrideQuery) => {
+    setErr('')
+    const q = (overrideQuery ?? query).trim()
+    if (!q) { setErr('Vui lòng nhập SHA-256 Hash, Mã hồ sơ hoặc Serial chứng thư, hoặc thả tệp tài liệu.'); return }
+    try {
+      const r = await api.verifyPublic({ query: q })
+      setRes(r.data)
+    } catch (e) { setErr(e.message) }
+  }
+
+  const runRsaVerify = async () => {
+    setErr('')
+    try {
+      const r = await api.verifyPublic({ serial: rsaForm.serial, content: rsaForm.content, signature: rsaForm.signature })
+      setRes(r.data)
+    } catch (e) { setErr(e.message) }
+  }
+
+  useEffect(() => {
+    const initial = sp.get('code') || sp.get('serial') || sp.get('hash')
+    if (initial) runPublicVerify(initial)
+  }, [])
+
+  const handleFile = async (file) => {
+    if (!file) return
+    try {
+      const hex = await sha256FileHex(file)
+      setFileInfo({ name: file.name, size: file.size, hash: hex })
+      setQuery(hex)
+      await runPublicVerify(hex)
+    } catch (e) { setErr(`Không tính được SHA-256 của tệp: ${e.message}`) }
+  }
+
+  const verdictStyle = res?.valid
+    ? { border: 'var(--ok)', color: 'var(--ok)', title: 'HỢP LỆ — ĐÁNG TIN CẬY' }
+    : { border: 'var(--err)', color: 'var(--err)', title: `KHÔNG HỢP LỆ (${res?.verdictCode || 'INVALID'})` }
+
+  return (
+    <>
+      <div className="card">
+        <div className="card-header">
+          <div>
+            <h1 className="card-title">Cổng Xác thực Công khai (Hash / Hồ sơ / Chứng thư RSA)</h1>
+            <div className="muted">Tính SHA-256 ngay trên trình duyệt (Web Crypto API) · Kiểm tra chuỗi chứng thư, thu hồi CRL &amp; hạn hiệu lực</div>
+          </div>
+          <div className="tabs" style={{ marginBottom: 0 }}>
+            <button type="button" className={`tab-btn ${mode === 'lookup' ? 'active' : ''}`} onClick={() => setMode('lookup')}>Tra cứu File / Hash / Mã HS</button>
+            <button type="button" className={`tab-btn ${mode === 'rsa' ? 'active' : ''}`} onClick={() => setMode('rsa')}>Xác thực Chữ ký RSA Base64</button>
+          </div>
+        </div>
+
+        {err && <Flash msg={{ ok: false, text: err }} />}
+
+        {mode === 'lookup' ? (
+          <>
+            <div
+              className={`dropzone ${drag ? 'drag' : ''}`}
+              onDragOver={e => { e.preventDefault(); setDrag(true) }}
+              onDragLeave={() => setDrag(false)}
+              onDrop={e => { e.preventDefault(); setDrag(false); handleFile(e.dataTransfer.files?.[0]) }}
+              onClick={() => document.getElementById('verify-file-input')?.click()}
+            >
+              <input id="verify-file-input" type="file" style={{ display: 'none' }} onChange={e => handleFile(e.target.files?.[0])} />
+              <div className="row" style={{ justifyContent: 'center', marginBottom: 6 }}>
+                <Icon name="upload" size={20} />
+                <strong>Kéo &amp; thả tệp PDF / XML / Văn bản vào đây hoặc bấm để chọn tệp</strong>
+              </div>
+              <div className="muted">Tệp được băm SHA-256 trực tiếp trên trình duyệt — dữ liệu gốc không rời khỏi thiết bị</div>
+              {fileInfo && (
+                <div className="pill" style={{ marginTop: 8 }}>
+                  {fileInfo.name} ({fileInfo.size} B) → <span className="mono">{fileInfo.hash}</span>
+                </div>
+              )}
+            </div>
+
+            <div className="row" style={{ marginTop: 14, alignItems: 'flex-end' }}>
+              <Field label="Hoặc nhập SHA-256 Hash / Mã hồ sơ (HS-...) / Số Serial chứng thư *">
+                <input placeholder="VD: HS-2026-DS01 hoặc vnptca202601aabbcc01 hoặc mã băm 64 ký tự hex..." value={query} onChange={e => setQuery(e.target.value)}
+                  onKeyDown={e => e.key === 'Enter' && runPublicVerify()} />
+              </Field>
+              <button type="button" className="btn sm" onClick={() => runPublicVerify()}><Icon name="shield" size={14} /> Kiểm tra ngay</button>
+            </div>
+
+            <div className="row" style={{ marginTop: 10 }}>
+              <span className="muted">Kiểm tra nhanh:</span>
+              <button type="button" className="btn ghost xs" onClick={() => { setQuery('HS-2026-DS01'); runPublicVerify('HS-2026-DS01') }}>HS-2026-DS01 (Hợp lệ)</button>
+              <button type="button" className="btn ghost xs" onClick={() => { setQuery('HS-2026-DS05'); runPublicVerify('HS-2026-DS05') }}>HS-2026-DS05 (Đang ký 3 bước)</button>
+              <button type="button" className="btn ghost xs" onClick={() => { setQuery('bkavca2026079988776607'); runPublicVerify('bkavca2026079988776607') }}>bkavca...07 (Đã thu hồi)</button>
+            </div>
+          </>
+        ) : (
+          <>
+            <div className="form-grid" style={{ marginBottom: 10 }}>
+              <Field label="Serial chứng thư *"><input placeholder="VD: 54c0ffee1234abcd5678" value={rsaForm.serial} onChange={e => setRsaForm({ ...rsaForm, serial: e.target.value })} /></Field>
+            </div>
+            <Field label="Nội dung tài liệu gốc *"><textarea rows={3} value={rsaForm.content} onChange={e => setRsaForm({ ...rsaForm, content: e.target.value })} /></Field>
+            <div style={{ marginTop: 10 }}>
+              <Field label="Chữ ký Base64 *"><textarea rows={3} value={rsaForm.signature} onChange={e => setRsaForm({ ...rsaForm, signature: e.target.value })} /></Field>
+            </div>
+            <div style={{ marginTop: 12 }}>
+              <button type="button" className="btn sm" onClick={runRsaVerify}><Icon name="shield" size={14} /> Kiểm tra chữ ký RSA</button>
+            </div>
+          </>
+        )}
+      </div>
+
+      {res && (
+        <div className="card" style={{ borderLeft: `5px solid ${verdictStyle.border}` }}>
+          <div className="card-header">
+            <div>
+              <h2 style={{ margin: 0, color: verdictStyle.color }}>{verdictStyle.title}</h2>
+              <div style={{ marginTop: 4 }}>{res.msg}</div>
+            </div>
+            <div className="row">
+              {res.qrPayload && <QrImg text={res.qrPayload} size={76} />}
+              {(res.matchedEnvelope || res.certificate) && (
+                <button type="button" className="btn ghost sm" onClick={() => api.exportVerifyReportPdf({
+                  code: res.matchedEnvelope?.code,
+                  serial: res.certificate?.serial,
+                  q: query
+                }).catch(e => setErr(e.message))}>
+                  <Icon name="printer" size={14} /> In Phiếu Xác thực (PDF)
+                </button>
+              )}
+            </div>
+          </div>
+
+          {res.certificate && (
+            <>
+              <div className="section-h" style={{ marginTop: 0 }}>Thông tin Chứng thư số (CA)</div>
+              <div className="dl">
+                <div className="dl-item"><span className="k">Chủ thể (CN)</span><span className="v">{res.certificate.subject}</span></div>
+                <div className="dl-item"><span className="k">Nhà cung cấp CA</span><span className="v">{res.certificate.providerName}</span></div>
+                <div className="dl-item"><span className="k">Serial</span><span className="v mono">{res.certificate.serial}</span></div>
+                <div className="dl-item"><span className="k">Trạng thái CTS</span><span className="v"><Badge text={res.certificate.statusText} css={res.certificate.statusCss} /></span></div>
+                <div className="dl-item"><span className="k">Hiệu lực</span><span className="v tnum">{fmtDate(res.certificate.notBefore)} – {fmtDate(res.certificate.notAfter)}</span></div>
+                {res.signedAt && <div className="dl-item"><span className="k">Thời điểm ký</span><span className="v tnum">{fmtDateTime(res.signedAt)}</span></div>}
+              </div>
+            </>
+          )}
+
+          {res.matchedEnvelope && (
+            <>
+              <div className="section-h">Hồ sơ trình ký khớp &amp; Chuỗi chứng thư người ký ({res.signerChain?.length || 0})</div>
+              <div className="dl">
+                <div className="dl-item"><span className="k">Mã hồ sơ</span><span className="v mono">{res.matchedEnvelope.code}</span></div>
+                <div className="dl-item"><span className="k">Tài liệu</span><span className="v">{res.matchedEnvelope.docName}</span></div>
+                <div className="dl-item"><span className="k">Giai đoạn / Trạng thái</span><span className="v">{res.matchedEnvelope.workflowStageText} ({res.matchedEnvelope.statusText})</span></div>
+                <div className="dl-item" style={{ gridColumn: '1 / -1' }}><span className="k">SHA-256 Content Hash</span><span className="v mono" style={{ fontSize: 12 }}>{res.matchedEnvelope.contentHash}</span></div>
+              </div>
+              <div className="table-wrap">
+                <table>
+                  <thead><tr><th>Bước</th><th>Người ký / Vai trò</th><th>Chứng thư &amp; Nhà cung cấp</th><th>Trạng thái CTS</th><th>Trạng thái ký</th><th>Thời gian</th></tr></thead>
+                  <tbody>
+                    {(res.signerChain || []).map(s => (
+                      <tr key={s.id}>
+                        <td className="tnum">#{s.stepOrder}</td>
+                        <td><strong>{s.signerName}</strong><div className="muted" style={{ fontSize: 11 }}>{s.roleName} · {s.signerEmail}</div></td>
+                        <td><div className="cell-ellipsis">{s.certSubject}</div><div className="mono muted" style={{ fontSize: 11 }}>{s.certSerial} ({s.certProvider})</div></td>
+                        <td><Badge text={s.certStatus} css={s.certStatusCss} /></td>
+                        <td><Badge text={s.statusText} css={s.statusCss} /></td>
+                        <td className="tnum muted">{s.signedAt ? fmtDateTime(s.signedAt) : '—'}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </>
+          )}
+
+          {res.matchedLogs?.length > 0 && (
+            <>
+              <div className="section-h">Nhật ký ký số đối chiếu ({res.matchedLogs.length})</div>
+              <div className="table-wrap">
+                <table>
+                  <thead><tr><th>Tài liệu</th><th>Người ký / Chủ thể</th><th>Serial</th><th>Thao tác</th><th>Thời điểm</th></tr></thead>
+                  <tbody>
+                    {res.matchedLogs.map(l => (
+                      <tr key={l.id}>
+                        <td>{l.docName}</td>
+                        <td>{l.signerName || l.certSubject}</td>
+                        <td className="mono">{l.certSerial}</td>
+                        <td><span className="pill">{l.actionType}</span></td>
+                        <td className="tnum muted">{fmtDateTime(l.createdAt)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </>
+          )}
+        </div>
+      )}
+    </>
+  )
+}
+
+export function Sign() {
+  const nav = useNavigate()
+  const [sp] = useSearchParams()
+  const [certs, setCerts] = useState([])
+  const [f, setF] = useState({ certId: sp.get('certId') || '', docName: 'hopdong_dichvu.pdf', content: '' })
+  const [res, setRes] = useState(null)
+  const [err, setErr] = useState(null)
+
+  useEffect(() => {
+    api.certs().then(r => {
+      const usable = r.data.filter(c => c.usable)
+      setCerts(usable)
+      if (!f.certId && usable[0]) setF(s => ({ ...s, certId: usable[0].id }))
+    })
+  }, [])
+
+  const doSign = async () => {
+    try { const r = await api.sign({ certId: Number(f.certId), docName: f.docName, content: f.content }); setRes(r.data); setErr(null) }
+    catch (e) { setErr(e.message); setRes(null) }
+  }
+
+  return (
+    <>
+      <div className="card">
+        <div className="card-header"><h1 className="card-title">Ký tài liệu trực tiếp (SHA256withRSA)</h1></div>
+        <div className="form-grid" style={{ marginBottom: 12 }}>
+          <Field label="Chứng thư ký">
+            <select value={f.certId} onChange={e => setF({ ...f, certId: e.target.value })}>
+              {certs.map(c => <option key={c.id} value={c.id}>{c.subject} ({c.serial})</option>)}
+            </select>
+          </Field>
+          <Field label="Tên tài liệu">
+            <input value={f.docName} onChange={e => setF({ ...f, docName: e.target.value })} />
+          </Field>
+        </div>
+        <Field label="Nội dung tài liệu cần ký *">
+          <textarea rows={5} value={f.content} onChange={e => setF({ ...f, content: e.target.value })} placeholder="Dán nội dung XML, JSON hoặc văn bản cần ký số…" />
+        </Field>
+        <div className="row" style={{ marginTop: 12 }}>
+          <button type="button" className="btn sm" onClick={doSign} disabled={!f.certId}><Icon name="pen" size={14} /> Ký số ngay</button>
+          <button type="button" className="btn ghost sm" onClick={() => nav('/verify')}><Icon name="shield" size={14} /> Mở Cổng xác thực</button>
+        </div>
+      </div>
+
+      {err && <Flash msg={{ ok: false, text: err }} />}
+      {res && (
+        <div className="card" style={{ borderLeft: '4px solid var(--ok)' }}>
+          <div className="card-header"><h2 className="card-title" style={{ color: 'var(--ok)' }}>Đã ký số thành công</h2><Badge text={res.algo} css="success" /></div>
+          <div className="dl">
+            <div className="dl-item"><span className="k">Serial CTS</span><span className="v mono">{res.serial}</span></div>
+            <div className="dl-item"><span className="k">SHA-256</span><span className="v mono" style={{ fontSize: 12 }}>{res.hash}</span></div>
+            <div className="dl-item" style={{ gridColumn: '1 / -1' }}><span className="k">Chữ ký số (Base64)</span><span className="v mono" style={{ fontSize: 11.5 }}>{res.signature}</span></div>
+          </div>
+        </div>
+      )}
+    </>
+  )
+}
+
+export function Logs() {
+  const [paged, setPaged] = useState({ items: [], totalCount: 0, page: 1, pageSize: 15, totalPages: 1 })
+  const [q, setQ] = useState('')
+  const [page, setPage] = useState(1)
+  const [pageSize, setPageSize] = useState(15)
+  const [selected, setSelected] = useState(null)
+
+  const load = (p = page, ps = pageSize) => api.signlogs({ q, page: p, pageSize: ps }).then(r => setPaged(r.data))
+  useEffect(() => { load(page, pageSize) }, [page, pageSize])
+
+  const exportTable = (type) => {
+    const payload = {
+      title: 'Nhật ký Ký số toàn hệ thống',
+      fileName: `minisign-signlogs.${type}`,
+      headers: ['Tài liệu', 'Chủ thể CTS', 'Serial CTS', 'Loại thao tác', 'SHA-256', 'Thời điểm'],
+      rows: paged.items.map(l => [l.docName, l.cert, l.serial, l.actionType || 'Sign', l.hash, fmtDateTime(l.createdAt)])
+    }
+    return type === 'xlsx' ? api.exportTableExcel(payload) : api.exportTablePdf(payload)
+  }
+
+  return (
+    <>
+      <div className="card">
+        <div className="card-header">
+          <h1 className="card-title">Nhật ký ký số toàn hệ thống</h1>
+          <div className="row">
+            <button type="button" className="btn ghost sm" onClick={() => exportTable('xlsx')}><Icon name="file" size={14} /> Xuất Excel</button>
+            <button type="button" className="btn ghost sm" onClick={() => exportTable('pdf')}><Icon name="printer" size={14} /> In PDF</button>
+          </div>
+        </div>
+        <div className="filter-bar">
+          <div className="f-item" style={{ flex: 2 }}>
+            <label>Tìm tài liệu / chủ thể / SHA-256 / mã hồ sơ</label>
+            <input placeholder="VD: HopDong, HS-2026..." value={q} onChange={e => setQ(e.target.value)}
+              onKeyDown={e => e.key === 'Enter' && (setPage(1), load(1, pageSize))} />
+          </div>
+          <button type="button" className="btn sm" onClick={() => { setPage(1); load(1, pageSize) }}><Icon name="search" size={14} /> Tìm</button>
+        </div>
+        <div className="table-wrap">
+          <table>
+            <thead><tr><th>Tài liệu</th><th>Chủ thể</th><th>Serial CTS</th><th>Thao tác</th><th>SHA-256</th><th>Kích thước</th><th>Thời điểm</th><th></th></tr></thead>
+            <tbody>
+              {paged.items.map(l => (
+                <tr key={l.id} className="clickable" onClick={() => setSelected(l)}>
+                  <td><div className="cell-ellipsis"><strong>{l.docName}</strong></div></td>
+                  <td><div className="cell-ellipsis">{l.cert}</div></td>
+                  <td className="mono">{l.serial}</td>
+                  <td><span className="pill">{l.actionType || 'Sign'}</span></td>
+                  <td className="mono muted">{l.hash?.slice(0, 16)}…</td>
+                  <td className="tnum">{l.contentLength} B</td>
+                  <td className="muted tnum">{fmtDateTime(l.createdAt)}</td>
+                  <td className="right"><span className="row-arrow">›</span></td>
+                </tr>
+              ))}
+              {paged.items.length === 0 && <tr><td colSpan={8} className="muted" style={{ padding: 20 }}>Chưa có nhật ký nào.</td></tr>}
+            </tbody>
+          </table>
+        </div>
+        <Pager page={paged.page} pageSize={paged.pageSize} totalCount={paged.totalCount} totalPages={paged.totalPages}
+          onPage={p => setPage(p)} onPageSize={ps => { setPageSize(ps); setPage(1) }} />
+      </div>
+      {selected && <SignLogDrawer log={selected} onClose={() => setSelected(null)} />}
+    </>
+  )
+}

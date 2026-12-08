@@ -5,36 +5,122 @@ async function req(path, opts = {}) {
     headers: { 'Content-Type': 'application/json' },
     credentials: 'same-origin',
     ...opts,
-    body: opts.body ? JSON.stringify(opts.body) : undefined
+    body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined
   })
   const text = await res.text()
   let data = null
   try { data = text ? JSON.parse(text) : null } catch { data = { error: text } }
-  if (!res.ok) throw new Error(data?.error || `Lỗi ${res.status}`)
+  if (!res.ok) throw new Error(data?.error || data?.msg || `Lỗi HTTP ${res.status}`)
   return { data, cache: res.headers.get('X-Cache') }
+}
+
+export async function downloadFile(url, opts = {}, fallbackName = 'export.bin') {
+  const headers = {}
+  if (opts.body !== undefined) headers['Content-Type'] = 'application/json'
+  const res = await fetch(url, {
+    credentials: 'same-origin',
+    method: opts.method || 'GET',
+    headers,
+    body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined
+  })
+  if (!res.ok) {
+    let msg = `Lỗi xuất tệp HTTP ${res.status}`
+    try {
+      const data = await res.json()
+      msg = data?.error || data?.message || msg
+    } catch { /* ignore */ }
+    throw new Error(msg)
+  }
+  const blob = await res.blob()
+  const cd = res.headers.get('Content-Disposition') || ''
+  const match = cd.match(/filename\*=UTF-8''([^;]+)|filename="?([^";]+)"?/i)
+  const fileName = decodeURIComponent(match?.[1] || match?.[2] || fallbackName)
+  const objUrl = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = objUrl
+  a.download = fileName
+  document.body.appendChild(a)
+  a.click()
+  a.remove()
+  setTimeout(() => URL.revokeObjectURL(objUrl), 1500)
+}
+
+const qs = (obj) => {
+  const sp = new URLSearchParams()
+  Object.entries(obj || {}).forEach(([k, v]) => {
+    if (v !== undefined && v !== null && v !== '') sp.set(k, String(v))
+  })
+  const s = sp.toString()
+  return s ? `?${s}` : ''
 }
 
 export const api = {
   dashboard: () => req('/dashboard'),
-  certs: () => req('/certs'),
+
+  // Certificates & Expiry/Revocation Monitor
+  certs: (p) => req(`/certs${qs(p)}`),
+  certMonitor: () => req('/certs/monitor'),
   createCert: (b) => req('/certs', { method: 'POST', body: b }),
-  revoke: (id) => req(`/certs/${id}/revoke`, { method: 'POST' }),
+  updateCert: (id, b) => req(`/certs/${id}`, { method: 'PUT', body: b }),
+  deleteCert: (id) => req(`/certs/${id}`, { method: 'DELETE' }),
+  revoke: (id, b) => req(`/certs/${id}/revoke`, { method: 'POST', body: b || {} }),
+  renewCert: (id, years = 1) => req(`/certs/${id}/renew`, { method: 'POST', body: { years } }),
+
+  // Sign & Public Verification
   sign: (b) => req('/sign', { method: 'POST', body: b }),
   verify: (b) => req('/verify', { method: 'POST', body: b }),
-  signlogs: (certId) => req(`/signlogs${certId ? `?certId=${certId}` : ''}`),
-  envelopes: () => req('/envelopes'),
+  verifyPublic: (b) => req('/public/verify', { method: 'POST', body: b }),
+  qrSvgUrl: (text) => `${base}/public/qr.svg?text=${encodeURIComponent(text || 'MINISIGN')}`,
+  signlogs: (p) => req(typeof p === 'number' ? `/signlogs?certId=${p}` : `/signlogs${qs(p)}`),
+
+  // Envelopes & Bulk Signing
+  envelopes: (p) => req(`/envelopes${qs(p)}`),
   envelope: (id) => req(`/envelopes/${id}`),
   createEnvelope: (b) => req('/envelopes', { method: 'POST', body: b }),
+  updateEnvelope: (id, b) => req(`/envelopes/${id}`, { method: 'PUT', body: b }),
+  deleteEnvelope: (id) => req(`/envelopes/${id}`, { method: 'DELETE' }),
+  publishEnvelope: (id) => req(`/envelopes/${id}/publish`, { method: 'POST' }),
+  remindEnvelope: (id) => req(`/envelopes/${id}/remind`, { method: 'POST' }),
+  expireOverdue: () => req('/envelopes/expire-overdue', { method: 'POST' }),
+  bulkSign: (b) => req('/envelopes/bulk-sign', { method: 'POST', body: b }),
   sendEnvelopeOtp: (id, signerId) => req(`/envelopes/${id}/signers/${signerId}/send-otp`, { method: 'POST' }),
-  signEnvelopeStep: (id, signerId, otp) => req(`/envelopes/${id}/signers/${signerId}/sign`, { method: 'POST', body: { otp } }),
-  rejectEnvelopeStep: (id, signerId, reason) => req(`/envelopes/${id}/signers/${signerId}/reject`, { method: 'POST', body: { reason } })
+  signEnvelopeStep: (id, signerId, body) => req(`/envelopes/${id}/signers/${signerId}/sign`, { method: 'POST', body: typeof body === 'string' ? { otp: body } : body }),
+  rejectEnvelopeStep: (id, signerId, reason) => req(`/envelopes/${id}/signers/${signerId}/reject`, { method: 'POST', body: { reason } }),
+
+  // Signer Contacts Master
+  contacts: (p) => req(`/contacts${qs(p)}`),
+  createContact: (b) => req('/contacts', { method: 'POST', body: b }),
+  updateContact: (id, b) => req(`/contacts/${id}`, { method: 'PUT', body: b }),
+  deleteContact: (id) => req(`/contacts/${id}`, { method: 'DELETE' }),
+
+  // Orgs & Tenant Switcher
+  orgs: (p) => req(`/orgs${qs(p)}`),
+  createOrg: (b) => req('/orgs', { method: 'POST', body: b }),
+  updateOrg: (id, b) => req(`/orgs/${id}`, { method: 'PUT', body: b }),
+  deleteOrg: (id) => req(`/orgs/${id}`, { method: 'DELETE' }),
+  switchOrg: (id) => req(`/orgs/${id}/switch`, { method: 'POST' }),
+  rotateOrgKey: (id) => req(`/orgs/${id}/rotate-key`, { method: 'POST' }),
+
+  // SLA BI Reports & Exports
+  signBi: () => req('/reports/sign-bi'),
+  exportExcel: () => downloadFile(`${base}/export/sign.xlsx`, {}, 'minisign-bao-cao-ky-so.xlsx'),
+  exportPdf: () => downloadFile(`${base}/export/sign.pdf`, {}, 'minisign-ha-tang-ky-so.pdf'),
+  exportEnvelopeCertificatePdf: (id) => downloadFile(`${base}/export/envelopes/${id}/certificate.pdf`, {}, `chung-nhan-ky-so-${id}.pdf`),
+  exportBiExcel: () => downloadFile(`${base}/export/bi.xlsx`, {}, 'minisign-sla-bi.xlsx'),
+  exportBiPdf: () => downloadFile(`${base}/export/bi.pdf`, {}, 'minisign-sla-bi.pdf'),
+  exportVerifyReportPdf: (p) => downloadFile(`${base}/export/verify-report.pdf${qs(p)}`, {}, 'minisign-xac-thuc.pdf'),
+  exportTableExcel: (payload) => downloadFile(`${base}/export/table.xlsx`, { method: 'POST', body: payload }, payload?.fileName || 'minisign-table.xlsx'),
+  exportTablePdf: (payload) => downloadFile(`${base}/export/table.pdf`, { method: 'POST', body: payload }, payload?.fileName || 'minisign-table.pdf')
 }
 
 export const exportUrls = {
   excel: `${base}/export/sign.xlsx`,
   pdf: `${base}/export/sign.pdf`,
-  envelopeCertificate: (id) => `${base}/export/envelopes/${id}/certificate.pdf`
+  envelopeCertificate: (id) => `${base}/export/envelopes/${id}/certificate.pdf`,
+  biExcel: `${base}/export/bi.xlsx`,
+  biPdf: `${base}/export/bi.pdf`
 }
 
 export const fmtDate = (s) => s ? new Date(s).toLocaleDateString('vi-VN') : '—'
 export const fmtDateTime = (s) => s ? new Date(s).toLocaleString('vi-VN') : '—'
+export const fmtNum = (n) => Number(n || 0).toLocaleString('vi-VN', { maximumFractionDigits: 1 })

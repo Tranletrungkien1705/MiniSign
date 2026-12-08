@@ -33,4 +33,51 @@ public sealed class ExportController(ISignExportService exportService) : Control
         Response.Headers["Content-Disposition"] = $"inline; filename=\"chung-nhan-ky-so-{id}.pdf\"";
         return File(bytes, PdfContentType);
     }
+
+    [HttpGet("bi.xlsx")]
+    public async Task<IActionResult> ExportBiExcel(CancellationToken ct)
+    {
+        var bytes = await exportService.ExportBiExcelAsync(ct);
+        return File(bytes, ExcelContentType, $"minisign-sla-bi-{DateTime.UtcNow:yyyyMMdd}.xlsx");
+    }
+
+    [HttpGet("bi.pdf")]
+    public async Task<IActionResult> ExportBiPdf(CancellationToken ct)
+    {
+        var bytes = await exportService.ExportBiPdfAsync(ct);
+        Response.Headers["Content-Disposition"] = $"inline; filename=\"minisign-sla-bi-{DateTime.UtcNow:yyyyMMdd}.pdf\"";
+        return File(bytes, PdfContentType);
+    }
+
+    [HttpGet("verify-report.pdf")]
+    public async Task<IActionResult> ExportVerifyReport([FromQuery] string? q, [FromQuery] string? hash, [FromQuery] string? code, [FromQuery] string? serial, CancellationToken ct)
+    {
+        var bytes = await exportService.ExportVerificationPdfAsync(q, hash, code, serial, ct);
+        if (bytes == null) return NotFound(new { error = "Không tìm thấy hồ sơ hoặc chứng thư để in phiếu xác thực." });
+        Response.Headers["Content-Disposition"] = "inline; filename=\"minisign-xac-thuc.pdf\"";
+        return File(bytes, PdfContentType);
+    }
+
+    [HttpPost("table.xlsx")]
+    public IActionResult ExportTableExcel([FromBody] TableExportRequest req)
+    {
+        if (req.Headers == null || req.Headers.Count == 0)
+            return BadRequest(new { error = "Cần danh sách cột Headers." });
+        var bytes = exportService.ExportTableExcel(req);
+        var fname = string.IsNullOrWhiteSpace(req.FileName) ? "minisign-export.xlsx" : EnsureExt(req.FileName, ".xlsx");
+        return File(bytes, ExcelContentType, fname);
+    }
+
+    [HttpPost("table.pdf")]
+    public IActionResult ExportTablePdf([FromBody] TableExportRequest req)
+    {
+        if (req.Headers == null || req.Headers.Count == 0)
+            return BadRequest(new { error = "Cần danh sách cột Headers." });
+        var bytes = exportService.ExportTablePdf(req);
+        var fname = string.IsNullOrWhiteSpace(req.FileName) ? "minisign-export.pdf" : EnsureExt(req.FileName, ".pdf");
+        return File(bytes, PdfContentType, fname);
+    }
+
+    private static string EnsureExt(string name, string ext)
+        => name.EndsWith(ext, StringComparison.OrdinalIgnoreCase) ? name : name + ext;
 }
