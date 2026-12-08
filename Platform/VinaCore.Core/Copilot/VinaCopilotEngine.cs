@@ -1,0 +1,754 @@
+using System.Collections.Concurrent;
+using System.Data.Common;
+using System.Globalization;
+using System.Text;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using VinaCore.Core.Consent;
+using VinaCore.Core.Data;
+
+namespace VinaCore.Core.Copilot;
+
+/// <summary>
+/// Deterministic Vietnamese domain-intent and slot parser so 100% of Copilot tools work with 0 API keys.
+/// </summary>
+public static partial class VinaVietnameseIntentRouter
+{
+    public static string Normalize(string input)
+    {
+        if (string.IsNullOrWhiteSpace(input)) return string.Empty;
+        var formD = input.Normalize(NormalizationForm.FormD);
+        var sb = new StringBuilder(formD.Length);
+        foreach (var ch in formD)
+        {
+            if (CharUnicodeInfo.GetUnicodeCategory(ch) == UnicodeCategory.NonSpacingMark) continue;
+            sb.Append(ch switch
+            {
+                'đ' => 'd',
+                'Đ' => 'd',
+                _ => char.ToLowerInvariant(ch)
+            });
+        }
+        return MultiSpaceRegex().Replace(sb.ToString(), " ").Trim();
+    }
+
+    public static IVinaCopilotTool? MatchBestTool(string prompt, IReadOnlyList<IVinaCopilotTool> candidates)
+    {
+        var norm = Normalize(prompt);
+        if (string.IsNullOrEmpty(norm) || candidates.Count == 0) return null;
+
+        IVinaCopilotTool? best = null;
+        var bestScore = 0;
+
+        foreach (var tool in candidates)
+        {
+            var score = 0;
+
+            if (norm.Contains(Normalize(tool.Name.Replace('_', ' ')), StringComparison.Ordinal))
+            {
+                score += 10;
+            }
+
+            foreach (var kw in tool.VietnameseKeywords)
+            {
+                var nkw = Normalize(kw);
+                if (string.IsNullOrEmpty(nkw)) continue;
+                if (norm.Contains(nkw, StringComparison.Ordinal))
+                {
+                    score += nkw.Contains(' ') ? 6 : 3;
+                }
+            }
+
+            if (score > bestScore)
+            {
+                bestScore = score;
+                best = tool;
+            }
+        }
+
+        return bestScore > 0 ? best : null;
+    }
+
+    public static Dictionary<string, object?> ExtractArguments(string prompt, IVinaCopilotTool tool)
+    {
+        var args = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["query"] = prompt.Trim()
+        };
+
+        var phoneMatch = PhoneRegex().Match(prompt);
+        var quantityMatch = QuantityRegex().Match(prompt);
+        var codeMatch = CodeRegex().Match(prompt);
+        var customerMatch = CustomerNameRegex().Match(prompt);
+
+        foreach (var param in tool.Parameters)
+        {
+            var pName = param.Name.ToLowerInvariant();
+            if (pName is "phone" or "sdt" or "mobile" or "customerphone" && phoneMatch.Success)
+            {
+                args[param.Name] = phoneMatch.Value;
+            }
+            else if (pName is "quantity" or "qty" or "soluong" or "count" && quantityMatch.Success &&
+                     int.TryParse(quantityMatch.Groups[1].Value, out var qty))
+            {
+                args[param.Name] = qty;
+            }
+            else if (pName is "code" or "vin" or "sku" or "ordercode" or "doccode" or "model" && codeMatch.Success)
+            {
+                args[param.Name] = codeMatch.Value;
+            }
+            else if (pName is "customername" or "customer" or "tenkhach" or "name" && customerMatch.Success)
+            {
+                args[param.Name] = customerMatch.Groups[1].Value.Trim();
+            }
+            else if (pName is "query" or "keyword" or "search" or "prompt")
+            {
+                args[param.Name] = prompt.Trim();
+            }
+            else if (pName is "date" or "ngay" or "schedule")
+            {
+                var norm = Normalize(prompt);
+                if (norm.Contains("ngay mai") || norm.Contains("sang mai") || norm.Contains("chieu mai"))
+                {
+                    args[param.Name] = DateTime.UtcNow.AddHours(7).AddDays(1).ToString("yyyy-MM-dd");
+                }
+                else if (norm.Contains("hom nay"))
+                {
+                    args[param.Name] = DateTime.UtcNow.AddHours(7).ToString("yyyy-MM-dd");
+                }
+            }
+        }
+
+        return args;
+    }
+
+    [GeneratedRegex(@"\s+")]
+    private static partial Regex MultiSpaceRegex();
+
+    [GeneratedRegex(@"\b0[35789]\d{8}\b")]
+    private static partial Regex PhoneRegex();
+
+    [GeneratedRegex(@"\b(\d{1,5})\s*(?:cai|chiec|xe|don|bo|hop|sp|san pham|dong)\b", RegexOptions.IgnoreCase)]
+    private static partial Regex QuantityRegex();
+
+    [GeneratedRegex(@"\b[A-Z]{2,5}[-_]?[A-Z0-9]{2,14}\b")]
+    private static partial Regex CodeRegex();
+
+    [GeneratedRegex(@"(?:anh|chi|co|chu|khach|kh)\s+([A-Za-zÀ-ỹ\s]{2,30}?)(?=\s+0\d|\s+\d|$|,|\.)", RegexOptions.IgnoreCase)]
+    private static partial Regex CustomerNameRegex();
+}
+
+/// <summary>
+/// Central role-gated Copilot orchestrator with Gemini/OpenAI function calling, deterministic Vietnamese fallback,
+/// 2-step Confirm-Before-Write (15-min TTL), immutable audit logging, and Tier-2 consent-gated history.
+/// </summary>
+public sealed class VinaCopilotEngine : IAsyncDisposable
+{
+    private readonly VinaDbConnectionPool _pool;
+    private readonly IReadOnlyList<IVinaCopilotTool> _tools;
+    private readonly VinaCopilotOptions _options;
+    private readonly VinaGeminiOpenAiClient _llmClient;
+    private readonly VinaConsentStore? _consentStore;
+    private readonly SemaphoreSlim _schemaGate = new(1, 1);
+    private readonly ConcurrentDictionary<string, PendingCopilotAction> _pendingActions = new(StringComparer.OrdinalIgnoreCase);
+    private bool _schemaReady;
+
+    public VinaCopilotEngine(
+        string connectionString,
+        IEnumerable<IVinaCopilotTool> tools,
+        VinaCopilotOptions options,
+        VinaGeminiOpenAiClient llmClient,
+        VinaConsentStore? consentStore = null)
+    {
+        _pool = new VinaDbConnectionPool(connectionString);
+        _tools = tools.ToList();
+        _options = options;
+        _llmClient = llmClient;
+        _consentStore = consentStore;
+    }
+
+    public IReadOnlyList<IVinaCopilotTool> GetAllowedTools(CopilotActorContext actor)
+    {
+        var actorRoles = new HashSet<string>(
+            actor.Roles.Where(r => !string.IsNullOrWhiteSpace(r)).Select(r => r.Trim()),
+            StringComparer.OrdinalIgnoreCase);
+
+        return _tools.Where(tool =>
+        {
+            if (tool.AllowedRoles.Count == 0 || tool.AllowedRoles.Contains("*", StringComparer.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+            return tool.AllowedRoles.Any(r => actorRoles.Contains(r));
+        }).ToList();
+    }
+
+    public async Task<CopilotMetaResponse> GetMetaAsync(CopilotActorContext actor, CancellationToken ct = default)
+    {
+        var allowed = GetAllowedTools(actor);
+        var historyConsent = await CanPersistHistoryAsync(actor, ct);
+
+        return new CopilotMetaResponse(
+            Persona: _options.Persona,
+            ProviderMode: _llmClient.ResolveProviderMode(),
+            ActiveProvider: _llmClient.GetActiveProviderLabel(),
+            ActorRoles: actor.Roles,
+            AllowedTools: allowed.Select(t => new VinaCopilotToolDescriptor(
+                t.Name, t.DisplayName, t.Description, t.AccessMode, t.AllowedRoles, t.Parameters)).ToList(),
+            HistoryConsentGranted: historyConsent);
+    }
+
+    public async Task<CopilotChatResponse> ChatAsync(
+        CopilotChatRequest request,
+        CopilotActorContext actor,
+        CancellationToken ct = default)
+    {
+        await EnsureSchemaAsync(ct);
+
+        var conversationId = string.IsNullOrWhiteSpace(request.ConversationId)
+            ? Guid.NewGuid().ToString("N")
+            : request.ConversationId.Trim();
+
+        var prompt = request.Message?.Trim() ?? string.Empty;
+        if (string.IsNullOrEmpty(prompt))
+        {
+            return new CopilotChatResponse(
+                ConversationId: conversationId,
+                BotName: _options.Persona.BotName,
+                ProviderUsed: "fallback",
+                Reply: "Vui lòng nhập yêu cầu hoặc chọn nhanh một gợi ý bên dưới.",
+                SuggestedPrompts: _options.Persona.SuggestedPrompts);
+        }
+
+        await TrySaveHistoryAsync(conversationId, actor, "user", prompt, null, ct);
+
+        var allowedTools = GetAllowedTools(actor);
+        var restrictedTools = _tools.Except(allowedTools).ToList();
+
+        // Check if prompt explicitly targets a restricted tool for strict RBAC enforcement
+        var matchedRestricted = VinaVietnameseIntentRouter.MatchBestTool(prompt, restrictedTools);
+        var matchedAllowedFallback = VinaVietnameseIntentRouter.MatchBestTool(prompt, allowedTools);
+
+        if (matchedRestricted is not null && matchedAllowedFallback is null)
+        {
+            var requiredRoles = string.Join(", ", matchedRestricted.AllowedRoles);
+            var deniedReply = $"Từ chối phân quyền (RBAC): Vai trò hiện tại [{string.Join(", ", actor.Roles)}] không được phép dùng lệnh '{matchedRestricted.DisplayName}' (yêu cầu vai trò: {requiredRoles}).";
+
+            await WriteAuditAsync(
+                actor,
+                prompt,
+                matchedRestricted.Name,
+                matchedRestricted.AccessMode.ToString(),
+                "{}",
+                null,
+                "BlockedByRbac",
+                "rbac",
+                ct);
+
+            await TrySaveHistoryAsync(conversationId, actor, "assistant", deniedReply, matchedRestricted.Name, ct);
+
+            return new CopilotChatResponse(
+                ConversationId: conversationId,
+                BotName: _options.Persona.BotName,
+                ProviderUsed: "rbac",
+                Reply: deniedReply,
+                BlockedByRbac: true,
+                SuggestedPrompts: _options.Persona.SuggestedPrompts);
+        }
+
+        // Try Gemini/OpenAI first if key configured; otherwise fallback deterministically
+        IVinaCopilotTool? selectedTool = null;
+        Dictionary<string, object?>? toolArgs = null;
+        var providerUsed = "fallback";
+        string? llmDirectText = null;
+
+        var llmDecision = await _llmClient.TryInvokeAsync(prompt, _options.Persona, actor, allowedTools, ct);
+        if (llmDecision is not null)
+        {
+            providerUsed = llmDecision.ProviderUsed;
+            if (!string.IsNullOrWhiteSpace(llmDecision.ToolName))
+            {
+                selectedTool = allowedTools.FirstOrDefault(t =>
+                    t.Name.Equals(llmDecision.ToolName, StringComparison.OrdinalIgnoreCase));
+
+                if (selectedTool is null)
+                {
+                    // LLM tried to call a tool not in allowedTools -> strict RBAC block
+                    var forbidden = _tools.FirstOrDefault(t =>
+                        t.Name.Equals(llmDecision.ToolName, StringComparison.OrdinalIgnoreCase));
+                    var blockMsg = forbidden is not null
+                        ? $"Từ chối phân quyền (RBAC): Không thể thực thi '{forbidden.DisplayName}' với vai trò hiện tại."
+                        : "Từ chối thực thi công cụ không hợp lệ theo phân quyền RBAC.";
+
+                    await WriteAuditAsync(actor, prompt, llmDecision.ToolName, "Unknown", "{}", null, "BlockedByRbac", providerUsed, ct);
+                    return new CopilotChatResponse(conversationId, _options.Persona.BotName, providerUsed, blockMsg, BlockedByRbac: true);
+                }
+
+                toolArgs = llmDecision.Arguments;
+            }
+            else
+            {
+                llmDirectText = llmDecision.TextReply;
+            }
+        }
+
+        if (selectedTool is null && llmDirectText is null)
+        {
+            selectedTool = matchedAllowedFallback;
+            if (selectedTool is not null)
+            {
+                toolArgs = VinaVietnameseIntentRouter.ExtractArguments(prompt, selectedTool);
+            }
+        }
+
+        if (selectedTool is null)
+        {
+            var reply = llmDirectText ?? BuildFallbackGuidance(allowedTools);
+            await TrySaveHistoryAsync(conversationId, actor, "assistant", reply, null, ct);
+            return new CopilotChatResponse(
+                ConversationId: conversationId,
+                BotName: _options.Persona.BotName,
+                ProviderUsed: providerUsed,
+                Reply: reply,
+                SuggestedPrompts: _options.Persona.SuggestedPrompts);
+        }
+
+        toolArgs ??= new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
+
+        // Confirm-Before-Write for any Mutating tool
+        if (selectedTool.AccessMode == CopilotAccessMode.Mutating)
+        {
+            PurgeExpiredPending();
+            var now = DateTimeOffset.UtcNow;
+            var actionId = Guid.NewGuid().ToString("N")[..12].ToUpperInvariant();
+            var argSummary = toolArgs.Count == 0
+                ? "Không có tham số bổ sung"
+                : string.Join(", ", toolArgs.Select(kv => $"{kv.Key}={kv.Value}"));
+
+            var pending = new PendingCopilotAction(
+                ActionId: actionId,
+                ToolName: selectedTool.Name,
+                DisplayName: selectedTool.DisplayName,
+                Summary: $"Chuẩn bị thực thi: {selectedTool.DisplayName} ({argSummary})",
+                Arguments: toolArgs,
+                ActorUserId: actor.UserId,
+                ActorRoles: actor.Roles,
+                OriginalPrompt: prompt,
+                CreatedAtUtc: now,
+                ExpiresAtUtc: now.Add(_options.PendingActionTtl),
+                Status: PendingActionStatus.Pending);
+
+            _pendingActions[actionId] = pending;
+
+            await WriteAuditAsync(
+                actor,
+                prompt,
+                selectedTool.Name,
+                selectedTool.AccessMode.ToString(),
+                JsonSerializer.Serialize(toolArgs),
+                actionId,
+                "PendingConfirmation",
+                providerUsed,
+                ct);
+
+            var confirmReply = $"Đã chuẩn bị thao tác **{selectedTool.DisplayName}**. Vui lòng kiểm tra thông số trên Thẻ Xác Nhận và bấm **Xác nhận thực thi** (hiệu lực 15 phút).";
+            await TrySaveHistoryAsync(conversationId, actor, "assistant", confirmReply, selectedTool.Name, ct);
+
+            return new CopilotChatResponse(
+                ConversationId: conversationId,
+                BotName: _options.Persona.BotName,
+                ProviderUsed: providerUsed,
+                Reply: confirmReply,
+                PendingAction: pending,
+                SuggestedPrompts: _options.Persona.SuggestedPrompts);
+        }
+
+        // ReadOnly tool executes immediately
+        var result = await selectedTool.ExecuteAsync(toolArgs, actor, ct);
+        await WriteAuditAsync(
+            actor,
+            prompt,
+            selectedTool.Name,
+            selectedTool.AccessMode.ToString(),
+            JsonSerializer.Serialize(toolArgs),
+            result.EntityCode,
+            "Executed",
+            providerUsed,
+            ct);
+
+        await TrySaveHistoryAsync(conversationId, actor, "assistant", result.Summary, selectedTool.Name, ct);
+
+        return new CopilotChatResponse(
+            ConversationId: conversationId,
+            BotName: _options.Persona.BotName,
+            ProviderUsed: providerUsed,
+            Reply: result.Summary,
+            Table: result.Table,
+            ExportLinks: result.ExportLinks,
+            ToolExecuted: selectedTool.Name,
+            EntityCode: result.EntityCode,
+            SuggestedPrompts: _options.Persona.SuggestedPrompts);
+    }
+
+    public async Task<CopilotChatResponse> ConfirmActionAsync(
+        string actionId,
+        CopilotActorContext actor,
+        CancellationToken ct = default)
+    {
+        await EnsureSchemaAsync(ct);
+        PurgeExpiredPending();
+
+        if (!_pendingActions.TryGetValue(actionId, out var pending))
+        {
+            return new CopilotChatResponse(
+                ConversationId: actionId,
+                BotName: _options.Persona.BotName,
+                ProviderUsed: "confirm",
+                Reply: $"Không tìm thấy mã xác nhận '{actionId}' hoặc thao tác đã hết hạn.");
+        }
+
+        if (!pending.ActorUserId.Equals(actor.UserId, StringComparison.OrdinalIgnoreCase))
+        {
+            await WriteAuditAsync(actor, pending.OriginalPrompt, pending.ToolName, "Mutating", "{}", actionId, "BlockedByOwnerMismatch", "confirm", ct);
+            return new CopilotChatResponse(
+                ConversationId: actionId,
+                BotName: _options.Persona.BotName,
+                ProviderUsed: "rbac",
+                Reply: "Chỉ người khởi tạo thao tác mới được phép xác nhận thực thi.",
+                BlockedByRbac: true);
+        }
+
+        if (pending.Status != PendingActionStatus.Pending)
+        {
+            return new CopilotChatResponse(
+                ConversationId: actionId,
+                BotName: _options.Persona.BotName,
+                ProviderUsed: "confirm",
+                Reply: $"Thao tác '{actionId}' đã ở trạng thái {pending.Status}, không thể thực thi lại.");
+        }
+
+        if (DateTimeOffset.UtcNow > pending.ExpiresAtUtc)
+        {
+            _pendingActions[actionId] = pending with { Status = PendingActionStatus.Expired };
+            return new CopilotChatResponse(
+                ConversationId: actionId,
+                BotName: _options.Persona.BotName,
+                ProviderUsed: "confirm",
+                Reply: $"Thao tác '{actionId}' đã quá hạn 15 phút. Vui lòng yêu cầu lại.");
+        }
+
+        var allowed = GetAllowedTools(actor);
+        var tool = allowed.FirstOrDefault(t => t.Name.Equals(pending.ToolName, StringComparison.OrdinalIgnoreCase));
+        if (tool is null)
+        {
+            await WriteAuditAsync(actor, pending.OriginalPrompt, pending.ToolName, "Mutating", "{}", actionId, "BlockedByRbac", "confirm", ct);
+            return new CopilotChatResponse(
+                ConversationId: actionId,
+                BotName: _options.Persona.BotName,
+                ProviderUsed: "rbac",
+                Reply: "Từ chối phân quyền (RBAC): Vai trò hiện tại không còn quyền thực thi lệnh này.",
+                BlockedByRbac: true);
+        }
+
+        var executed = await tool.ExecuteAsync(pending.Arguments, actor, ct);
+        _pendingActions[actionId] = pending with { Status = PendingActionStatus.Confirmed };
+
+        await WriteAuditAsync(
+            actor,
+            pending.OriginalPrompt,
+            tool.Name,
+            tool.AccessMode.ToString(),
+            JsonSerializer.Serialize(pending.Arguments),
+            executed.EntityCode ?? actionId,
+            "ConfirmedAndExecuted",
+            "confirm",
+            ct);
+
+        return new CopilotChatResponse(
+            ConversationId: actionId,
+            BotName: _options.Persona.BotName,
+            ProviderUsed: "confirm",
+            Reply: executed.Summary,
+            Table: executed.Table,
+            ExportLinks: executed.ExportLinks,
+            ToolExecuted: tool.Name,
+            EntityCode: executed.EntityCode);
+    }
+
+    public async Task<CopilotChatResponse> CancelActionAsync(
+        string actionId,
+        CopilotActorContext actor,
+        CancellationToken ct = default)
+    {
+        await EnsureSchemaAsync(ct);
+
+        if (!_pendingActions.TryGetValue(actionId, out var pending))
+        {
+            return new CopilotChatResponse(actionId, _options.Persona.BotName, "cancel", $"Không tìm thấy thao tác '{actionId}'.");
+        }
+
+        if (!pending.ActorUserId.Equals(actor.UserId, StringComparison.OrdinalIgnoreCase))
+        {
+            return new CopilotChatResponse(actionId, _options.Persona.BotName, "rbac", "Không thể hủy thao tác của người khác.", BlockedByRbac: true);
+        }
+
+        _pendingActions[actionId] = pending with { Status = PendingActionStatus.Cancelled };
+        await WriteAuditAsync(actor, pending.OriginalPrompt, pending.ToolName, "Mutating", "{}", actionId, "CancelledByUser", "cancel", ct);
+
+        return new CopilotChatResponse(
+            ConversationId: actionId,
+            BotName: _options.Persona.BotName,
+            ProviderUsed: "cancel",
+            Reply: $"Đã hủy thao tác '{pending.DisplayName}' (Mã {actionId}). Không có dữ liệu nào bị thay đổi.");
+    }
+
+    public async Task<IReadOnlyList<CopilotHistoryMessage>> GetHistoryAsync(
+        CopilotActorContext actor,
+        string? conversationId = null,
+        int limit = 50,
+        CancellationToken ct = default)
+    {
+        if (!await CanPersistHistoryAsync(actor, ct))
+        {
+            return Array.Empty<CopilotHistoryMessage>();
+        }
+
+        await EnsureSchemaAsync(ct);
+
+        return await _pool.ExecuteAsync(async conn =>
+        {
+            await using var cmd = conn.CreateCommand();
+            var sql = """
+                SELECT "Id", "ConversationId", "ActorUserId", "Role", "Content", "ToolName", "CreatedAtUtc"
+                FROM "VinaCoreCopilotHistory"
+                WHERE "ActorUserId" = @uid
+                """;
+            VinaDbUtil.AddParameter(cmd, "@uid", actor.UserId);
+
+            if (!string.IsNullOrWhiteSpace(conversationId))
+            {
+                sql += " AND \"ConversationId\" = @cid";
+                VinaDbUtil.AddParameter(cmd, "@cid", conversationId.Trim());
+            }
+
+            sql += " ORDER BY \"CreatedAtUtc\" DESC LIMIT @lim;";
+            VinaDbUtil.AddParameter(cmd, "@lim", Math.Clamp(limit, 1, 200));
+            cmd.CommandText = sql;
+
+            var rows = new List<CopilotHistoryMessage>();
+            await using var reader = await cmd.ExecuteReaderAsync(ct);
+            while (await reader.ReadAsync(ct))
+            {
+                rows.Add(new CopilotHistoryMessage(
+                    Id: reader.GetString(0),
+                    ConversationId: reader.GetString(1),
+                    ActorUserId: reader.GetString(2),
+                    Role: reader.GetString(3),
+                    Content: reader.GetString(4),
+                    ToolName: reader.IsDBNull(5) ? null : reader.GetString(5),
+                    CreatedAtUtc: DateTimeOffset.Parse(reader.GetString(6))));
+            }
+            rows.Reverse();
+            return (IReadOnlyList<CopilotHistoryMessage>)rows;
+        }, ct);
+    }
+
+    public async Task<IReadOnlyList<CopilotAuditEntry>> GetAuditLogsAsync(
+        string? actorUserId = null,
+        int limit = 50,
+        CancellationToken ct = default)
+    {
+        await EnsureSchemaAsync(ct);
+
+        return await _pool.ExecuteAsync(async conn =>
+        {
+            await using var cmd = conn.CreateCommand();
+            var sql = """
+                SELECT "Id", "ActorUserId", "ActorEmail", "ActorRoles", "SystemCode",
+                       "Prompt", "ToolName", "AccessMode", "PayloadJson",
+                       "ResultEntityCode", "Outcome", "ProviderUsed", "CreatedAtUtc"
+                FROM "VinaCoreCopilotAuditLogs"
+                """;
+            if (!string.IsNullOrWhiteSpace(actorUserId))
+            {
+                sql += " WHERE \"ActorUserId\" = @uid";
+                VinaDbUtil.AddParameter(cmd, "@uid", actorUserId.Trim());
+            }
+            sql += " ORDER BY \"CreatedAtUtc\" DESC LIMIT @lim;";
+            VinaDbUtil.AddParameter(cmd, "@lim", Math.Clamp(limit, 1, 200));
+            cmd.CommandText = sql;
+
+            var list = new List<CopilotAuditEntry>();
+            await using var reader = await cmd.ExecuteReaderAsync(ct);
+            while (await reader.ReadAsync(ct))
+            {
+                list.Add(new CopilotAuditEntry(
+                    Id: reader.GetString(0),
+                    ActorUserId: reader.GetString(1),
+                    ActorEmail: reader.IsDBNull(2) ? null : reader.GetString(2),
+                    ActorRoles: reader.GetString(3),
+                    SystemCode: reader.GetString(4),
+                    Prompt: reader.GetString(5),
+                    ToolName: reader.IsDBNull(6) ? null : reader.GetString(6),
+                    AccessMode: reader.GetString(7),
+                    PayloadJson: reader.GetString(8),
+                    ResultEntityCode: reader.IsDBNull(9) ? null : reader.GetString(9),
+                    Outcome: reader.GetString(10),
+                    ProviderUsed: reader.GetString(11),
+                    CreatedAtUtc: DateTimeOffset.Parse(reader.GetString(12))));
+            }
+            return (IReadOnlyList<CopilotAuditEntry>)list;
+        }, ct);
+    }
+
+    private async Task<bool> CanPersistHistoryAsync(CopilotActorContext actor, CancellationToken ct)
+    {
+        if (_consentStore is null)
+        {
+            return !_options.RequireConsentRecordForHistory;
+        }
+        return await _consentStore.HasAiHistoryConsentAsync(actor.UserId, actor.Email, ct);
+    }
+
+    private async Task TrySaveHistoryAsync(
+        string conversationId,
+        CopilotActorContext actor,
+        string role,
+        string content,
+        string? toolName,
+        CancellationToken ct)
+    {
+        if (!await CanPersistHistoryAsync(actor, ct)) return;
+
+        await _pool.ExecuteAsync(async conn =>
+        {
+            await using var cmd = conn.CreateCommand();
+            cmd.CommandText = """
+                INSERT INTO "VinaCoreCopilotHistory" (
+                    "Id", "ConversationId", "ActorUserId", "Role", "Content", "ToolName", "CreatedAtUtc"
+                ) VALUES (@id, @cid, @uid, @role, @content, @tool, @ts);
+                """;
+            VinaDbUtil.AddParameter(cmd, "@id", Guid.NewGuid().ToString("N"));
+            VinaDbUtil.AddParameter(cmd, "@cid", conversationId);
+            VinaDbUtil.AddParameter(cmd, "@uid", actor.UserId);
+            VinaDbUtil.AddParameter(cmd, "@role", role);
+            VinaDbUtil.AddParameter(cmd, "@content", content);
+            VinaDbUtil.AddParameter(cmd, "@tool", toolName);
+            VinaDbUtil.AddParameter(cmd, "@ts", DateTimeOffset.UtcNow.ToString("O"));
+            await cmd.ExecuteNonQueryAsync(ct);
+        }, ct);
+    }
+
+    private async Task WriteAuditAsync(
+        CopilotActorContext actor,
+        string prompt,
+        string? toolName,
+        string accessMode,
+        string payloadJson,
+        string? resultEntityCode,
+        string outcome,
+        string providerUsed,
+        CancellationToken ct)
+    {
+        await _pool.ExecuteAsync(async conn =>
+        {
+            await using var cmd = conn.CreateCommand();
+            cmd.CommandText = """
+                INSERT INTO "VinaCoreCopilotAuditLogs" (
+                    "Id", "ActorUserId", "ActorEmail", "ActorRoles", "SystemCode",
+                    "Prompt", "ToolName", "AccessMode", "PayloadJson",
+                    "ResultEntityCode", "Outcome", "ProviderUsed", "CreatedAtUtc"
+                ) VALUES (
+                    @id, @uid, @email, @roles, @sys, @prompt, @tool, @mode, @payload, @code, @outcome, @prov, @ts
+                );
+                """;
+            VinaDbUtil.AddParameter(cmd, "@id", Guid.NewGuid().ToString("N"));
+            VinaDbUtil.AddParameter(cmd, "@uid", actor.UserId);
+            VinaDbUtil.AddParameter(cmd, "@email", actor.Email);
+            VinaDbUtil.AddParameter(cmd, "@roles", string.Join(",", actor.Roles));
+            VinaDbUtil.AddParameter(cmd, "@sys", _options.SystemCode);
+            VinaDbUtil.AddParameter(cmd, "@prompt", prompt);
+            VinaDbUtil.AddParameter(cmd, "@tool", toolName);
+            VinaDbUtil.AddParameter(cmd, "@mode", accessMode);
+            VinaDbUtil.AddParameter(cmd, "@payload", payloadJson);
+            VinaDbUtil.AddParameter(cmd, "@code", resultEntityCode);
+            VinaDbUtil.AddParameter(cmd, "@outcome", outcome);
+            VinaDbUtil.AddParameter(cmd, "@prov", providerUsed);
+            VinaDbUtil.AddParameter(cmd, "@ts", DateTimeOffset.UtcNow.ToString("O"));
+            await cmd.ExecuteNonQueryAsync(ct);
+        }, ct);
+    }
+
+    private async Task EnsureSchemaAsync(CancellationToken ct)
+    {
+        if (_schemaReady) return;
+        await _schemaGate.WaitAsync(ct);
+        try
+        {
+            if (_schemaReady) return;
+            await _pool.ExecuteAsync(async conn =>
+            {
+                const string ddl = """
+                    CREATE TABLE IF NOT EXISTS "VinaCoreCopilotAuditLogs" (
+                        "Id" VARCHAR(64) PRIMARY KEY,
+                        "ActorUserId" VARCHAR(128) NOT NULL,
+                        "ActorEmail" VARCHAR(256) NULL,
+                        "ActorRoles" VARCHAR(256) NOT NULL,
+                        "SystemCode" VARCHAR(64) NOT NULL,
+                        "Prompt" TEXT NOT NULL,
+                        "ToolName" VARCHAR(128) NULL,
+                        "AccessMode" VARCHAR(32) NOT NULL,
+                        "PayloadJson" TEXT NOT NULL,
+                        "ResultEntityCode" VARCHAR(128) NULL,
+                        "Outcome" VARCHAR(64) NOT NULL,
+                        "ProviderUsed" VARCHAR(32) NOT NULL,
+                        "CreatedAtUtc" VARCHAR(64) NOT NULL
+                    );
+                    CREATE TABLE IF NOT EXISTS "VinaCoreCopilotHistory" (
+                        "Id" VARCHAR(64) PRIMARY KEY,
+                        "ConversationId" VARCHAR(128) NOT NULL,
+                        "ActorUserId" VARCHAR(128) NOT NULL,
+                        "Role" VARCHAR(32) NOT NULL,
+                        "Content" TEXT NOT NULL,
+                        "ToolName" VARCHAR(128) NULL,
+                        "CreatedAtUtc" VARCHAR(64) NOT NULL
+                    );
+                    """;
+                await VinaSafeMigrator.ExecuteDdlAsync(conn, ddl, ct);
+            }, ct);
+            _schemaReady = true;
+        }
+        finally
+        {
+            _schemaGate.Release();
+        }
+    }
+
+    private void PurgeExpiredPending()
+    {
+        var cutoff = DateTimeOffset.UtcNow.AddHours(-1);
+        foreach (var kv in _pendingActions)
+        {
+            if (kv.Value.CreatedAtUtc < cutoff)
+            {
+                _pendingActions.TryRemove(kv.Key, out _);
+            }
+        }
+    }
+
+    private string BuildFallbackGuidance(IReadOnlyList<IVinaCopilotTool> allowedTools)
+    {
+        if (allowedTools.Count == 0)
+        {
+            return "Hiện tại vai trò của bạn chưa được cấp quyền sử dụng công cụ nghiệp vụ nào trên trợ lý này.";
+        }
+        var names = string.Join(", ", allowedTools.Take(6).Select(t => t.DisplayName));
+        return $"Tôi có thể hỗ trợ bạn theo vai trò hiện tại với các nghiệp vụ: {names}. Hãy nhập rõ mã chứng từ, tên khách hoặc yêu cầu cụ thể.";
+    }
+
+    public ValueTask DisposeAsync()
+    {
+        _schemaGate.Dispose();
+        return _pool.DisposeAsync();
+    }
+}

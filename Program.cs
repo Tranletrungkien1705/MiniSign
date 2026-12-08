@@ -1,9 +1,11 @@
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.EntityFrameworkCore;
 using MiniSign.Data;
 using MiniSign.Models;
 using MiniSign.Services;
 using Serilog;
+using VinaCore.Core;
 
 LowMemPdfWriter.EnsureFontResolver();
 AppContext.SetSwitch("Npgsql.EnableLegacyTimestampBehavior", true);
@@ -33,6 +35,7 @@ builder.Services.Configure<ForwardedHeadersOptions>(o =>
     o.KnownProxies.Clear();
 });
 builder.Services.AddFleetObs();
+builder.Services.AddMiniSignVinaPlatform(conn);
 builder.Services.AddControllers();
 
 var app = builder.Build();
@@ -152,7 +155,28 @@ app.MapPost("/api/import/certs", async (List<ImportCertDto> rows, ISignService s
     return Results.Ok(new { added, skipped, total = added + skipped });
 });
 
+app.MapPost("/api/v1/auth/workspace-session", (
+    SignWorkspaceReq req,
+    HttpContext http,
+    IDataProtectionProvider dp) =>
+{
+    var role = string.IsNullOrWhiteSpace(req.Role) ? "Lãnh đạo ký" : req.Role.Trim();
+    var userId = string.IsNullOrWhiteSpace(req.UserId) ? $"sign-{role.ToLowerInvariant().Replace(" ", "-")}" : req.UserId.Trim();
+    var fullName = string.IsNullOrWhiteSpace(req.FullName) ? $"Cán bộ {role}" : req.FullName.Trim();
+    var token = SignCopilotPlatformExtensions.ProtectSessionCookie(dp, userId, req.Email, fullName, role);
+    http.Response.Cookies.Append(SignCopilotPlatformExtensions.SessionCookieName, token, new CookieOptions
+    {
+        HttpOnly = true,
+        SameSite = SameSiteMode.Lax,
+        Secure = http.Request.IsHttps,
+        Path = "/",
+        Expires = DateTimeOffset.UtcNow.AddHours(12)
+    });
+    return Results.Ok(new { ok = true, userId, fullName, role, roles = SignCopilotPlatformExtensions.MapRole(role) });
+});
+
 app.MapControllers();
+app.UseVinaCorePlatform();
 app.MapFallbackToFile("index.html");
 app.Run();
 
@@ -160,6 +184,7 @@ record SignDto(int CertId, string? DocName, string? Content);
 record VerifyDto(string? Serial, string? Content, string? Signature);
 record RegisterOrgDto(string Name);
 record ImportCertDto(string? Subject, int Years);
+record SignWorkspaceReq(string? UserId, string? Email, string? FullName, string? Role);
 
 sealed class StartupSeedState
 {

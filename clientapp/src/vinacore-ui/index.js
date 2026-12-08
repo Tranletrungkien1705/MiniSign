@@ -1,0 +1,12 @@
+import './styles/vinacore-responsive.css';
+
+export { VinaAppShell, VinaMobileDrawer } from './components/VinaMobileDrawer.jsx';
+export { VinaExportBar } from './components/VinaExportBar.jsx';
+export { VinaDataGrid } from './components/VinaDataGrid.jsx';
+export {
+  VinaConsentCheckbox,
+  VINACORE_CONSENT_POLICY_VERSION,
+  validateVinaConsentState,
+  submitVinaConsent
+} from './components/VinaConsentCheckbox.jsx';
+export { VinaCopilotDrawer } from './components/VinaCopilotDrawer.jsx';

@@ -8,6 +8,8 @@ import { Verify, Sign, Logs } from './pages/VerifySignLogs'
 import { ReportsBi, OrgsMaster } from './pages/ReportsOrgs'
 import { SignGateConsolePage } from './pages/SignGateConsolePage'
 import { UsbTokenStudioPage } from './pages/UsbTokenStudioPage'
+import './vinacore-ui/styles/vinacore-responsive.css'
+import { VinaCopilotDrawer, VinaConsentCheckbox, submitVinaConsent } from './vinacore-ui'
 
 const MODULES = [
   {
@@ -51,6 +53,24 @@ function Layout({ orgState, reloadOrgs }) {
   const [subFilter, setSubFilter] = useState('')
   const [cmdOpen, setCmdOpen] = useState(false)
   const [cmdQ, setCmdQ] = useState('')
+  const [signRole, setSignRole] = useState('Lãnh đạo ký')
+  const [consentOpen, setConsentOpen] = useState(false)
+  const [consentEmail, setConsentEmail] = useState('lanhdao@minisign.vn')
+  const [consentName, setConsentName] = useState('Cán bộ Trình ký')
+  const [consentVal, setConsentVal] = useState({ consentProfileAndLogin: false, consentPreferencesAndAiHistory: true })
+  const [consentMsg, setConsentMsg] = useState('')
+
+  const syncWorkspaceRole = async (nextRole) => {
+    setSignRole(nextRole)
+    await fetch('/api/v1/auth/workspace-session', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
+      body: JSON.stringify({ role: nextRole, fullName: consentName, email: consentEmail })
+    }).catch(() => {})
+  }
+
+  useEffect(() => { syncWorkspaceRole(signRole) }, [])
 
   useEffect(() => { setMobileNavOpen(false) }, [loc.pathname])
 
@@ -175,6 +195,20 @@ function Layout({ orgState, reloadOrgs }) {
               <strong>{activeSub?.label}</strong>
             </div>
             <div className="row" style={{ gap: 8 }}>
+              <select
+                aria-label="Vai trò phiên làm việc"
+                value={signRole}
+                onChange={e => syncWorkspaceRole(e.target.value)}
+                style={{ width: 'auto', padding: '4px 8px', fontSize: 12, fontWeight: 600 }}
+              >
+                <option value="Lãnh đạo ký">Vai trò: Lãnh đạo ký</option>
+                <option value="Văn thư">Vai trò: Văn thư</option>
+                <option value="Pháp chế">Vai trò: Pháp chế</option>
+                <option value="Admin">Vai trò: Admin</option>
+              </select>
+              <button type="button" className="btn ghost sm" onClick={() => { setConsentMsg(''); setConsentOpen(true) }}>
+                <Icon name="shield" size={14} /> NĐ 13/2023
+              </button>
               <button type="button" className="btn ghost sm" onClick={() => api.exportExcel().catch(e => alert(e.message))}>
                 <Icon name="file" size={14} /> Xuất Excel (.xlsx)
               </button>
@@ -192,6 +226,63 @@ function Layout({ orgState, reloadOrgs }) {
           <div className="content-body"><Outlet /></div>
         </main>
       </div>
+
+      {consentOpen && (
+        <div className="modal-bg" onClick={() => setConsentOpen(false)}>
+          <div className="modal" role="dialog" aria-modal="true" aria-label="Đồng thuận NĐ 13/2023" onClick={e => e.stopPropagation()}>
+            <div className="modal-head">
+              <h2>Quản lý Đồng thuận Dữ liệu Cá nhân (NĐ 13/2023)</h2>
+              <button type="button" className="btn gray sm" onClick={() => setConsentOpen(false)}>Đóng</button>
+            </div>
+            <div className="modal-body" style={{ display: 'grid', gap: 12 }}>
+              <div className="form-grid">
+                <div>
+                  <label>Họ tên người ký / cán bộ *</label>
+                  <input value={consentName} onChange={e => setConsentName(e.target.value)} required />
+                </div>
+                <div>
+                  <label>Email công việc *</label>
+                  <input type="email" value={consentEmail} onChange={e => setConsentEmail(e.target.value)} required />
+                </div>
+              </div>
+              {consentMsg && <div className="flash ok" role="status"><span>{consentMsg}</span></div>}
+              <VinaConsentCheckbox
+                consentProfileAndLogin={consentVal.consentProfileAndLogin}
+                consentPreferencesAndAiHistory={consentVal.consentPreferencesAndAiHistory}
+                onChange={setConsentVal}
+              />
+            </div>
+            <div className="modal-foot">
+              <button type="button" className="btn gray sm" onClick={() => setConsentOpen(false)}>Đóng</button>
+              <button
+                type="button"
+                className="btn sm"
+                disabled={!consentVal.consentProfileAndLogin || !consentEmail.trim() || !consentName.trim()}
+                onClick={async () => {
+                  try {
+                    await submitVinaConsent('', {
+                      userId: consentEmail.trim(),
+                      email: consentEmail.trim(),
+                      fullName: consentName.trim(),
+                      role: signRole,
+                      systemCode: 'MiniSign',
+                      consentProfileAndLogin: consentVal.consentProfileAndLogin,
+                      consentPreferencesAndAiHistory: consentVal.consentPreferencesAndAiHistory
+                    })
+                    setConsentMsg('Đã lưu xác nhận đồng thuận NĐ 13/2023.')
+                  } catch (ex) {
+                    setConsentMsg(ex?.message || 'Lỗi lưu đồng thuận.')
+                  }
+                }}
+              >
+                Lưu đồng thuận
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      <VinaCopilotDrawer key={signRole} botName="SignCopilot" roleLabel={signRole} />
 
       {cmdOpen && (
         <div className="modal-bg" onClick={() => setCmdOpen(false)}>
