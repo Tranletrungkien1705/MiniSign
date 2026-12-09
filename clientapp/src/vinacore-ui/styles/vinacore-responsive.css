@@ -488,7 +488,7 @@ svg.vc-chart {
   position: fixed;
   right: 20px;
   bottom: 20px;
-  z-index: 1250;
+  z-index: 45;
   display: inline-flex;
   align-items: center;
   gap: 8px;
