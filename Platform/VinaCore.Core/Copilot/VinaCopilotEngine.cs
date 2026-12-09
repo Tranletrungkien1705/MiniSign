@@ -252,7 +252,7 @@ public sealed class VinaCopilotEngine : IAsyncDisposable
             return new CopilotChatResponse(
                 ConversationId: conversationId,
                 BotName: _options.Persona.BotName,
-                ProviderUsed: "security-guard",
+                ProviderUsed: "rate-limit",
                 Reply: rateMsg,
                 BlockedByRbac: true,
                 SuggestedPrompts: _options.Persona.SuggestedPrompts,
@@ -463,8 +463,22 @@ public sealed class VinaCopilotEngine : IAsyncDisposable
                 SuggestedPrompts: _options.Persona.SuggestedPrompts);
         }
 
-        // ReadOnly tool executes immediately
-        var result = await selectedTool.ExecuteAsync(toolArgs, actor, ct);
+        // ReadOnly tool executes immediately with timeout & exception guard
+        CopilotToolResult result;
+        try
+        {
+            using var toolCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            toolCts.CancelAfter(TimeSpan.FromSeconds(20));
+            result = await selectedTool.ExecuteAsync(toolArgs, actor, toolCts.Token);
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            result = new CopilotToolResult("Thao tác tra cứu vượt quá thời gian chờ (20 giây). Vui lòng thu hẹp bộ lọc và thử lại.");
+        }
+        catch (Exception ex)
+        {
+            result = new CopilotToolResult($"Không thể hoàn tất tra cứu lúc này ({ex.GetType().Name}). Vui lòng thử lại sau giây lát.");
+        }
         await WriteAuditAsync(
             actor,
             prompt,

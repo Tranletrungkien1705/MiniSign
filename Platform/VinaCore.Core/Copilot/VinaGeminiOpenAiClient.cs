@@ -266,74 +266,91 @@ public sealed class VinaGeminiOpenAiClient
         }
 
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        timeoutCts.CancelAfter(TimeSpan.FromSeconds(18));
+        timeoutCts.CancelAfter(TimeSpan.FromSeconds(24));
 
-        try
+        for (var attempt = 0; attempt < 2; attempt++)
         {
-            HttpResponseMessage resp;
-            string providerLabel;
-            if (!string.IsNullOrWhiteSpace(directKey))
+            try
             {
-                var url = $"https://generativelanguage.googleapis.com/v1beta/models/{Uri.EscapeDataString(model)}:generateContent?key={Uri.EscapeDataString(directKey)}";
-                using var req = new HttpRequestMessage(HttpMethod.Post, url)
+                HttpResponseMessage resp;
+                string providerLabel;
+                if (!string.IsNullOrWhiteSpace(directKey))
                 {
-                    Content = new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json")
-                };
-                resp = await _http.SendAsync(req, timeoutCts.Token);
-                providerLabel = "gemini";
-            }
-            else
-            {
-                body["model"] = model;
-                using var req = new HttpRequestMessage(HttpMethod.Post, gatewayUrl!)
+                    var url = $"https://generativelanguage.googleapis.com/v1beta/models/{Uri.EscapeDataString(model)}:generateContent?key={Uri.EscapeDataString(directKey)}";
+                    using var req = new HttpRequestMessage(HttpMethod.Post, url)
+                    {
+                        Content = new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json")
+                    };
+                    resp = await _http.SendAsync(req, timeoutCts.Token);
+                    providerLabel = "gemini";
+                }
+                else
                 {
-                    Content = new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json")
-                };
-                req.Headers.TryAddWithoutValidation("X-Vina-System", string.IsNullOrWhiteSpace(systemCode) ? "MiniSSO" : systemCode);
-                resp = await _http.SendAsync(req, timeoutCts.Token);
-                providerLabel = "gemini-gateway";
-            }
-
-            using (resp)
-            {
-                if (!resp.IsSuccessStatusCode) return null;
-
-                var json = await resp.Content.ReadAsStringAsync(timeoutCts.Token);
-                using var doc = JsonDocument.Parse(json);
-                if (!doc.RootElement.TryGetProperty("candidates", out var cands) || cands.GetArrayLength() == 0)
-                {
-                    return null;
+                    body["model"] = model;
+                    using var req = new HttpRequestMessage(HttpMethod.Post, gatewayUrl!)
+                    {
+                        Content = new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json")
+                    };
+                    req.Headers.TryAddWithoutValidation("X-Vina-System", string.IsNullOrWhiteSpace(systemCode) ? "MiniSSO" : systemCode);
+                    resp = await _http.SendAsync(req, timeoutCts.Token);
+                    providerLabel = "gemini-gateway";
                 }
 
-                var parts = cands[0].GetProperty("content").GetProperty("parts");
-                string? text = null;
-                foreach (var part in parts.EnumerateArray())
+                using (resp)
                 {
-                    if (part.TryGetProperty("functionCall", out var fnCall))
+                    var code = (int)resp.StatusCode;
+                    if (!resp.IsSuccessStatusCode)
                     {
-                        var toolName = fnCall.GetProperty("name").GetString();
-                        var args = fnCall.TryGetProperty("args", out var argsEl)
-                            ? ParseJsonObjectArgs(argsEl)
-                            : new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
-
-                        return new LlmDecision(providerLabel, toolName, args, null);
+                        if (attempt == 0 && (code == 429 || code == 503 || code == 504))
+                        {
+                            await Task.Delay(400, timeoutCts.Token);
+                            continue;
+                        }
+                        return null;
                     }
 
-                    if (part.TryGetProperty("text", out var tEl))
+                    var json = await resp.Content.ReadAsStringAsync(timeoutCts.Token);
+                    using var doc = JsonDocument.Parse(json);
+                    if (!doc.RootElement.TryGetProperty("candidates", out var cands) || cands.GetArrayLength() == 0)
                     {
-                        text = tEl.GetString();
+                        return null;
                     }
+
+                    var parts = cands[0].GetProperty("content").GetProperty("parts");
+                    string? text = null;
+                    foreach (var part in parts.EnumerateArray())
+                    {
+                        if (part.TryGetProperty("functionCall", out var fnCall))
+                        {
+                            var toolName = fnCall.GetProperty("name").GetString();
+                            var args = fnCall.TryGetProperty("args", out var argsEl)
+                                ? ParseJsonObjectArgs(argsEl)
+                                : new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
+
+                            return new LlmDecision(providerLabel, toolName, args, null);
+                        }
+
+                        if (part.TryGetProperty("text", out var tEl))
+                        {
+                            text = tEl.GetString();
+                        }
+                    }
+
+                    return !string.IsNullOrWhiteSpace(text)
+                        ? new LlmDecision(providerLabel, null, new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase), text.Trim())
+                        : null;
                 }
-
-                return !string.IsNullOrWhiteSpace(text)
-                    ? new LlmDecision(providerLabel, null, new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase), text.Trim())
-                    : null;
+            }
+            catch
+            {
+                if (attempt == 0 && !timeoutCts.IsCancellationRequested)
+                {
+                    try { await Task.Delay(400, timeoutCts.Token); continue; } catch { }
+                }
+                return null;
             }
         }
-        catch
-        {
-            return null;
-        }
+        return null;
     }
 
     private async Task<LlmDecision?> CallOpenAiAsync(
