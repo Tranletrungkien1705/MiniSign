@@ -3,6 +3,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom'
 import { api, fmtDate, fmtDateTime } from '../api'
 import { Badge, Field, Flash, Icon, Pager, QrImg } from '../components/Ui'
 import { SignLogDrawer } from './DashboardEnvelopes'
+import { useVinaPageExport } from '../vinacore-ui/index.js'
 
 async function sha256FileHex(file) {
   const buf = await file.arrayBuffer()
@@ -57,6 +58,39 @@ export function Verify() {
   const verdictStyle = res?.valid
     ? { border: 'var(--ok)', color: 'var(--ok)', title: 'HỢP LỆ — ĐÁNG TIN CẬY' }
     : { border: 'var(--err)', color: 'var(--err)', title: `KHÔNG HỢP LỆ (${res?.verdictCode || 'INVALID'})` }
+
+  const exportVerifyTable = (type) => {
+    if (type === 'pdf' && (res?.matchedEnvelope || res?.certificate)) {
+      return api.exportVerifyReportPdf({
+        code: res.matchedEnvelope?.code,
+        serial: res.certificate?.serial,
+        q: query
+      })
+    }
+    const rows = []
+    if (res?.certificate) {
+      rows.push(['Chứng thư số', res.certificate.subject, res.certificate.serial, res.certificate.statusText, `${fmtDate(res.certificate.notBefore)} - ${fmtDate(res.certificate.notAfter)}`])
+    }
+    if (res?.matchedEnvelope) {
+      rows.push(['Hồ sơ trình ký', res.matchedEnvelope.docName, res.matchedEnvelope.code, res.matchedEnvelope.statusText, res.matchedEnvelope.contentHash])
+    }
+    if (rows.length === 0) {
+      rows.push(['Tra cứu công khai', query || 'Chưa có truy vấn', '—', 'Sẵn sàng kiểm chứng SHA-256 / CRL', fmtDateTime(new Date().toISOString())])
+    }
+    const payload = {
+      title: 'Cổng Xác thực Chữ ký số & Chứng thư RSA',
+      fileName: `minisign-xac-thuc.${type}`,
+      headers: ['Phân loại', 'Tên tài liệu / Chủ thể', 'Mã / Serial', 'Trạng thái', 'Chi tiết SHA-256 / Hiệu lực'],
+      rows
+    }
+    return type === 'xlsx' ? api.exportTableExcel(payload) : api.exportTablePdf(payload)
+  }
+
+  useVinaPageExport({
+    title: 'Cổng Xác thực Chữ ký số Công khai',
+    onExportExcel: () => exportVerifyTable('xlsx'),
+    onExportPdf: () => exportVerifyTable('pdf')
+  }, [res, query])
 
   return (
     <>
@@ -239,6 +273,27 @@ export function Sign() {
     catch (e) { setErr(e.message); setRes(null) }
   }
 
+  const exportSignScreen = (type) => {
+    const rows = res
+      ? [[f.docName, res.serial, res.algo || 'SHA256withRSA', res.hash, res.signature?.slice(0, 40) + '...']]
+      : certs.map(c => [c.subject, c.serial, c.providerName, `${fmtDate(c.notBefore)} - ${fmtDate(c.notAfter)}`, c.statusText])
+    const payload = {
+      title: res ? 'Kết quả Ký tài liệu SHA256withRSA' : 'Danh sách Chứng thư số Khả dụng cho Ký nhanh',
+      fileName: `minisign-ky-truc-tiep.${type}`,
+      headers: res
+        ? ['Tài liệu', 'Serial CTS', 'Thuật toán', 'Mã băm SHA-256', 'Chữ ký Base64']
+        : ['Chủ thể (CN)', 'Serial CTS', 'Nhà cung cấp CA', 'Hiệu lực', 'Trạng thái'],
+      rows
+    }
+    return type === 'xlsx' ? api.exportTableExcel(payload) : api.exportTablePdf(payload)
+  }
+
+  useVinaPageExport({
+    title: 'Cổng Ký tài liệu trực tiếp SHA256withRSA',
+    onExportExcel: () => exportSignScreen('xlsx'),
+    onExportPdf: () => exportSignScreen('pdf')
+  }, [res, certs, f.docName])
+
   return (
     <>
       <div className="card">
@@ -289,23 +344,25 @@ export function Logs() {
 
   const exportTable = (type) => {
     const payload = {
-      title: 'Nhật ký Ký số toàn hệ thống',
-      fileName: `minisign-signlogs.${type}`,
+      title: 'Nhật ký Ký số Toàn hệ thống',
+      fileName: `minisign-nhat-ky-ky-so.${type}`,
       headers: ['Tài liệu', 'Chủ thể CTS', 'Serial CTS', 'Loại thao tác', 'SHA-256', 'Thời điểm'],
       rows: paged.items.map(l => [l.docName, l.cert, l.serial, l.actionType || 'Sign', l.hash, fmtDateTime(l.createdAt)])
     }
     return type === 'xlsx' ? api.exportTableExcel(payload) : api.exportTablePdf(payload)
   }
 
+  useVinaPageExport({
+    title: 'Nhật ký Ký số Toàn hệ thống',
+    onExportExcel: () => exportTable('xlsx'),
+    onExportPdf: () => exportTable('pdf')
+  }, [paged.items])
+
   return (
     <>
       <div className="card">
         <div className="card-header">
           <h1 className="card-title">Nhật ký ký số toàn hệ thống</h1>
-          <div className="row">
-            <button type="button" className="btn ghost sm" onClick={() => exportTable('xlsx')}><Icon name="file" size={14} /> Xuất Excel</button>
-            <button type="button" className="btn ghost sm" onClick={() => exportTable('pdf')}><Icon name="printer" size={14} /> In PDF</button>
-          </div>
         </div>
         <div className="filter-bar">
           <div className="f-item" style={{ flex: 2 }}>

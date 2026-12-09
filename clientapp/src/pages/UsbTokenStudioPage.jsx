@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react'
 import { api, fmtDateTime } from '../api'
 import { Badge, Field, Flash, Icon, Pager } from '../components/Ui'
+import { useVinaPageExport } from '../vinacore-ui/index.js'
 
 export function UsbTokenStudioPage() {
   const [certs, setCerts] = useState([])
@@ -45,6 +46,12 @@ export function UsbTokenStudioPage() {
 
   useEffect(() => { loadMeta() }, [])
   useEffect(() => { loadSessions(page, pageSize, q) }, [page, pageSize, q])
+
+  useVinaPageExport({
+    title: 'Phiên ký USB Token PKCS#11 / HSM Bridge',
+    onExportExcel: () => api.exportUsbTokenExcel(),
+    onExportPdf: () => api.exportUsbTokenPdf()
+  }, [])
 
   const readTokenCert = async () => {
     try {
@@ -111,14 +118,6 @@ export function UsbTokenStudioPage() {
           <div>
             <h1 className="card-title">Ký số USB Token / HSM Bridge (Giao thức PKCS#11 DigestInfo)</h1>
             <div className="muted">Tương thích Agent cục bộ WebSocket / HTTP (`SignatureController`: CheckApp · GetCertificateInfo · SignData) &amp; Server RSA/XAdES Fallback</div>
-          </div>
-          <div className="row">
-            <button type="button" className="btn ghost sm" onClick={() => api.exportUsbTokenExcel().catch(e => setFlash({ ok: false, text: e.message }))}>
-              <Icon name="file" size={14} /> Xuất Excel (.xlsx)
-            </button>
-            <button type="button" className="btn ghost sm" onClick={() => api.exportUsbTokenPdf().catch(e => setFlash({ ok: false, text: e.message }))}>
-              <Icon name="printer" size={14} /> In / Tải PDF
-            </button>
           </div>
         </div>
 

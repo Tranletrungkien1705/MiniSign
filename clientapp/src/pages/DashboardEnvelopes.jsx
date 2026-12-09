@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { api, fmtDateTime, fmtNum } from '../api'
 import { Badge, Drawer, Field, Flash, Icon, Modal, Pager, QrImg } from '../components/Ui'
-import { VinaWorkflowMap } from '../vinacore-ui/index.js'
+import { VinaWorkflowMap, useVinaPageExport } from '../vinacore-ui/index.js'
 
 export function Dashboard() {
   const nav = useNavigate()
@@ -35,6 +35,12 @@ export function Dashboard() {
     const onRefresh = () => load()
     window.addEventListener('minisign-refresh', onRefresh)
     return () => window.removeEventListener('minisign-refresh', onRefresh)
+  }, [])
+
+  useVinaPageExport({
+    title: 'Tổng quan Luồng Ký số 7 bước & Hạ tầng PKI',
+    onExportExcel: () => api.exportExcel(),
+    onExportPdf: () => api.exportPdf()
   }, [])
 
   if (!d) return <div className="card muted">Đang tải tổng quan ký số…</div>
@@ -371,6 +377,48 @@ export function Envelopes() {
   const govEnvs = allEnvs.filter(e => e.status === 3 || e.status === 4 || e.status === 1)
   const riskCerts = certs.filter(c => c.status !== 0 || c.daysUntilExpiry <= 30)
 
+  const exportTabDataset = (type) => {
+    if (tab === 'routing') {
+      const payload = {
+        title: 'Luồng Ký Tuần tự và Song song (B3)',
+        fileName: `minisign-luong-ky-b3.${type}`,
+        headers: ['Mã HS', 'Tài liệu', 'Định tuyến', 'Số bước ký', 'Trạng thái', 'SLA (giờ)'],
+        rows: allEnvs.map(e => [
+          e.code,
+          e.docName,
+          e.routingMode || 'Sequential',
+          (e.signers || []).map(s => `#${s.stepOrder} ${s.signerName}`).join(' -> '),
+          e.statusText,
+          e.slaHours || 72
+        ])
+      }
+      return type === 'xlsx' ? api.exportTableExcel(payload) : api.exportTablePdf(payload)
+    }
+    if (tab === 'governance') {
+      const payload = {
+        title: 'Kiểm soát Ủy quyền, Trả sửa & Thu hồi CTS (B6)',
+        fileName: `minisign-uy-quyen-thu-hoi-b6.${type}`,
+        headers: ['Mã HS / Serial', 'Tài liệu / Chủ thể CTS', 'Phân loại', 'Trạng thái', 'Chi tiết xử lý'],
+        rows: [
+          ...govEnvs.map(e => [e.code, e.docName, 'Hồ sơ trình ký', e.statusText, e.declineReason || `${e.signers.filter(s => s.status === 2).length}/${e.signers.length} đã ký`]),
+          ...riskCerts.map(c => [c.serial, c.subject, 'Chứng thư số CRL', c.statusText, c.status === 1 ? 'Đã thu hồi CRL' : `Còn ${c.daysUntilExpiry} ngày`])
+        ]
+      }
+      return type === 'xlsx' ? api.exportTableExcel(payload) : api.exportTablePdf(payload)
+    }
+    return exportCurrentTable(type)
+  }
+
+  useVinaPageExport({
+    title: tab === 'routing'
+      ? 'Luồng Ký Tuần tự & Song song (B3)'
+      : tab === 'governance'
+        ? 'Ủy quyền, Trả sửa & Thu hồi CTS (B6)'
+        : 'Danh sách Hồ sơ Trình ký Đa bước',
+    onExportExcel: () => exportTabDataset('xlsx'),
+    onExportPdf: () => exportTabDataset('pdf')
+  }, [tab, paged.items, allEnvs, certs])
+
   const doRemind = async (id, ev) => {
     ev.stopPropagation()
     try {
@@ -515,8 +563,6 @@ export function Envelopes() {
               </button>
             )}
             <button type="button" className="btn ghost sm" onClick={doExpireCheck}>Kiểm tra quá hạn SLA</button>
-            <button type="button" className="btn ghost sm" onClick={() => exportCurrentTable('xlsx').catch(e => setMsg({ ok: false, text: e.message }))}><Icon name="file" size={14} /> Xuất Excel</button>
-            <button type="button" className="btn ghost sm" onClick={() => exportCurrentTable('pdf').catch(e => setMsg({ ok: false, text: e.message }))}><Icon name="printer" size={14} /> In PDF</button>
             <button type="button" className="btn sm" onClick={() => { setEditEnv(null); setShowCreate(true) }}><Icon name="plus" size={14} /> Tạo hồ sơ mới</button>
           </div>
         </div>

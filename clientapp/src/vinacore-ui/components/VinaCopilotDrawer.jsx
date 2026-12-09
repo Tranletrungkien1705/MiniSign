@@ -2,6 +2,39 @@ import React, { useEffect, useRef, useState } from 'react';
 import { VinaSecureShadowHost } from './VinaSecureShadowHost.jsx';
 import { secureFetch } from '../security/vinaEdgeClient.js';
 
+function renderFormattedLines(text) {
+  const lines = String(text || '').split('\n');
+  return lines.map((line, lineIdx) => {
+    const parts = line.split(/(\*\*[^*]+\*\*|`[^`]+`)/g);
+    return (
+      <div key={lineIdx} style={lineIdx > 0 ? { marginTop: '4px' } : undefined}>
+        {parts.map((part, pIdx) => {
+          if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
+            return <strong key={pIdx}>{part.slice(2, -2)}</strong>;
+          }
+          if (part.startsWith('`') && part.endsWith('`') && part.length > 2) {
+            return (
+              <code
+                key={pIdx}
+                style={{
+                  fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
+                  fontSize: '12px',
+                  background: 'rgba(15,23,42,0.08)',
+                  padding: '1px 4px',
+                  borderRadius: '4px'
+                }}
+              >
+                {part.slice(1, -1)}
+              </code>
+            );
+          }
+          return <React.Fragment key={pIdx}>{part}</React.Fragment>;
+        })}
+      </div>
+    );
+  });
+}
+
 export function VinaCopilotDrawer({
   apiBase = '',
   botName = 'VinaCore Copilot',
@@ -10,6 +43,7 @@ export function VinaCopilotDrawer({
   suggestedPrompts = [],
   welcomeMessage = 'Xin chào! Tôi có thể tra cứu nhanh hoặc chuẩn bị thao tác nghiệp vụ (luôn có Thẻ Xác Nhận trước khi ghi DB).',
   authToken = null,
+  ssoLoginUrl = null,
   defaultOpen = false,
   useClosedShadow = true,
   edgeClient = null,
@@ -47,32 +81,40 @@ export function VinaCopilotDrawer({
   }, [open]);
 
   useEffect(() => {
-    if (!open || meta) return;
+    if (!open) return;
+    let active = true;
     fetchFn(`${apiBase}/api/v1/copilot/meta`, {
       headers: buildHeaders(),
       credentials: 'include'
     })
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
-        if (data) setMeta(data);
+        if (active && data) setMeta(data);
       })
       .catch(() => {});
-  }, [open, apiBase, meta]);
+    return () => { active = false; };
+  }, [open, apiBase, authToken, roleLabel]);
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages, open]);
 
   const effectiveBotName = meta?.persona?.botName || botName;
-  const effectiveRole = meta?.actorRoles?.length ? meta.actorRoles.join(', ') : roleLabel;
+  const actorRoles = meta?.actorRoles || [];
+  const isGuestActor = actorRoles.length > 0 && actorRoles.every((r) => String(r).toLowerCase() === 'guest');
+  const effectiveRole = actorRoles.length ? actorRoles.join(', ') : roleLabel;
   const effectiveProvider = meta?.activeProvider
-    ? (meta.activeProvider === 'gemini'
-        ? 'Gemini'
-        : meta.activeProvider === 'openai'
-          ? 'OpenAI'
-          : 'Tiếng Việt nội bộ')
+    ? (meta.activeProvider === 'gemini' || meta.activeProvider === 'gemini-gateway'
+        ? 'Gemini AI'
+        : meta.activeProvider === 'workers-ai'
+          ? 'Edge AI'
+          : meta.activeProvider === 'openai'
+            ? 'OpenAI'
+            : 'Tiếng Việt nội bộ')
     : providerLabel;
-  const chips = meta?.persona?.suggestedPrompts?.length ? meta.persona.suggestedPrompts : suggestedPrompts;
+  const chips = suggestedPrompts?.length
+    ? suggestedPrompts
+    : (meta?.persona?.suggestedPrompts?.length ? meta.persona.suggestedPrompts : []);
 
   const sendPrompt = async (text) => {
     const trimmed = (text ?? input).trim();
@@ -89,7 +131,7 @@ export function VinaCopilotDrawer({
         credentials: 'include',
         body: JSON.stringify({ message: trimmed, conversationId })
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => null);
       if (data?.conversationId) setConversationId(data.conversationId);
 
       setMessages((prev) => [
@@ -97,11 +139,13 @@ export function VinaCopilotDrawer({
         {
           id: `b-${Date.now()}`,
           role: 'assistant',
-          content: data?.reply || 'Không nhận được phản hồi từ máy chủ.',
+          content: data?.reply || (res.status === 401 || res.status === 403
+            ? 'Vui lòng đăng nhập MiniSSO để sử dụng lệnh nghiệp vụ quản trị này.'
+            : `Máy chủ phản hồi mã HTTP ${res.status}. Vui lòng thử lại sau giây lát.`),
           table: data?.table || null,
           pendingAction: data?.pendingAction || null,
           exportLinks: data?.exportLinks || null,
-          blockedByRbac: Boolean(data?.blockedByRbac)
+          blockedByRbac: Boolean(data?.blockedByRbac) || res.status === 401 || res.status === 403
         }
       ]);
     } catch {
@@ -243,7 +287,18 @@ export function VinaCopilotDrawer({
                 className={`vc-msg ${m.role === 'user' ? 'vc-msg-user' : 'vc-msg-bot'}`}
                 style={m.blockedByRbac ? { borderColor: '#fca5a5', background: '#fef2f2' } : undefined}
               >
-                <div>{m.content}</div>
+                <div>{renderFormattedLines(m.content)}</div>
+                {m.blockedByRbac && isGuestActor && (
+                  <div style={{ marginTop: '8px' }}>
+                    <a
+                      href={ssoLoginUrl || '/login'}
+                      className="vc-btn vc-btn-primary"
+                      style={{ textDecoration: 'none', display: 'inline-block', fontSize: '12px' }}
+                    >
+                      Đăng nhập MiniSSO →
+                    </a>
+                  </div>
+                )}
 
                 {m.table && m.table.columns?.length ? (
                   <div className="vc-table-wrap" style={{ marginTop: '8px' }}>

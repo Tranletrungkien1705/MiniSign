@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { api, fmtDateTime } from '../api'
 import { Badge, Field, Flash, Icon, Modal, Pager } from '../components/Ui'
+import { useVinaPageExport } from '../vinacore-ui/index.js'
 
 export function SignGateConsolePage() {
   const [sp, setSp] = useSearchParams()
@@ -137,6 +138,60 @@ export function SignGateConsolePage() {
     } catch (e) { setFlash({ ok: false, text: e.message }) }
   }
 
+  const exportSignGateTab = (type) => {
+    const items = data.items || []
+    const tabSpecs = {
+      queue: {
+        title: 'SignGate Hàng đợi Ký Tập trung & Remote Hash',
+        file: `minisign-signgate-queue.${type}`,
+        headers: ['Mã yêu cầu', 'Kênh', 'Tài liệu', 'SHA-256', 'TSA', 'Trạng thái', 'Webhook'],
+        rows: items.map(r => [r.requestCode, r.channel, r.docName, (r.payloadHashSha256 || '').slice(0, 24), r.tsaTokenId || '—', r.status, r.webhookStatus])
+      },
+      vaults: {
+        title: 'SignGate Kho CKS Tenant Vault (HSM / RSSP)',
+        file: `minisign-signgate-vaults.${type}`,
+        headers: ['Mã Vault', 'MST', 'Đơn vị', 'Serial CTS', 'Chế độ / Slot HSM', 'Trạng thái'],
+        rows: items.map(v => [v.vaultCode, v.taxCode, v.tenantOrgName, v.certSerial, `${v.signingMode} · ${v.hsmSlotLabel}`, v.status])
+      },
+      tsa: {
+        title: 'SignGate Nhật ký Tem Thời gian RFC-3161 TSA',
+        file: `minisign-signgate-tsa.${type}`,
+        headers: ['Stamp Token', 'Thuật toán & OID', 'SHA-256 Digest', 'TSA Authority', 'Thời điểm UTC'],
+        rows: items.map(t => [t.stampToken, `${t.digestAlgorithm} · ${t.policyOid}`, (t.hashHex || '').slice(0, 28), t.tsaAuthority, fmtDateTime(t.genTimeUtc)])
+      },
+      crl: {
+        title: 'SignGate Kiểm tra Trạng thái Thu hồi CRL / OCSP',
+        file: `minisign-signgate-crl.${type}`,
+        headers: ['Serial CTS', 'Giao thức', 'Kết quả', 'Diễn giải', 'Responder', 'Thời gian'],
+        rows: items.map(c => [c.certSerial, c.checkType, c.revocationStatus, c.summary, c.responderUrl, fmtDateTime(c.checkedAtUtc)])
+      },
+      ledger: {
+        title: 'SignGate Sổ cái Kiểm toán Chữ ký (Audit Ledger)',
+        file: `minisign-signgate-ledger.${type}`,
+        headers: ['ID Ledger', 'Nguồn', 'Mã tham chiếu', 'Chủ thể', 'Tài liệu', 'Kết quả', 'Thời điểm'],
+        rows: items.map(l => [l.id, l.source, l.refCode, l.subject, l.docName, l.result, fmtDateTime(l.timestampUtc)])
+      },
+      webhooks: {
+        title: 'SignGate Nhật ký Webhook Callback',
+        file: `minisign-signgate-webhooks.${type}`,
+        headers: ['Event Code', 'Event Type', 'Target URL', 'HTTP', 'Lần gửi', 'Trạng thái'],
+        rows: items.map(w => [w.eventCode, w.eventType, w.targetUrl, w.httpStatus, w.attemptCount, w.status])
+      }
+    }
+    const spec = tabSpecs[tab]
+    if (!spec) {
+      return type === 'xlsx' ? api.exportSignGateExcel() : api.exportSignGatePdf()
+    }
+    const payload = { title: spec.title, fileName: spec.file, headers: spec.headers, rows: spec.rows }
+    return type === 'xlsx' ? api.exportTableExcel(payload) : api.exportTablePdf(payload)
+  }
+
+  useVinaPageExport({
+    title: `SignGate Console (${tab.toUpperCase()})`,
+    onExportExcel: () => exportSignGateTab('xlsx'),
+    onExportPdf: () => exportSignGateTab('pdf')
+  }, [tab, data.items])
+
   return (
     <>
       <div className="card">
@@ -146,12 +201,6 @@ export function SignGateConsolePage() {
             <div className="muted">Cổng tích hợp ký số tập trung đa phân hệ TVAN · Qinvoice · QContract · KMS — Chuẩn RSSP &amp; RFC-3161</div>
           </div>
           <div className="row">
-            <button type="button" className="btn ghost sm" onClick={() => api.exportSignGateExcel().catch(e => setFlash({ ok: false, text: e.message }))}>
-              <Icon name="file" size={14} /> Xuất Excel (.xlsx)
-            </button>
-            <button type="button" className="btn ghost sm" onClick={() => api.exportSignGatePdf().catch(e => setFlash({ ok: false, text: e.message }))}>
-              <Icon name="printer" size={14} /> In / Tải PDF
-            </button>
             <button type="button" className="btn sm" onClick={() => setReqModal(true)}>
               <Icon name="plus" size={14} /> Tạo yêu cầu SignGate
             </button>

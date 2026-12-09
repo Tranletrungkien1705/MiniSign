@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react'
 import { api, fmtDate, fmtDateTime, fmtNum } from '../api'
 import { Badge, Field, Flash, Icon, Modal, Pager } from '../components/Ui'
+import { useVinaPageExport } from '../vinacore-ui/index.js'
 
 export function ReportsBi() {
   const [bi, setBi] = useState(null)
@@ -8,6 +9,12 @@ export function ReportsBi() {
 
   useEffect(() => {
     api.signBi().then(r => setBi(r.data)).catch(e => setErr(e.message))
+  }, [])
+
+  useVinaPageExport({
+    title: 'Báo cáo Hiệu suất Ký số SLA BI',
+    onExportExcel: () => api.exportBiExcel(),
+    onExportPdf: () => api.exportBiPdf()
   }, [])
 
   if (err) return <Flash msg={{ ok: false, text: err }} />
@@ -26,10 +33,6 @@ export function ReportsBi() {
           <div>
             <h1 className="card-title">Báo cáo Quản trị Hiệu suất Ký số (Signing Turnaround SLA BI)</h1>
             <div className="muted">Phân tích thời gian xử lý Sent → Completed, điểm nghẽn từng bước &amp; dự báo hết hạn chứng thư CA</div>
-          </div>
-          <div className="row">
-            <button type="button" className="btn ghost sm" onClick={() => api.exportBiExcel().catch(e => setErr(e.message))}><Icon name="file" size={14} /> Xuất BI Excel (.xlsx)</button>
-            <button type="button" className="btn sm" onClick={() => api.exportBiPdf().catch(e => setErr(e.message))}><Icon name="printer" size={14} /> In Báo cáo BI (PDF)</button>
           </div>
         </div>
       </div>
@@ -184,12 +187,18 @@ export function OrgsMaster({ onOrgChanged }) {
   const exportTable = (type) => {
     const payload = {
       title: 'Danh sách Tổ chức & Tenant Multi-Tenant',
-      fileName: `minisign-orgs.${type}`,
+      fileName: `minisign-to-chuc-tenant.${type}`,
       headers: ['Mã tổ chức', 'Tên tổ chức', 'MST', 'Đại diện PL', 'Kênh OTP', 'API Key (Masked)', 'Trạng thái'],
       rows: paged.items.map(o => [o.code, o.name, o.taxCode || '—', o.legalRepresentative || '—', o.otpChannel, o.apiKeyMasked, o.isActive ? 'Hoạt động' : 'Tạm khóa'])
     }
     return type === 'xlsx' ? api.exportTableExcel(payload) : api.exportTablePdf(payload)
   }
+
+  useVinaPageExport({
+    title: 'Quản trị Tổ chức & Multi-Tenant Workspace',
+    onExportExcel: () => exportTable('xlsx'),
+    onExportPdf: () => exportTable('pdf')
+  }, [paged.items])
 
   return (
     <>
@@ -201,8 +210,6 @@ export function OrgsMaster({ onOrgChanged }) {
             <div className="muted">Cô lập dữ liệu hoàn toàn theo Tenant (`OrgId`), xoay API Key &amp; chuyển không gian làm việc</div>
           </div>
           <div className="row">
-            <button type="button" className="btn ghost sm" onClick={() => exportTable('xlsx')}><Icon name="file" size={14} /> Xuất Excel</button>
-            <button type="button" className="btn ghost sm" onClick={() => exportTable('pdf')}><Icon name="printer" size={14} /> In PDF</button>
             <button type="button" className="btn sm" onClick={() => setModal({ mode: 'create' })}><Icon name="plus" size={14} /> Tạo tổ chức</button>
           </div>
         </div>

@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { api, fmtDate, fmtDateTime } from '../api'
 import { Badge, Drawer, Field, Flash, Icon, Modal, Pager } from '../components/Ui'
+import { useVinaPageExport } from '../vinacore-ui/index.js'
 
 export function Certs() {
   const nav = useNavigate()
@@ -73,12 +74,18 @@ export function Certs() {
   const exportTable = (type) => {
     const payload = {
       title: 'Kho Chứng thư số (CA) & Hạn hiệu lực',
-      fileName: `minisign-certs.${type}`,
+      fileName: `minisign-chung-thu-so.${type}`,
       headers: ['Chủ thể (CN)', 'Nhà cung cấp', 'Serial', 'Hiệu lực từ', 'Hiệu lực đến', 'Còn lại (ngày)', 'Trạng thái'],
       rows: paged.items.map(c => [c.subject, c.providerName, c.serial, fmtDate(c.notBefore), fmtDate(c.notAfter), c.daysUntilExpiry, c.statusText])
     }
     return type === 'xlsx' ? api.exportTableExcel(payload) : api.exportTablePdf(payload)
   }
+
+  useVinaPageExport({
+    title: 'Kho Chứng thư số (CA) & Hạn hiệu lực',
+    onExportExcel: () => exportTable('xlsx'),
+    onExportPdf: () => exportTable('pdf')
+  }, [paged.items])
 
   return (
     <>
@@ -132,10 +139,6 @@ export function Certs() {
       <div className="card">
         <div className="card-header">
           <h1 className="card-title">Kho Chứng thư số &amp; Giám sát Thu hồi / Hết hạn</h1>
-          <div className="row">
-            <button type="button" className="btn ghost sm" onClick={() => exportTable('xlsx')}><Icon name="file" size={14} /> Xuất Excel</button>
-            <button type="button" className="btn ghost sm" onClick={() => exportTable('pdf')}><Icon name="printer" size={14} /> In PDF</button>
-          </div>
         </div>
 
         <div className="filter-bar">
@@ -326,12 +329,18 @@ export function Contacts() {
   const exportTable = (type) => {
     const payload = {
       title: 'Danh bạ Người ký & Đối tác',
-      fileName: `minisign-contacts.${type}`,
+      fileName: `minisign-danh-ba-nguoi-ky.${type}`,
       headers: ['Mã', 'Họ tên', 'Email', 'SĐT', 'Đơn vị / MST', 'Nhóm', 'Xác thực mặc định'],
       rows: paged.items.map(c => [c.contactCode, c.fullName, c.email, c.phoneNumber || '—', `${c.companyName || '—'} (${c.taxCode || ''})`, c.contactGroup, c.defaultAuthMethod])
     }
     return type === 'xlsx' ? api.exportTableExcel(payload) : api.exportTablePdf(payload)
   }
+
+  useVinaPageExport({
+    title: 'Danh bạ Người ký & Đối tác',
+    onExportExcel: () => exportTable('xlsx'),
+    onExportPdf: () => exportTable('pdf')
+  }, [paged.items])
 
   return (
     <>
@@ -343,8 +352,6 @@ export function Contacts() {
             <div className="muted">Dùng chọn nhanh người ký khi tạo hồ sơ trình ký đa bước</div>
           </div>
           <div className="row">
-            <button type="button" className="btn ghost sm" onClick={() => exportTable('xlsx')}><Icon name="file" size={14} /> Xuất Excel</button>
-            <button type="button" className="btn ghost sm" onClick={() => exportTable('pdf')}><Icon name="printer" size={14} /> In PDF</button>
             <button type="button" className="btn sm" onClick={() => setModal({ mode: 'create' })}><Icon name="plus" size={14} /> Thêm người ký</button>
           </div>
         </div>

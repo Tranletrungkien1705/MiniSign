@@ -49,16 +49,15 @@ public sealed class VinaUnicodeFontResolver : IFontResolver
         lock (InitLock)
         {
             if (_initialized) return;
-            if (GlobalFontSettings.FontResolver is null)
+            try
             {
-                try
-                {
-                    GlobalFontSettings.FontResolver = new VinaUnicodeFontResolver();
-                }
-                catch (InvalidOperationException)
-                {
-                    // Another PdfSharpCore font resolver was already locked by the host app.
-                }
+                // Note: In PdfSharpCore 1.3.65+, reading GlobalFontSettings.FontResolver lazy-inits a default resolver,
+                // so always assign directly inside try/catch(InvalidOperationException) without checking `is null`.
+                GlobalFontSettings.FontResolver = new VinaUnicodeFontResolver();
+            }
+            catch (InvalidOperationException)
+            {
+                // Another PdfSharpCore font resolver was already locked by the host app.
             }
             _initialized = true;
         }

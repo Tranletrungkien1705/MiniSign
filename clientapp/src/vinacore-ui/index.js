@@ -13,6 +13,11 @@ export { VinaCopilotDrawer } from './components/VinaCopilotDrawer.jsx';
 export { VinaSecureShadowHost } from './components/VinaSecureShadowHost.jsx';
 export { VinaWorkflowMap } from './components/VinaWorkflowMap.jsx';
 export {
+  VinaPageExportProvider,
+  useVinaPageExportContext,
+  useVinaPageExport
+} from './components/VinaPageExportContext.jsx';
+export {
   createVinaEdgeClient,
   secureFetch,
   handshakeEdgeSession,

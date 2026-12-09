@@ -623,7 +623,7 @@ public sealed class SignExportService(AppDbContext db, ITenantContext tenant) : 
             for (int c = 0; c < headers.Count; c++)
             {
                 var v = c < row.Count ? row[c] : null;
-                ws.Cell(excelRow, c + 1).Value = v?.ToString() ?? "";
+                ws.Cell(excelRow, c + 1).Value = FormatTableCell(v);
             }
             ApplyDataRowStyle(ws, excelRow, headers.Count, r % 2 == 1);
         }
@@ -644,7 +644,7 @@ public sealed class SignExportService(AppDbContext db, ITenantContext tenant) : 
 
         using var pdf = new LowMemPdfWriter(
             "MINISIGN PKI · XUẤT DỮ LIỆU BẢNG",
-            title.ToUpperInvariant(),
+            title.ToUpper(CultureInfo.GetCultureInfo("vi-VN")),
             subtitle,
             $"Xuất lúc: {FormatDateTime(DateTime.UtcNow)}",
             "Hệ thống Ký số & Chứng thực PKI MiniSign",
@@ -654,10 +654,27 @@ public sealed class SignExportService(AppDbContext db, ITenantContext tenant) : 
             .Select(i => req.ColumnWidths != null && i < req.ColumnWidths.Count && req.ColumnWidths[i] > 0 ? req.ColumnWidths[i] : 1.0)
             .ToArray();
         var strRows = rows
-            .Select(r => (IReadOnlyList<string>)Enumerable.Range(0, headers.Count).Select(c => c < r.Count ? (r[c]?.ToString() ?? "") : "").ToArray())
+            .Select(r => (IReadOnlyList<string>)Enumerable.Range(0, headers.Count).Select(c => c < r.Count ? FormatTableCell(r[c]) : "").ToArray())
             .ToList();
         pdf.AddTable(headers, weights, strRows);
         return pdf.Finish();
+    }
+
+    private static string FormatTableCell(object? value)
+    {
+        if (value is null) return "";
+        if (value is System.Text.Json.JsonElement el)
+        {
+            return el.ValueKind switch
+            {
+                System.Text.Json.JsonValueKind.Null or System.Text.Json.JsonValueKind.Undefined => "",
+                System.Text.Json.JsonValueKind.String => el.GetString() ?? "",
+                System.Text.Json.JsonValueKind.True => "Có",
+                System.Text.Json.JsonValueKind.False => "Không",
+                _ => el.ToString()
+            };
+        }
+        return value.ToString() ?? "";
     }
 
     private async Task<string> ResolveOrgNameAsync(CancellationToken ct)
