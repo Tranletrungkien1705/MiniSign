@@ -43,7 +43,18 @@ builder.Services.Configure<ForwardedHeadersOptions>(o =>
 builder.Services.AddFleetObs();
 builder.Services.AddHttpClient();
 var ssoAuthority = Environment.GetEnvironmentVariable("SSO_AUTHORITY") ?? "https://minisso.onrender.com";
-var ssoClientSecret = Environment.GetEnvironmentVariable("SSO_CLIENT_SECRET") ?? "service-secret-demo";
+var ssoClientSecret = Environment.GetEnvironmentVariable("SSO_CLIENT_SECRET") ?? string.Empty;
+
+static bool IsAllowedOrigin(string origin)
+{
+    if (!Uri.TryCreate(origin, UriKind.Absolute, out var u)) return false;
+    var h = u.Host;
+    return h == "localhost" || h == "127.0.0.1"
+        || h.EndsWith(".onrender.com", StringComparison.OrdinalIgnoreCase);
+}
+builder.Services.AddCors(c => c.AddDefaultPolicy(p => p
+    .SetIsOriginAllowed(IsAllowedOrigin)
+    .AllowAnyHeader().AllowAnyMethod().AllowCredentials()));
 builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJwtBearer(o =>
 {
     o.Authority = ssoAuthority;
@@ -67,9 +78,21 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJw
         }
     };
 });
-builder.Services.AddAuthorization();
+const string ApiKeyItem = "MiniSign.ApiKeyValid";
+builder.Services.AddAuthorization(o =>
+{
+    o.FallbackPolicy = new Microsoft.AspNetCore.Authorization.AuthorizationPolicyBuilder()
+        .AddRequirements(new GateRequirement()).Build();
+});
+builder.Services.AddHttpContextAccessor();
+builder.Services.AddSingleton<Microsoft.AspNetCore.Authorization.IAuthorizationHandler, GateHandler>();
 builder.Services.AddMiniSignVinaPlatform(conn);
-builder.Services.AddControllers();
+builder.Services.AddControllers(o =>
+{
+    o.Filters.Add(new Microsoft.AspNetCore.Mvc.Authorization.AuthorizeFilter(
+        new Microsoft.AspNetCore.Authorization.AuthorizationPolicyBuilder()
+            .AddRequirements(new GateRequirement()).Build()));
+});
 
 var app = builder.Build();
 app.UseForwardedHeaders();
@@ -111,7 +134,28 @@ else
 app.UseFleetObs();
 FleetObs.ReportLicense(ssoAuthority, "minisign");
 
+app.UseCors();
 app.UseAuthentication();
+
+// Xác thực X-Api-Key / cookie tenant TRƯỚC UseAuthorization để FallbackPolicy nhìn thấy.
+app.Use(async (ctx, next) =>
+{
+    var key = ctx.Request.Headers["X-Api-Key"].FirstOrDefault();
+    if (string.IsNullOrWhiteSpace(key)) ctx.Request.Cookies.TryGetValue(TenantContext.CookieName, out key);
+    if (!string.IsNullOrWhiteSpace(key) && ctx.Request.Path.StartsWithSegments("/api"))
+    {
+        await seedState.WaitReadyAsync(ctx.RequestAborted);
+        using var lookup = app.Services.CreateScope();
+        var ldb = lookup.ServiceProvider.GetRequiredService<AppDbContext>();
+        var org = await ldb.Orgs.FirstOrDefaultAsync(o => o.ApiKey == key && o.IsActive);
+        if (org != null)
+        {
+            ctx.RequestServices.GetRequiredService<ITenantContext>().OrgId = org.Id;
+            ctx.Items[ApiKeyItem] = true;
+        }
+    }
+    await next();
+});
 app.UseAuthorization();
 
 app.Use(async (ctx, next) =>
@@ -137,23 +181,10 @@ app.MapVinaSsoAuthEndpoints(o =>
     o.LegacyPasswordClientSecret = ssoClientSecret;
 });
 
-app.Use(async (ctx, next) =>
-{
-    var key = ctx.Request.Headers["X-Api-Key"].FirstOrDefault();
-    if (string.IsNullOrWhiteSpace(key)) ctx.Request.Cookies.TryGetValue(TenantContext.CookieName, out key);
-    if (!string.IsNullOrWhiteSpace(key))
-    {
-        using var lookup = app.Services.CreateScope();
-        var ldb = lookup.ServiceProvider.GetRequiredService<AppDbContext>();
-        var org = await ldb.Orgs.FirstOrDefaultAsync(o => o.ApiKey == key && o.IsActive);
-        if (org != null) ctx.RequestServices.GetRequiredService<ITenantContext>().OrgId = org.Id;
-    }
-    await next();
-});
-
 app.UseDefaultFiles();
 app.UseStaticFiles();
-app.MapGet("/healthz", () => Results.Ok(new { status = "ok", seeded = seedState.IsReady }));
+app.MapGet("/healthz", () => Results.Ok(new { status = "ok", seeded = seedState.IsReady })).AllowAnonymous();
+app.MapGet("/health", () => Results.Ok(new { status = "ok", seeded = seedState.IsReady })).AllowAnonymous();
 app.MapGet("/api/summary", async (ISignService svc) =>
 {
     var d = await svc.DashboardAsync();
@@ -229,8 +260,32 @@ app.MapPost("/api/v1/auth/workspace-session", (
 
 app.MapControllers();
 app.UseVinaCorePlatform();
-app.MapFallbackToFile("index.html");
+app.MapFallbackToFile("index.html").AllowAnonymous();
 app.Run();
+
+sealed class GateRequirement : Microsoft.AspNetCore.Authorization.IAuthorizationRequirement { }
+
+sealed class GateHandler(IHttpContextAccessor accessor)
+    : Microsoft.AspNetCore.Authorization.AuthorizationHandler<GateRequirement>
+{
+    protected override Task HandleRequirementAsync(
+        Microsoft.AspNetCore.Authorization.AuthorizationHandlerContext context, GateRequirement requirement)
+    {
+        var http = accessor.HttpContext;
+        if (context.User.Identity?.IsAuthenticated == true) { context.Succeed(requirement); return Task.CompletedTask; }
+        if (http != null)
+        {
+            var p = http.Request.Path;
+            var anon = p.StartsWithSegments("/health") || p.StartsWithSegments("/healthz")
+                || !p.StartsWithSegments("/api")
+                || p.StartsWithSegments("/api/auth") || p.StartsWithSegments("/api/v1/auth")
+                || p.StartsWithSegments("/api/v1/consent") || p.StartsWithSegments("/api/v1/copilot")
+                || p.StartsWithSegments("/api/verify");
+            if (anon || http.Items[ "MiniSign.ApiKeyValid" ] is true) context.Succeed(requirement);
+        }
+        return Task.CompletedTask;
+    }
+}
 
 record SignDto(int CertId, string? DocName, string? Content);
 record VerifyDto(string? Serial, string? Content, string? Signature);
