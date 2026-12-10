@@ -62,11 +62,57 @@ export function VinaAppRail({
   const [notifOpen, setNotifOpen] = useState(false);
   const [sessionOpen, setSessionOpen] = useState(false);
   const [readIds, setReadIds] = useState(() => new Set());
+  const [rowDetail, setRowDetail] = useState(null);
   const popRef = useRef(null);
 
   const notifList = Array.isArray(notifications) && notifications.length > 0 ? notifications : DEFAULT_NOTIFS;
   const unreadCount = notifList.filter((n) => !readIds.has(n.id)).length;
   const effectiveLogo = companyLogoUrl || 'https://minisso.onrender.com/api/v1/media/branding';
+
+  // Universal fallback: double-clicking ANY data table row on ANY of the 39 apps opens a clean detail modal
+  // if the page did not already open its own custom modal/drawer.
+  useEffect(() => {
+    const countDialogs = () =>
+      document.querySelectorAll('[role="dialog"], .modal, .modal-backdrop, .drawer, .vc-drawer, .vc-modal').length;
+
+    const onDblClick = (e) => {
+      const target = e.target;
+      if (!target || typeof target.closest !== 'function') return;
+      if (target.closest('button, a, input, select, textarea, [role="dialog"], .modal, .drawer, .vc-rail-popover')) return;
+      const tr = target.closest('tbody tr');
+      if (!tr) return;
+      const tds = Array.from(tr.querySelectorAll('td'));
+      if (tds.length === 0 || (tds.length === 1 && tds[0].hasAttribute('colspan'))) return;
+
+      const beforeDialogs = countDialogs();
+      const beforeUrl = window.location.href;
+      const table = tr.closest('table');
+      const headers = table
+        ? Array.from(table.querySelectorAll('thead th')).map((th, i) => (th.innerText || '').trim() || `Cột ${i + 1}`)
+        : [];
+      const firstImg = tr.querySelector('img');
+      const imgSrc = firstImg?.getAttribute('src') || '';
+      const fields = tds
+        .map((td, idx) => {
+          const label = headers[idx] || `Thông tin ${idx + 1}`;
+          if (/^(#|stt|thao tác|hành động|actions?)$/i.test(label)) return null;
+          const val = (td.innerText || '').trim();
+          if (!val || val === '—' || val === '-') return null;
+          return { label, value: val };
+        })
+        .filter(Boolean);
+
+      if (fields.length === 0) return;
+      window.setTimeout(() => {
+        if (window.location.href !== beforeUrl) return;
+        if (countDialogs() > beforeDialogs) return;
+        setRowDetail({ title: fields[0]?.value || 'Chi tiết bản ghi', imgSrc, fields });
+      }, 70);
+    };
+
+    document.addEventListener('dblclick', onDblClick);
+    return () => document.removeEventListener('dblclick', onDblClick);
+  }, []);
 
   useEffect(() => {
     const onDocClick = (e) => {
@@ -230,6 +276,54 @@ export function VinaAppRail({
             <a className="vc-btn vc-btn-primary" href="https://minisso.onrender.com/users">Đổi ảnh đại diện & Hồ sơ</a>
             <a className="vc-btn" href="https://minisso.onrender.com/org-chart">Sơ đồ Tổ chức & Logo</a>
             <a className="vc-btn" href="https://minisso.onrender.com/portal">Mở Cổng 39 Ứng dụng</a>
+          </div>
+        </div>
+      )}
+
+      {rowDetail && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Chi tiết bản ghi"
+          onClick={() => setRowDetail(null)}
+          style={{
+            position: 'fixed', inset: 0, zIndex: 1400, background: 'rgba(15, 23, 42, 0.5)',
+            display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16
+          }}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              width: '100%', maxWidth: 580, maxHeight: '85vh', overflowY: 'auto',
+              background: '#ffffff', color: '#0e223d', borderRadius: 14,
+              border: '1px solid #e2e8f0', boxShadow: '0 20px 50px rgba(15,23,42,0.28)'
+            }}
+          >
+            <div style={{
+              display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12,
+              padding: '14px 18px', borderBottom: '1px solid #e2e8f0', background: '#f8fafc'
+            }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
+                {rowDetail.imgSrc && (
+                  <img src={rowDetail.imgSrc} alt="" style={{ width: 42, height: 42, borderRadius: 8, objectFit: 'cover', border: '1px solid #e2e8f0' }} />
+                )}
+                <div style={{ minWidth: 0 }}>
+                  <div style={{ fontSize: 11, fontWeight: 700, color: '#00703c', textTransform: 'uppercase' }}>Chi tiết bản ghi</div>
+                  <div style={{ fontSize: 15, fontWeight: 800, color: '#0e223d', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                    {rowDetail.title}
+                  </div>
+                </div>
+              </div>
+              <button type="button" className="vc-btn" onClick={() => setRowDetail(null)}>Đóng</button>
+            </div>
+            <div style={{ padding: 18, display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 12 }}>
+              {rowDetail.fields.map((f, idx) => (
+                <div key={idx} style={{ padding: '9px 12px', borderRadius: 8, background: '#f8fafc', border: '1px solid #e2e8f0' }}>
+                  <div style={{ fontSize: 11, fontWeight: 700, color: '#64748b', marginBottom: 3 }}>{f.label}</div>
+                  <div style={{ fontSize: 13, fontWeight: 600, color: '#0e223d', wordBreak: 'break-word' }}>{f.value}</div>
+                </div>
+              ))}
+            </div>
           </div>
         </div>
       )}
