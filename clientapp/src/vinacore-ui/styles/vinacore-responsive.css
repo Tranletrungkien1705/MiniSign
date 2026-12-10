@@ -1365,15 +1365,138 @@ svg.vc-chart {
 .nav-group-toggle,
 .sidebar-group-btn {
   width: 100%;
-  min-height: 36px !important;
+  min-height: 38px !important;
   padding: 8px 12px !important;
-  font-size: 12.5px !important;
+  font-size: 13px !important;
   line-height: 1.35 !important;
   display: flex !important;
   align-items: center !important;
   justify-content: space-between !important;
   gap: 8px !important;
   cursor: pointer !important;
+}
+
+/* ── Continuous Arrow-Chain WorkflowMap (No Redundant Prev/Next Block) ────── */
+.vc-wf-arrow-strip {
+  padding: 10px 14px;
+  margin-bottom: 12px;
+}
+.vc-wf-arrow-strip .vc-wf-header {
+  margin-bottom: 8px;
+  align-items: center;
+}
+.vc-wf-arrow-strip.vc-wf-collapsed .vc-wf-header {
+  margin-bottom: 0;
+}
+.vc-wf-role-select {
+  height: 30px;
+  padding: 0 8px;
+  border-radius: 8px;
+  border: 1px solid #cbd5e1;
+  background: #ffffff;
+  color: #0e223d;
+  font-size: 12px;
+  font-weight: 600;
+}
+.vc-wf-chain {
+  display: flex;
+  align-items: stretch;
+  gap: 6px;
+  overflow-x: auto;
+  padding: 2px 0 4px;
+  scrollbar-width: thin;
+}
+.vc-wf-chain-node {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  min-width: 158px;
+  max-width: 240px;
+  border-radius: 10px;
+  border: 1px solid #cbd5e1;
+  background: #ffffff;
+  color: #0e223d;
+  text-align: left;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: all 0.14s ease;
+}
+.vc-wf-chain-node:hover {
+  border-color: #00703c;
+  background: #f0fdf4;
+}
+.vc-wf-chain-node.done {
+  background: #f8fafc;
+  border-color: #86efac;
+}
+.vc-wf-chain-node.active {
+  background: #00703c;
+  border-color: #00703c;
+  color: #ffffff;
+  box-shadow: 0 3px 10px rgba(0, 112, 60, 0.22);
+}
+.vc-wf-chain-no {
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
+  background: #ecfdf5;
+  color: #00703c;
+  font-size: 11px;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+.vc-wf-chain-node.active .vc-wf-chain-no {
+  background: rgba(255, 255, 255, 0.22);
+  color: #ffffff;
+}
+.vc-wf-chain-body {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.vc-wf-chain-title {
+  font-size: 12.5px;
+  font-weight: 700;
+  line-height: 1.25;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.vc-wf-chain-sub {
+  font-size: 11px;
+  opacity: 0.78;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.vc-wf-chain-badge {
+  margin-left: auto;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: #fef3c7;
+  color: #92400e;
+  font-size: 10.5px;
+  font-weight: 800;
+  flex-shrink: 0;
+}
+.vc-wf-chain-node.active .vc-wf-chain-badge {
+  background: rgba(255, 255, 255, 0.25);
+  color: #ffffff;
+}
+.vc-wf-chain-arrow {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #00703c;
+  font-size: 18px;
+  font-weight: 900;
+  flex-shrink: 0;
+  padding: 0 2px;
+  user-select: none;
 }
 @media (max-width: 768px) {
   .vc-skycs-rail { display: none; }
