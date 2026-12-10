@@ -20,11 +20,27 @@ export function VinaWorkflowMap({
   steps = [],
   activeStepId = null,
   onSelectStep = null,
-  defaultCollapsed = false,
+  defaultCollapsed = true,
   compact = false,
 }) {
+  const storageKey = `vc_wf_collapsed_${String(title || 'default').slice(0, 48)}`;
   const [selectedRole, setSelectedRole] = useState('ALL');
-  const [collapsed, setCollapsed] = useState(Boolean(defaultCollapsed));
+  const [collapsed, setCollapsed] = useState(() => {
+    try {
+      const saved = window.localStorage.getItem(storageKey);
+      if (saved === '0') return false;
+      if (saved === '1') return true;
+    } catch {}
+    return Boolean(defaultCollapsed);
+  });
+
+  const toggleCollapsed = () => {
+    setCollapsed((prev) => {
+      const next = !prev;
+      try { window.localStorage.setItem(storageKey, next ? '1' : '0'); } catch {}
+      return next;
+    });
+  };
 
   const roles = useMemo(() => {
     const set = new Set();
@@ -64,31 +80,49 @@ export function VinaWorkflowMap({
     [visibleSteps, activeStepId]
   );
 
+  const activeStep = activeIndex >= 0 ? visibleSteps[activeIndex] : null;
+  const prevStep = activeIndex > 0 ? visibleSteps[activeIndex - 1] : null;
   const nextStep = activeIndex >= 0 && activeIndex + 1 < visibleSteps.length ? visibleSteps[activeIndex + 1] : null;
 
   if (!steps || steps.length === 0) return null;
 
   return (
-    <section className={`vc-wf-card ${compact ? 'vc-wf-compact' : ''}`} aria-label={title}>
+    <section className={`vc-wf-card ${compact ? 'vc-wf-compact' : ''} ${collapsed ? 'vc-wf-collapsed' : ''}`} aria-label={title}>
       <div className="vc-wf-header">
         <div className="vc-wf-title-wrap">
           <div className="vc-wf-eyebrow">
             <span className="vc-wf-dot" aria-hidden="true" />
-            <span>LUỒNG NGHIỆP VỤ TRỰC QUAN · {steps.length} BƯỚC</span>
+            <span>LUỒNG NGHIỆP VỤ · {steps.length} BƯỚC</span>
+            {activeStep && (
+              <span className="vc-wf-active-pill">
+                Đang ở B{activeStep.stepNo || activeIndex + 1}: {activeStep.title}
+              </span>
+            )}
             {totalPending > 0 && (
               <span className="vc-wf-pending-pill">{totalPending} việc đang chờ</span>
             )}
           </div>
-          <h2 className="vc-wf-title">{title}</h2>
-          {subtitle && <p className="vc-wf-subtitle">{subtitle}</p>}
+          {!collapsed && <h2 className="vc-wf-title">{title}</h2>}
+          {!collapsed && subtitle && <p className="vc-wf-subtitle">{subtitle}</p>}
         </div>
 
         <div className="vc-wf-header-actions">
+          {prevStep && onSelectStep && (
+            <button
+              type="button"
+              className="vc-wf-prev-btn"
+              onClick={() => onSelectStep(prevStep)}
+              title={`Quay lại bước trước: ${prevStep.title}`}
+            >
+              ← Bước trước: {prevStep.title}
+            </button>
+          )}
           {nextStep && onSelectStep && (
             <button
               type="button"
               className="vc-wf-next-btn"
               onClick={() => onSelectStep(nextStep)}
+              title={`Chuyển sang bước tiếp theo: ${nextStep.title}`}
             >
               Bước tiếp theo: {nextStep.title} →
             </button>
@@ -96,7 +130,7 @@ export function VinaWorkflowMap({
           <button
             type="button"
             className="vc-wf-toggle-btn"
-            onClick={() => setCollapsed((v) => !v)}
+            onClick={toggleCollapsed}
             aria-expanded={!collapsed}
           >
             {collapsed ? 'Mở sơ đồ luồng ▾' : 'Thu gọn ▴'}
@@ -154,6 +188,15 @@ export function VinaWorkflowMap({
 
                     <div className="vc-wf-step-title">{step.title}</div>
                     {step.subtitle && <div className="vc-wf-step-desc">{step.subtitle}</div>}
+
+                    <div className="vc-wf-step-links">
+                      <span className="vc-wf-link-prev">
+                        <strong>Trước:</strong> {idx > 0 ? visibleSteps[idx - 1].title : 'Khởi đầu quy trình'}
+                      </span>
+                      <span className="vc-wf-link-next">
+                        <strong>Tiếp:</strong> {idx < visibleSteps.length - 1 ? visibleSteps[idx + 1].title : 'Hoàn tất quy trình'}
+                      </span>
+                    </div>
 
                     <div className="vc-wf-step-foot">
                       {step.role && <span className="vc-wf-owner">{step.role}</span>}
