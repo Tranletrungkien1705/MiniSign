@@ -16,6 +16,8 @@ export function VinaDataGrid({
   xmlUrl,
   filterSlot = null,
   toolbarExtra = null,
+  onRowDoubleClick = null,
+  onRowClick = null,
   emptyText = 'Không có bản ghi phù hợp.'
 }) {
   const [search, setSearch] = useState('');
@@ -93,7 +95,13 @@ export function VinaDataGrid({
               </tr>
             ) : (
               pageRows.map((row, idx) => (
-                <tr key={rowKey(row, idx)}>
+                <tr
+                  key={rowKey(row, idx)}
+                  onClick={onRowClick ? () => onRowClick(row) : undefined}
+                  onDoubleClick={onRowDoubleClick ? () => onRowDoubleClick(row) : undefined}
+                  style={onRowDoubleClick || onRowClick ? { cursor: 'pointer' } : undefined}
+                  title={onRowDoubleClick ? 'Nhấp đúp để mở chi tiết' : undefined}
+                >
                   {columns.map((col) => {
                     const raw = typeof col.accessor === 'function' ? col.accessor(row) : row?.[col.key];
                     const rendered = col.render ? col.render(raw, row) : (raw ?? '—');

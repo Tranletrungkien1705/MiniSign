@@ -105,14 +105,18 @@ export function VinaAvatar({
 export function VinaImageUploader({
   value = '',
   onChange = null,
+  onRemove = null,
   label = 'Ảnh hiển thị',
-  placeholder = 'Chọn ảnh (JPG/PNG/WebP/SVG)',
+  placeholder = 'Chọn ảnh (JPG/PNG/WebP/SVG, tối đa 5MB)',
   shape = 'rounded', // 'circle' | 'rounded'
   size = 76,
   maxWidth = 640,
   uploadEndpoint = '',
+  deleteEndpoint = '',
+  headers = null,
   ownerType = 'product',
   ownerId = '',
+  removable = true,
   disabled = false,
 }) {
   const inputRef = useRef(null);
@@ -137,7 +141,7 @@ export function VinaImageUploader({
         const res = await fetch(uploadEndpoint, {
           method: 'POST',
           credentials: 'include',
-          headers: { 'Content-Type': 'application/json' },
+          headers: { 'Content-Type': 'application/json', ...(headers || {}) },
           body: JSON.stringify({ ownerType, ownerId: String(ownerId || ''), fileName: file.name, dataUrl }),
         });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -152,6 +156,37 @@ export function VinaImageUploader({
     } finally {
       setBusy(false);
       if (inputRef.current) inputRef.current.value = '';
+    }
+  };
+
+  const handleDelete = async () => {
+    if (!value || disabled || busy) return;
+    setErr('');
+    setBusy(true);
+    try {
+      if (deleteEndpoint) {
+        await fetch(deleteEndpoint, {
+          method: 'DELETE',
+          credentials: 'include',
+          headers: { 'Content-Type': 'application/json', ...(headers || {}) },
+          body: JSON.stringify({ ownerType, ownerId: String(ownerId || ''), url: value }),
+        });
+      } else if (uploadEndpoint && String(value).includes('/api/v1/media/')) {
+        const idPart = String(value).split('/api/v1/media/')[1]?.split('?')[0];
+        if (idPart) {
+          await fetch(`/api/v1/media/${encodeURIComponent(idPart)}?ownerType=${encodeURIComponent(ownerType)}&ownerId=${encodeURIComponent(String(ownerId || ''))}`, {
+            method: 'DELETE',
+            credentials: 'include',
+            headers: { ...(headers || {}) },
+          }).catch(() => {});
+        }
+      }
+      onRemove?.();
+      onChange?.('', null);
+    } catch (e) {
+      setErr(`Xóa ảnh thất bại: ${e?.message || 'Lỗi kết nối'}`);
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -175,16 +210,17 @@ export function VinaImageUploader({
             disabled={disabled || busy}
             onClick={() => inputRef.current?.click()}
           >
-            {busy ? 'Đang tải ảnh...' : (value ? 'Đổi ảnh' : 'Tải ảnh lên')}
+            {busy ? 'Đang xử lý...' : (value ? 'Đổi ảnh' : 'Tải ảnh lên')}
           </button>
-          {value && !disabled && (
+          {value && removable && !disabled && (
             <button
               type="button"
               className="vc-btn"
-              style={{ color: '#b91c1c', borderColor: '#fecaca' }}
-              onClick={() => onChange?.('', null)}
+              style={{ color: '#b91c1c', borderColor: '#fecaca', background: '#fef2f2' }}
+              disabled={busy}
+              onClick={handleDelete}
             >
-              Gỡ ảnh
+              Xóa ảnh
             </button>
           )}
           <div className="vc-img-uploader-hint">{placeholder}</div>
