@@ -187,7 +187,7 @@ export function OrgsMaster({ onOrgChanged }) {
   const exportTable = (type) => {
     const payload = {
       title: 'Danh sách Tổ chức & Đơn vị',
-      fileName: `minisign-to-chuc-tenant.${type}`,
+      fileName: `minisign-to-chuc.${type}`,
       headers: ['Mã tổ chức', 'Tên tổ chức', 'MST', 'Đại diện PL', 'Kênh OTP', 'API Key (Masked)', 'Trạng thái'],
       rows: paged.items.map(o => [o.code, o.name, o.taxCode || '—', o.legalRepresentative || '—', o.otpChannel, o.apiKeyMasked, o.isActive ? 'Hoạt động' : 'Tạm khóa'])
     }
@@ -292,7 +292,7 @@ function OrgModal({ mode, data, onClose, onSaved }) {
   }
 
   return (
-    <Modal title={mode === 'edit' ? `Cập nhật ${data.name}` : 'Tạo Tổ chức / Tenant mới'} wide onClose={onClose} footer={
+    <Modal title={mode === 'edit' ? `Cập nhật ${data.name}` : 'Tạo Tổ chức mới'} wide onClose={onClose} footer={
       <><button type="button" className="btn gray sm" onClick={onClose}>Hủy</button><button type="button" className="btn sm" onClick={save}>Lưu tổ chức</button></>
     }>
       {err && <Flash msg={{ ok: false, text: err }} />}
