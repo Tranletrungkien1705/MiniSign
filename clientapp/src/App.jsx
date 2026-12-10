@@ -23,37 +23,37 @@ const MODULES = [
     key: 'overview', label: 'Tổng quan & BI', icon: 'dash', path: '/',
     match: (p) => p === '/' || p.startsWith('/reports') || p.startsWith('/masters/orgs'),
     subs: [
-      { to: '/', label: 'Tổng quan Luồng Ký số 7 bước', icon: 'dash', end: true, group: 'Tầng 4 · SLA BI & Hệ thống (B7)' },
-      { to: '/reports', label: 'B7 · SLA Ký số, Hạn CTS & SL', icon: 'bar', group: 'Tầng 4 · SLA BI & Hệ thống (B7)' },
-      { to: '/masters/orgs', label: 'Tổ chức / Multi-Tenant', icon: 'org', group: 'Tầng 4 · SLA BI & Hệ thống (B7)' }
+      { to: '/', label: 'Tổng quan quy trình ký số', icon: 'dash', end: true, group: 'Báo cáo & Hệ thống' },
+      { to: '/reports', label: 'Báo cáo tiến độ ký & hạn chứng thư', icon: 'bar', group: 'Báo cáo & Hệ thống' },
+      { to: '/masters/orgs', label: 'Quản lý tổ chức', icon: 'org', group: 'Báo cáo & Hệ thống' }
     ]
   },
   {
     key: 'ca', label: 'CA, Token & Danh bạ', icon: 'key', path: '/certs',
     match: (p) => p.startsWith('/certs') || p.startsWith('/usb-token') || p.startsWith('/contacts') || p.startsWith('/masters/contacts'),
     subs: [
-      { to: '/certs', label: 'B1 · Nhà CC CA & Chứng thư số', icon: 'key', group: 'Tầng 1 · PKI & Danh bạ (B1–B2)' },
-      { to: '/usb-token', label: 'USB Token PKCS#11 / HSM', icon: 'key', group: 'Tầng 1 · PKI & Danh bạ (B1–B2)' },
-      { to: '/contacts', label: 'B2 · Danh bạ Người ký & Hồ sơ', icon: 'users', group: 'Tầng 1 · PKI & Danh bạ (B1–B2)' }
+      { to: '/certs', label: 'Chứng thư số & nhà cung cấp', icon: 'key', group: 'Chứng thư & Danh bạ' },
+      { to: '/usb-token', label: 'USB Token & thiết bị ký', icon: 'key', group: 'Chứng thư & Danh bạ' },
+      { to: '/contacts', label: 'Danh bạ Người ký & Hồ sơ', icon: 'users', group: 'Chứng thư & Danh bạ' }
     ]
   },
   {
     key: 'signing', label: 'Luồng Ký & TSA', icon: 'pen', path: '/envelopes',
     match: (p, s = '') => (p.startsWith('/envelopes') && !s.includes('tab=governance')) || p.startsWith('/sign') || p.startsWith('/signgate'),
     subs: [
-      { to: '/envelopes?tab=routing', label: 'B3 · Luồng Tuần tự / Song song', icon: 'doc', group: 'Tầng 2 · Trình ký & Ký số (B3–B5)' },
-      { to: '/sign', label: 'B4 · Cổng Ký Công khai & Nhanh', icon: 'pen', group: 'Tầng 2 · Trình ký & Ký số (B3–B5)' },
-      { to: '/signgate?tab=tsa', label: 'B5 · XAdES/PAdES & Dấu TSA', icon: 'org', group: 'Tầng 2 · Trình ký & Ký số (B3–B5)' },
-      { to: '/envelopes', label: 'Danh sách Hồ sơ Trình ký', icon: 'doc', end: true, group: 'Tầng 2 · Trình ký & Ký số (B3–B5)' }
+      { to: '/envelopes?tab=routing', label: 'Thứ tự người ký', icon: 'doc', group: 'Trình ký & Ký số' },
+      { to: '/sign', label: 'Ký nhanh & ký công khai', icon: 'pen', group: 'Trình ký & Ký số' },
+      { to: '/signgate?tab=tsa', label: 'Ký XML/PDF & dấu thời gian', icon: 'org', group: 'Trình ký & Ký số' },
+      { to: '/envelopes', label: 'Danh sách Hồ sơ Trình ký', icon: 'doc', end: true, group: 'Trình ký & Ký số' }
     ]
   },
   {
     key: 'control', label: 'Ủy quyền & Xác thực', icon: 'shield', path: '/envelopes?tab=governance',
     match: (p, s = '') => (p.startsWith('/envelopes') && s.includes('tab=governance')) || p.toLowerCase().startsWith('/verify') || p.startsWith('/logs'),
     subs: [
-      { to: '/envelopes?tab=governance', label: 'B6 · Ủy quyền, Trả sửa & Thu hồi', icon: 'shield', group: 'Tầng 3 · Kiểm soát & Xác thực (B6)' },
-      { to: '/verify', label: 'Cổng Xác thực SHA-256 / CRL', icon: 'shield', group: 'Tầng 3 · Kiểm soát & Xác thực (B6)' },
-      { to: '/logs', label: 'Nhật ký Ký số Toàn hệ thống', icon: 'list', group: 'Tầng 3 · Kiểm soát & Xác thực (B6)' }
+      { to: '/envelopes?tab=governance', label: 'Ủy quyền, Trả sửa & Thu hồi', icon: 'shield', group: 'Kiểm soát & Xác thực' },
+      { to: '/verify', label: 'Xác thực tài liệu & chữ ký', icon: 'shield', group: 'Kiểm soát & Xác thực' },
+      { to: '/logs', label: 'Nhật ký Ký số Toàn hệ thống', icon: 'list', group: 'Kiểm soát & Xác thực' }
     ]
   }
 ]
@@ -76,7 +76,7 @@ function Layout({ orgState, reloadOrgs }) {
   const [ssoError, setSsoError] = useState(() => {
     try { return new URLSearchParams(window.location.search).get('sso_error') || '' } catch { return '' }
   })
-  const [openGroups, setOpenGroups] = useState(() => ({ [SIDEBAR_TIERS[0].group]: true }))
+  const [openGroups, setOpenGroups] = useState({})
   const [mobileNavOpen, setMobileNavOpen] = useState(false)
   const [subFilter, setSubFilter] = useState('')
   const [cmdOpen, setCmdOpen] = useState(false)
@@ -184,10 +184,6 @@ function Layout({ orgState, reloadOrgs }) {
     }
   }, [isPublicRoute, session.checked, session.authenticated, session?.ssoLoginUrl, ssoError])
 
-  useEffect(() => {
-    const g = activeSub?.group
-    if (g) setOpenGroups(prev => (prev[g] ? prev : { ...prev, [g]: true }))
-  }, [activeSub?.group, loc.pathname, loc.search])
 
   useEffect(() => {
     const h = (e) => {
@@ -209,10 +205,10 @@ function Layout({ orgState, reloadOrgs }) {
       { label: 'Bảng điều khiển tổng quan', cat: 'Điều hành', to: '/' },
       { label: 'Báo cáo Signing Turnaround SLA BI', cat: 'Điều hành', to: '/reports' },
       { label: 'Hồ sơ trình ký đa bước & Ký hàng loạt', cat: 'Luồng ký số', to: '/envelopes' },
-      { label: 'Ký tài liệu nhanh (SHA256withRSA)', cat: 'Luồng ký số', to: '/sign' },
+      { label: 'Ký tài liệu nhanh', cat: 'Luồng ký số', to: '/sign' },
       { label: 'SignGate Gateway Console (HSM Vault / TSA / OCSP)', cat: 'Cổng SignGate', to: '/signgate' },
       { label: 'Ký số USB Token / HSM Bridge PKCS#11', cat: 'Cổng SignGate', to: '/usb-token' },
-      { label: 'Cổng xác thực File SHA-256 & Chữ ký', cat: 'Kiểm chứng', to: '/verify' },
+      { label: 'Xác thực tài liệu & chữ ký', cat: 'Kiểm chứng', to: '/verify' },
       { label: 'Nhật ký ký số toàn hệ thống', cat: 'Kiểm chứng', to: '/logs' },
       { label: 'Kho Chứng thư số & Giám sát hết hạn', cat: 'Master Data', to: '/certs' },
       { label: 'Danh bạ Người ký & Đối tác', cat: 'Master Data', to: '/contacts' },
@@ -393,7 +389,7 @@ function Layout({ orgState, reloadOrgs }) {
             <a href={ssoPortalUrl} target="_blank" rel="noreferrer" style={{ color: 'var(--brand)', fontWeight: 600, textDecoration: 'none' }}>
               ← Cổng 39 App
             </a>
-            <span className="badge primary">RSA-2048</span>
+            <span className="badge primary">Bảo mật cao</span>
           </div>
         </aside>
 
