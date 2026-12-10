@@ -61,11 +61,74 @@ export function VinaAppRail({
   const [logoErr, setLogoErr] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
   const [sessionOpen, setSessionOpen] = useState(false);
-  const [readIds, setReadIds] = useState(() => new Set());
+  const [liveNotifs, setLiveNotifs] = useState(null);
+  const [autoAvatar, setAutoAvatar] = useState('');
+  const [autoUser, setAutoUser] = useState({ name: '', email: '', role: '' });
+  const [readIds, setReadIds] = useState(() => {
+    try {
+      const raw = window.localStorage.getItem('vc_rail_read_notifs');
+      return new Set(raw ? JSON.parse(raw) : []);
+    } catch {
+      return new Set();
+    }
+  });
   const [rowDetail, setRowDetail] = useState(null);
   const popRef = useRef(null);
 
-  const notifList = Array.isArray(notifications) && notifications.length > 0 ? notifications : DEFAULT_NOTIFS;
+  const markRead = (ids) => {
+    setReadIds((prev) => {
+      const next = new Set(prev);
+      ids.forEach((id) => next.add(id));
+      try { window.localStorage.setItem('vc_rail_read_notifs', JSON.stringify(Array.from(next).slice(-100))); } catch {}
+      return next;
+    });
+  };
+
+  // Auto-fetch live notifications from MiniSSO & hydrate user avatar/profile if not passed explicitly
+  useEffect(() => {
+    let alive = true;
+    const isLocal = window.location.hostname === '127.0.0.1' || window.location.hostname === 'localhost';
+    if (!notifications) {
+      const feedUrl = (window.location.hostname.includes('minisso') || isLocal && window.location.port === '5099')
+        ? '/api/v1/notifications/feed'
+        : 'https://minisso.onrender.com/api/v1/notifications/feed';
+      fetch(feedUrl, { credentials: 'omit' })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((data) => {
+          if (!alive || !data) return;
+          const items = Array.isArray(data) ? data : (Array.isArray(data.items) ? data.items : null);
+          if (items && items.length > 0) setLiveNotifs(items);
+        })
+        .catch(() => {});
+    }
+    if (!userAvatarUrl || !userEmail) {
+      fetch('/api/auth/me', { credentials: 'include' })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d) => {
+          if (!alive || !d) return;
+          const u = d.user || d;
+          const pic = u.avatarUrl || u.picture || d.avatarUrl || d.picture || '';
+          if (pic && !userAvatarUrl) setAutoAvatar(pic);
+          if (!userEmail && (u.email || d.email)) {
+            setAutoUser({
+              name: u.fullName || u.name || d.name || '',
+              email: u.email || d.email || '',
+              role: Array.isArray(u.roles) ? u.roles[0] : (u.role || ''),
+            });
+          }
+        })
+        .catch(() => {});
+    }
+    return () => { alive = false; };
+  }, [notifications, userAvatarUrl, userEmail]);
+
+  const effectiveAvatar = userAvatarUrl || autoAvatar;
+  const effectiveName = userName || autoUser.name || 'Tài khoản VinaCore';
+  const effectiveEmail = userEmail || autoUser.email || 'Xác thực tập trung qua MiniSSO';
+  const effectiveRole = userRole || autoUser.role || '';
+  const notifList = (Array.isArray(notifications) && notifications.length > 0)
+    ? notifications
+    : (Array.isArray(liveNotifs) && liveNotifs.length > 0 ? liveNotifs : DEFAULT_NOTIFS);
   const unreadCount = notifList.filter((n) => !readIds.has(n.id)).length;
   const effectiveLogo = companyLogoUrl || 'https://minisso.onrender.com/api/v1/media/branding';
 
@@ -204,9 +267,9 @@ export function VinaAppRail({
           }}
           title="Phiên đăng nhập & Hồ sơ MiniSSO"
         >
-          {userAvatarUrl && !avatarErr ? (
+          {effectiveAvatar && !avatarErr ? (
             <img
-              src={userAvatarUrl}
+              src={effectiveAvatar}
               alt={userInitial}
               style={{ width: '100%', height: '100%', borderRadius: '50%', objectFit: 'cover' }}
               onError={() => setAvatarErr(true)}
@@ -225,7 +288,7 @@ export function VinaAppRail({
             <button
               type="button"
               className="vc-rail-pop-link"
-              onClick={() => setReadIds(new Set(notifList.map((n) => n.id)))}
+              onClick={() => markRead(notifList.map((n) => n.id))}
             >
               Đánh dấu đã đọc
             </button>
@@ -236,7 +299,7 @@ export function VinaAppRail({
                 key={n.id}
                 href={n.href || '#'}
                 className={`vc-rail-notif-item ${readIds.has(n.id) ? 'read' : ''}`}
-                onClick={() => setReadIds((prev) => new Set([...prev, n.id]))}
+                onClick={() => markRead([n.id])}
               >
                 <div className="vc-rail-notif-title">
                   <span>{n.title}</span>
@@ -253,18 +316,18 @@ export function VinaAppRail({
         <div className="vc-rail-popover vc-rail-session-pop" role="dialog" aria-label="Phiên đăng nhập MiniSSO">
           <div className="vc-rail-session-hero">
             <div className="vc-rail-session-ava">
-              {userAvatarUrl && !avatarErr ? (
-                <img src={userAvatarUrl} alt={userInitial} onError={() => setAvatarErr(true)} />
+              {effectiveAvatar && !avatarErr ? (
+                <img src={effectiveAvatar} alt={userInitial} onError={() => setAvatarErr(true)} />
               ) : (
                 <span>{userInitial}</span>
               )}
             </div>
             <div className="vc-rail-session-meta">
-              <div className="vc-rail-session-name">{userName || 'Tài khoản VinaCore'}</div>
-              <div className="vc-rail-session-email">{userEmail || 'Xác thực tập trung qua MiniSSO'}</div>
+              <div className="vc-rail-session-name">{effectiveName}</div>
+              <div className="vc-rail-session-email">{effectiveEmail}</div>
               <div className="vc-rail-session-badges">
                 <span className="vc-rail-badge-ok">● Phiên SSO đang hoạt động</span>
-                {userRole && <span className="vc-rail-badge-role">{userRole}</span>}
+                {effectiveRole && <span className="vc-rail-badge-role">{effectiveRole}</span>}
               </div>
             </div>
           </div>
