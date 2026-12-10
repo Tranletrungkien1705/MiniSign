@@ -50,15 +50,38 @@ export function VinaCopilotDrawer({
   onActionConfirmed = null
 }) {
   const fetchFn = edgeClient?.fetch || secureFetch;
+  const storageKey = `vc_copilot_v2::${String(botName || 'VinaCore').toLowerCase().replace(/\s+/g, '_')}`;
+  const loadLocalCache = () => {
+    try {
+      const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(storageKey) : null;
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      if (parsed && Array.isArray(parsed.messages) && parsed.messages.length > 0) return parsed;
+    } catch {}
+    return null;
+  };
+  const cachedInit = loadLocalCache();
+
   const [open, setOpen] = useState(defaultOpen);
   const [input, setInput] = useState('');
   const [busy, setBusy] = useState(false);
-  const [conversationId, setConversationId] = useState(null);
+  const [conversationId, setConversationId] = useState(cachedInit?.conversationId || null);
   const [meta, setMeta] = useState(null);
-  const [messages, setMessages] = useState([
-    { id: 'welcome', role: 'assistant', content: welcomeMessage }
-  ]);
+  const [messages, setMessages] = useState(
+    cachedInit?.messages || [{ id: 'welcome', role: 'assistant', content: welcomeMessage }]
+  );
   const endRef = useRef(null);
+
+  useEffect(() => {
+    try {
+      if (typeof localStorage !== 'undefined' && messages.length > 0) {
+        localStorage.setItem(storageKey, JSON.stringify({
+          conversationId,
+          messages: messages.slice(-40)
+        }));
+      }
+    } catch {}
+  }, [messages, conversationId, storageKey]);
 
   const buildHeaders = () => {
     const headers = { 'Content-Type': 'application/json' };
@@ -90,6 +113,29 @@ export function VinaCopilotDrawer({
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
         if (active && data) setMeta(data);
+      })
+      .catch(() => {});
+
+    fetchFn(`${apiBase}/api/v1/copilot/history?limit=40`, {
+      headers: buildHeaders(),
+      credentials: 'include'
+    })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((rows) => {
+        if (!active || !Array.isArray(rows) || rows.length === 0) return;
+        const latestCid = rows[rows.length - 1]?.conversationId || null;
+        if (latestCid) setConversationId((prev) => prev || latestCid);
+        setMessages((prev) => {
+          if (prev.length > 1) return prev;
+          return [
+            { id: 'welcome', role: 'assistant', content: welcomeMessage },
+            ...rows.map((m, idx) => ({
+              id: m.id || `db-${idx}`,
+              role: m.role === 'user' ? 'user' : 'assistant',
+              content: m.content || ''
+            }))
+          ];
+        });
       })
       .catch(() => {});
     return () => { active = false; };
@@ -254,15 +300,30 @@ export function VinaCopilotDrawer({
                 <span className="vc-pill">Alt+C</span>
               </div>
             </div>
-            <button
-              type="button"
-              className="vc-sidebar-close"
-              style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}
-              onClick={() => setOpen(false)}
-              aria-label="Đóng Copilot"
-            >
-              ✕
-            </button>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+              <button
+                type="button"
+                className="vc-pill"
+                style={{ cursor: 'pointer', border: '1px solid rgba(255,255,255,0.35)', background: 'rgba(255,255,255,0.12)', color: '#fff' }}
+                onClick={() => {
+                  setConversationId(null);
+                  setMessages([{ id: 'welcome', role: 'assistant', content: welcomeMessage }]);
+                  try { localStorage.removeItem(storageKey); } catch {}
+                }}
+                title="Bắt đầu hội thoại mới"
+              >
+                + Mới
+              </button>
+              <button
+                type="button"
+                className="vc-sidebar-close"
+                style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}
+                onClick={() => setOpen(false)}
+                aria-label="Đóng Copilot"
+              >
+                ✕
+              </button>
+            </div>
           </header>
 
           {chips.length > 0 ? (

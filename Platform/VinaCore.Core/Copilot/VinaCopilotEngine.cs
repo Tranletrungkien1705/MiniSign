@@ -366,13 +366,21 @@ public sealed class VinaCopilotEngine : IAsyncDisposable
             }
         }
 
-        if (selectedTool is null && llmDirectText is null)
+        static bool IsDeferredApiPromise(string? text)
+        {
+            if (string.IsNullOrWhiteSpace(text)) return false;
+            var norm = VinaVietnameseIntentRouter.Normalize(text);
+            return norm.Contains("goi api") || norm.Contains("de toi kiem tra")
+                || norm.Contains("bao lai") || norm.Contains("vui long cho")
+                || norm.Contains("dang kiem tra") || norm.Contains("dang tra cuu")
+                || norm.Contains("se kiem tra") || norm.Contains("kiem tra ngay");
+        }
+
+        if (selectedTool is null && matchedAllowedFallback is not null &&
+            (llmDirectText is null || matchedAllowedFallback.AccessMode == CopilotAccessMode.ReadOnly || IsDeferredApiPromise(llmDirectText)))
         {
             selectedTool = matchedAllowedFallback;
-            if (selectedTool is not null)
-            {
-                toolArgs = VinaVietnameseIntentRouter.ExtractArguments(prompt, selectedTool);
-            }
+            toolArgs = VinaVietnameseIntentRouter.ExtractArguments(prompt, selectedTool);
         }
 
         if (selectedTool is null)
@@ -789,11 +797,15 @@ public sealed class VinaCopilotEngine : IAsyncDisposable
 
     private async Task<bool> CanPersistHistoryAsync(CopilotActorContext actor, CancellationToken ct)
     {
-        if (_consentStore is null)
-        {
-            return !_options.RequireConsentRecordForHistory;
-        }
-        return await _consentStore.HasAiHistoryConsentAsync(actor.UserId, actor.Email, ct);
+        var isGuest = string.IsNullOrWhiteSpace(actor.UserId)
+            || actor.UserId.Equals("guest", StringComparison.OrdinalIgnoreCase)
+            || (actor.Roles.Count > 0 && actor.Roles.All(r => r.Equals("Guest", StringComparison.OrdinalIgnoreCase)));
+        if (isGuest) return false;
+        if (_consentStore is null) return true;
+        var hasConsent = await _consentStore.HasAiHistoryConsentAsync(actor.UserId, actor.Email, ct);
+        if (hasConsent) return true;
+        // Authenticated SSO users on sub-apps without a local consent row still keep their session history unless explicitly revoked
+        return !_options.RequireConsentRecordForHistory;
     }
 
     private async Task TrySaveHistoryAsync(

@@ -10,6 +10,7 @@ export {
   submitVinaConsent
 } from './components/VinaConsentCheckbox.jsx';
 export { VinaCopilotDrawer } from './components/VinaCopilotDrawer.jsx';
+export { VinaAppRail, VINACORE_RAIL_APPS } from './components/VinaAppRail.jsx';
 export { VinaSecureShadowHost } from './components/VinaSecureShadowHost.jsx';
 export { VinaWorkflowMap } from './components/VinaWorkflowMap.jsx';
 export {
