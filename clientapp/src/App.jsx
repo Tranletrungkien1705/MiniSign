@@ -10,6 +10,7 @@ import { SignGateConsolePage } from './pages/SignGateConsolePage'
 import { UsbTokenStudioPage } from './pages/UsbTokenStudioPage'
 import './vinacore-ui/styles/vinacore-responsive.css'
 import {
+  VinaAppRail,
   VinaCopilotDrawer,
   VinaConsentCheckbox,
   VinaPageExportProvider,
@@ -282,7 +283,9 @@ function Layout({ orgState, reloadOrgs }) {
   const canExportPdf = !!exportConfig?.onExportPdf
 
   return (
-    <div className={`vc-shell ${sidebarCollapsed ? 'sidebar-collapsed' : ''}`}>
+    <div style={{ display: 'flex', width: '100%', minHeight: '100vh' }}>
+    <VinaAppRail activeKey="CONTRACT" />
+    <div style={{ flex: 1, minWidth: 0 }} className={`vc-shell ${sidebarCollapsed ? 'sidebar-collapsed' : ''}`}>
       <header className="vc-topbar">
         <div className="row" style={{ gap: 8, flexWrap: 'nowrap', flexShrink: 0 }}>
           <button type="button" className="vc-mobile-toggle" onClick={() => setMobileNavOpen(o => !o)} aria-label="Mở menu">
@@ -578,6 +581,7 @@ function Layout({ orgState, reloadOrgs }) {
           </div>
         </div>
       )}
+    </div>
     </div>
   )
 }
