@@ -11,6 +11,7 @@ import { UsbTokenStudioPage } from './pages/UsbTokenStudioPage'
 import './vinacore-ui/styles/vinacore-responsive.css'
 import {
   VinaAppRail,
+  VinaLanguageSwitcher,
   VinaCopilotDrawer,
   VinaConsentCheckbox,
   VinaPageExportProvider,
@@ -212,7 +213,7 @@ function Layout({ orgState, reloadOrgs }) {
       { label: 'Nhật ký ký số toàn hệ thống', cat: 'Kiểm chứng', to: '/logs' },
       { label: 'Kho Chứng thư số & Giám sát hết hạn', cat: 'Master Data', to: '/certs' },
       { label: 'Danh bạ Người ký & Đối tác', cat: 'Master Data', to: '/contacts' },
-      { label: 'Quản trị Tổ chức & Multi-Tenant', cat: 'Master Data', to: '/masters/orgs' }
+      { label: 'Quản trị Tổ chức & Đơn vị', cat: 'Master Data', to: '/masters/orgs' }
     ]
     const q = cmdQ.trim().toLowerCase()
     return q ? all.filter(x => x.label.toLowerCase().includes(q) || x.cat.toLowerCase().includes(q)) : all
@@ -312,6 +313,7 @@ function Layout({ orgState, reloadOrgs }) {
         </div>
 
         <div className="vc-top-right">
+          <VinaLanguageSwitcher />
           {orgState.items?.length > 0 && (
             <select aria-label="Chuyển tổ chức" className="vc-org-select" value={orgState.currentOrgId || ''} onChange={e => handleOrgSwitch(e.target.value)}>
               {orgState.items.filter(o => o.isActive).map(o => <option key={o.id} value={o.id}>{o.name}</option>)}

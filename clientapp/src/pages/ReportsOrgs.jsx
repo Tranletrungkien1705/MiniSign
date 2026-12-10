@@ -186,7 +186,7 @@ export function OrgsMaster({ onOrgChanged }) {
 
   const exportTable = (type) => {
     const payload = {
-      title: 'Danh sách Tổ chức & Tenant Multi-Tenant',
+      title: 'Danh sách Tổ chức & Đơn vị',
       fileName: `minisign-to-chuc-tenant.${type}`,
       headers: ['Mã tổ chức', 'Tên tổ chức', 'MST', 'Đại diện PL', 'Kênh OTP', 'API Key (Masked)', 'Trạng thái'],
       rows: paged.items.map(o => [o.code, o.name, o.taxCode || '—', o.legalRepresentative || '—', o.otpChannel, o.apiKeyMasked, o.isActive ? 'Hoạt động' : 'Tạm khóa'])
@@ -195,7 +195,7 @@ export function OrgsMaster({ onOrgChanged }) {
   }
 
   useVinaPageExport({
-    title: 'Quản trị Tổ chức & Multi-Tenant Workspace',
+    title: 'Quản trị Tổ chức & Không gian làm việc',
     onExportExcel: () => exportTable('xlsx'),
     onExportPdf: () => exportTable('pdf')
   }, [paged.items])
@@ -206,8 +206,8 @@ export function OrgsMaster({ onOrgChanged }) {
       <div className="card">
         <div className="card-header">
           <div>
-            <h1 className="card-title">Quản trị Tổ chức &amp; Multi-Tenant Workspace</h1>
-            <div className="muted">Cô lập dữ liệu hoàn toàn theo Tenant (`OrgId`), xoay API Key &amp; chuyển không gian làm việc</div>
+            <h1 className="card-title">Quản trị Tổ chức &amp; Không gian làm việc</h1>
+            <div className="muted">Dữ liệu được tách biệt hoàn toàn theo từng đơn vị, xoay API Key &amp; chuyển không gian làm việc</div>
           </div>
           <div className="row">
             <button type="button" className="btn sm" onClick={() => setModal({ mode: 'create' })}><Icon name="plus" size={14} /> Tạo tổ chức</button>

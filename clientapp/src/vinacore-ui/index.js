@@ -11,6 +11,7 @@ export {
 } from './components/VinaConsentCheckbox.jsx';
 export { VinaCopilotDrawer } from './components/VinaCopilotDrawer.jsx';
 export { VinaAppRail, VINACORE_RAIL_APPS } from './components/VinaAppRail.jsx';
+export { VinaI18nProvider, useVinaI18n, VinaLanguageSwitcher } from './i18n/VinaI18nProvider.jsx';
 export { VinaAvatar, VinaImageUploader } from './components/VinaImageUploader.jsx';
 export { VinaSecureShadowHost } from './components/VinaSecureShadowHost.jsx';
 export { VinaWorkflowMap } from './components/VinaWorkflowMap.jsx';

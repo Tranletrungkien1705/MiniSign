@@ -148,7 +148,7 @@ export function SignGateConsolePage() {
         rows: items.map(r => [r.requestCode, r.channel, r.docName, (r.payloadHashSha256 || '').slice(0, 24), r.tsaTokenId || '—', r.status, r.webhookStatus])
       },
       vaults: {
-        title: 'SignGate Kho CKS Tenant Vault (HSM / RSSP)',
+        title: 'Cổng ký số - Kho chữ ký số của đơn vị',
         file: `minisign-signgate-vaults.${type}`,
         headers: ['Mã Vault', 'MST', 'Đơn vị', 'Serial CTS', 'Chế độ / Slot HSM', 'Trạng thái'],
         rows: items.map(v => [v.vaultCode, v.taxCode, v.tenantOrgName, v.certSerial, `${v.signingMode} · ${v.hsmSlotLabel}`, v.status])
@@ -211,7 +211,7 @@ export function SignGateConsolePage() {
 
         {overview && (
           <div className="kpi-grid">
-            <div className="kpi"><div className="kpi-label">CKS Tenant Vaults</div><div className="kpi-val">{overview.vaultCount}</div><div className="kpi-sub"><span>Đang hoạt động: {overview.activeVaultCount}</span></div></div>
+            <div className="kpi"><div className="kpi-label">Kho chữ ký số của đơn vị</div><div className="kpi-val">{overview.vaultCount}</div><div className="kpi-sub"><span>Đang hoạt động: {overview.activeVaultCount}</span></div></div>
             <div className="kpi"><div className="kpi-label">Hàng đợi SignGate</div><div className="kpi-val">{overview.requestCount}</div><div className="kpi-sub"><span>Đã ký: {overview.signedCount} · Chờ: {overview.queuedCount}</span></div></div>
             <div className="kpi"><div className="kpi-label">Tem thời gian TSA</div><div className="kpi-val">{overview.tsaCount}</div><div className="kpi-sub"><span>RFC-3161 OID SHA-256</span></div></div>
             <div className="kpi"><div className="kpi-label">Kiểm tra CRL / OCSP</div><div className="kpi-val">{overview.crlOcspCount}</div><div className="kpi-sub"><span>Phát hiện thu hồi: {overview.revokedDetected}</span></div></div>
@@ -221,7 +221,7 @@ export function SignGateConsolePage() {
 
         <div className="tabs">
           <button type="button" className={`tab-btn ${tab === 'queue' ? 'active' : ''}`} onClick={() => { setTab('queue'); setPage(1) }}>Hàng đợi &amp; Remote Hash</button>
-          <button type="button" className={`tab-btn ${tab === 'vaults' ? 'active' : ''}`} onClick={() => { setTab('vaults'); setPage(1) }}>CKS Tenant Vault</button>
+          <button type="button" className={`tab-btn ${tab === 'vaults' ? 'active' : ''}`} onClick={() => { setTab('vaults'); setPage(1) }}>Kho chữ ký số của đơn vị</button>
           <button type="button" className={`tab-btn ${tab === 'tsa' ? 'active' : ''}`} onClick={() => { setTab('tsa'); setPage(1) }}>TSA Timestamp (XAdES/PAdES)</button>
           <button type="button" className={`tab-btn ${tab === 'crl' ? 'active' : ''}`} onClick={() => { setTab('crl'); setPage(1) }}>CRL / OCSP Guard</button>
           <button type="button" className={`tab-btn ${tab === 'ledger' ? 'active' : ''}`} onClick={() => { setTab('ledger'); setPage(1) }}>Audit Ledger</button>
@@ -434,7 +434,7 @@ export function SignGateConsolePage() {
       </div>
 
       {vaultModal && (
-        <Modal title="Thêm / Cập nhật CKS Tenant Vault" onClose={() => setVaultModal(false)} footer={<button type="button" className="btn" onClick={saveVault}>Lưu CKS Vault</button>}>
+        <Modal title="Thêm / Cập nhật kho chữ ký số của đơn vị" onClose={() => setVaultModal(false)} footer={<button type="button" className="btn" onClick={saveVault}>Lưu CKS Vault</button>}>
           <div className="form-grid">
             <Field label="Mã Vault (bỏ trống tự sinh)"><input value={vf.vaultCode} onChange={e => setVf({ ...vf, vaultCode: e.target.value })} /></Field>
             <Field label="Mã số thuế *"><input value={vf.taxCode} onChange={e => setVf({ ...vf, taxCode: e.target.value })} /></Field>

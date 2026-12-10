@@ -724,7 +724,7 @@ function BulkSignModal({ selectedEnvelopes, certs, onClose, onDone }) {
           </select>
         </Field>
         <Field label="Mã PIN / Xác nhận HSM (tối thiểu 4 ký tự) *">
-          <input type="password" placeholder="VD: 123456" value={confirmPin} onChange={e => setConfirmPin(e.target.value)} />
+          <input type="password" placeholder="Nhập mã PIN" value={confirmPin} onChange={e => setConfirmPin(e.target.value)} />
         </Field>
       </div>
     </Modal>
@@ -871,7 +871,7 @@ export function EnvelopeDetailDrawer({ id, certs = [], onClose, onChanged }) {
                 </select>
               </Field>
               <Field label="Mã PIN xác nhận (>=4 ký tự)">
-                <input type="password" placeholder="VD: 123456" value={confirmPin} onChange={ev => setConfirmPin(ev.target.value)} />
+                <input type="password" placeholder="Nhập mã PIN" value={confirmPin} onChange={ev => setConfirmPin(ev.target.value)} />
               </Field>
               <button type="button" className="btn sm" onClick={doSign}><Icon name="pen" size={14} /> Ký ngay</button>
               <button type="button" className="btn danger sm" onClick={() => setShowReject(s => !s)}>Từ chối</button>
