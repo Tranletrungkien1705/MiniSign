@@ -1188,3 +1188,184 @@ svg.vc-chart {
 .vc-wf-link-next strong {
   color: #00703c;
 }
+
+/* ── Compact Linear 2-Row WorkflowMap (Default-Open ~120px) ──────────────── */
+.vc-wf-mode-linear {
+  padding: 10px 14px;
+  margin-bottom: 12px;
+}
+.vc-wf-mode-linear .vc-wf-header {
+  margin-bottom: 8px;
+}
+.vc-wf-linear-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.vc-wf-pill-rail {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  overflow-x: auto;
+  padding-bottom: 2px;
+  scrollbar-width: thin;
+}
+.vc-wf-pill-step {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid #cbd5e1;
+  background: #ffffff;
+  color: #334155;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: all 0.14s ease;
+}
+.vc-wf-pill-step:hover {
+  border-color: #00703c;
+  color: #00703c;
+  background: #f0fdf4;
+}
+.vc-wf-pill-step.done {
+  background: #f0fdf4;
+  border-color: #86efac;
+  color: #166534;
+}
+.vc-wf-pill-step.active {
+  background: #00703c;
+  border-color: #00703c;
+  color: #ffffff;
+  box-shadow: 0 2px 6px rgba(0, 112, 60, 0.22);
+}
+.vc-wf-pill-no {
+  font-weight: 800;
+  opacity: 0.9;
+}
+.vc-wf-pill-badge {
+  padding: 0 5px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.22);
+  font-size: 11px;
+  font-weight: 700;
+}
+.vc-wf-pill-sep {
+  color: #94a3b8;
+  font-size: 12px;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+.vc-wf-trio {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+.vc-wf-trio-box {
+  padding: 8px 11px;
+  border-radius: 10px;
+  border: 1px solid #e2e8f0;
+  background: #f8fafc;
+  min-width: 0;
+}
+.vc-wf-trio-box.clickable {
+  cursor: pointer;
+  transition: border-color 0.14s ease, background 0.14s ease;
+}
+.vc-wf-trio-box.clickable:hover {
+  border-color: #00703c;
+  background: #f0fdf4;
+}
+.vc-wf-trio-now {
+  background: #ecfdf5;
+  border-color: #6ee7b7;
+}
+.vc-wf-trio-kicker {
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  color: #64748b;
+  margin-bottom: 2px;
+}
+.vc-wf-trio-now .vc-wf-trio-kicker {
+  color: #00703c;
+}
+.vc-wf-trio-title {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #0e223d;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.vc-wf-trio-desc {
+  font-size: 11.5px;
+  color: #475569;
+  line-height: 1.35;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+@media (max-width: 768px) {
+  .vc-wf-trio {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* ── SkyCS Rail Company Logo & VinaImageUploader ─────────────────────────── */
+.vc-skycs-rail-logo {
+  margin-bottom: 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-decoration: none;
+}
+.vc-skycs-rail-logo-badge {
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+  background: #ffffff;
+  color: #00703c;
+  font-size: 12px;
+  font-weight: 900;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.2);
+}
+.vc-img-uploader {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.vc-img-uploader-label {
+  font-size: 12px;
+  font-weight: 700;
+  color: #334155;
+}
+.vc-img-uploader-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.vc-img-uploader-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.vc-img-uploader-hint {
+  width: 100%;
+  font-size: 11px;
+  color: #64748b;
+}
+.vc-img-uploader-err {
+  width: 100%;
+  font-size: 11.5px;
+  color: #b91c1c;
+  font-weight: 600;
+}

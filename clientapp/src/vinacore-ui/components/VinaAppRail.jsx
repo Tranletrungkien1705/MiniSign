@@ -16,10 +16,37 @@ export const VINACORE_RAIL_APPS = [
 /**
  * Thanh App Rail dọc chuẩn SkyCS (58px, xanh đậm #00703c) dùng chung toàn hệ sinh thái VinaCore.
  */
-export function VinaAppRail({ activeKey = '', userInitial = 'U', onAvatarClick = null }) {
+export function VinaAppRail({
+  activeKey = '',
+  userInitial = 'U',
+  userAvatarUrl = '',
+  companyLogoUrl = '',
+  companyName = 'VinaCore Enterprise',
+  onAvatarClick = null,
+}) {
+  const [avatarErr, setAvatarErr] = React.useState(false);
+  const [logoErr, setLogoErr] = React.useState(false);
+
   return (
     <aside className="vc-skycs-rail" aria-label="Chuyển nhanh giữa các hệ thống VinaCore">
       <div className="vc-skycs-rail-apps">
+        <a
+          className="vc-skycs-rail-logo"
+          href="https://minisso.onrender.com/portal"
+          title={`${companyName} · Cổng 39 Ứng dụng`}
+          aria-label={companyName}
+        >
+          {companyLogoUrl && !logoErr ? (
+            <img
+              src={companyLogoUrl}
+              alt={companyName}
+              style={{ width: 34, height: 34, borderRadius: 8, objectFit: 'cover', background: '#fff' }}
+              onError={() => setLogoErr(true)}
+            />
+          ) : (
+            <span className="vc-skycs-rail-logo-badge">VC</span>
+          )}
+        </a>
         {VINACORE_RAIL_APPS.map((app) => {
           const isCurrent = String(activeKey).toUpperCase() === app.key;
           if (isCurrent) {
@@ -40,18 +67,32 @@ export function VinaAppRail({ activeKey = '', userInitial = 'U', onAvatarClick =
         <a
           className="vc-skycs-rail-btn"
           href="https://minisso.onrender.com/org-chart"
-          title="Sơ đồ Tổ chức & Quản lý User (MiniSSO)"
+          title="Sơ đồ Tổ chức & Logo Công ty (MiniSSO)"
           aria-label="Sơ đồ Tổ chức & Quản lý User"
         >
           TC
         </a>
         {onAvatarClick ? (
-          <button type="button" className="vc-skycs-rail-avatar" onClick={onAvatarClick} title="Tài khoản MiniSSO">
-            {userInitial}
+          <button type="button" className="vc-skycs-rail-avatar" onClick={onAvatarClick} title="Hồ sơ & Ảnh đại diện (MiniSSO)">
+            {userAvatarUrl && !avatarErr ? (
+              <img
+                src={userAvatarUrl}
+                alt={userInitial}
+                style={{ width: '100%', height: '100%', borderRadius: '50%', objectFit: 'cover' }}
+                onError={() => setAvatarErr(true)}
+              />
+            ) : userInitial}
           </button>
         ) : (
-          <a className="vc-skycs-rail-avatar" href="https://minisso.onrender.com/users" title="Quản trị Tài khoản MiniSSO">
-            {userInitial}
+          <a className="vc-skycs-rail-avatar" href="https://minisso.onrender.com/users" title="Hồ sơ & Ảnh đại diện (MiniSSO)">
+            {userAvatarUrl && !avatarErr ? (
+              <img
+                src={userAvatarUrl}
+                alt={userInitial}
+                style={{ width: '100%', height: '100%', borderRadius: '50%', objectFit: 'cover' }}
+                onError={() => setAvatarErr(true)}
+              />
+            ) : userInitial}
           </a>
         )}
       </div>

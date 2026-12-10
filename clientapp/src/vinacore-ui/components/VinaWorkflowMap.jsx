@@ -2,7 +2,7 @@ import React, { useMemo, useState } from 'react';
 
 const PHASE_META = {
   input:   { label: '1. Đầu vào',         accent: '#2563eb', soft: '#eff6ff', border: '#bfdbfe' },
-  process: { label: '2. Xử lý nghiệp vụ', accent: '#4f46e5', soft: '#eef2ff', border: '#c7d2fe' },
+  process: { label: '2. Xử lý nghiệp vụ', accent: '#00703c', soft: '#ecfdf5', border: '#a7f3d0' },
   approve: { label: '3. Phê duyệt & SLA', accent: '#d97706', soft: '#fffbeb', border: '#fde68a' },
   finance: { label: '4. Tài chính & Thuế',accent: '#059669', soft: '#ecfdf5', border: '#a7f3d0' },
   done:    { label: '5. Hoàn tất & BI',   accent: '#0f766e', soft: '#f0fdfa', border: '#99f6e4' },
@@ -10,36 +10,34 @@ const PHASE_META = {
 
 /**
  * End-to-End Visual Business Process Pipeline Map (<VinaWorkflowMap />)
- * Gives every VinaCore system an instant-comprehension visual flow (Bước 1 -> Bước 2 -> ... -> Bước N),
- * role filter pills, live pending counters, active stage highlight, and 1-click drill-down.
- * Fully responsive on Desktop (1440x900 horizontal flow) & Mobile (390x844 vertical stepper, 0px overflow).
+ * Default-open compact 2-row linear stepper (~120px height):
+ *  - Row 1: Scannable step pills (B1 -> B2 -> B3 -> ... -> BN)
+ *  - Row 2: 3-column linked context bar: [Bước trước đó] -> [Việc cần làm ở bước này] -> [Bước tiếp theo làm gì]
+ * Plus 1-click expand for full role-filtered cards or collapse to 1-line bar.
  */
 export function VinaWorkflowMap({
-  title = 'Bản đồ Luồng Nghiệp vụ Đầu – Cuối',
-  subtitle = 'Chọn vai trò hoặc bấm trực tiếp vào bất kỳ bước nào để mở đúng màn hình thao tác.',
+  title = 'Luồng Nghiệp vụ Đầu – Cuối',
+  subtitle = 'Bấm vào từng bước để mở đúng màn hình thao tác theo đúng trình tự nghiệp vụ.',
   steps = [],
   activeStepId = null,
   onSelectStep = null,
-  defaultCollapsed = true,
+  defaultCollapsed = false,
   compact = false,
 }) {
-  const storageKey = `vc_wf_collapsed_${String(title || 'default').slice(0, 48)}`;
+  const storageKey = `vc_wf_mode_${String(title || 'default').slice(0, 48)}`;
   const [selectedRole, setSelectedRole] = useState('ALL');
-  const [collapsed, setCollapsed] = useState(() => {
+  // mode: 'linear' (default compact 2-row) | 'expanded' (full cards) | 'collapsed' (1-line)
+  const [mode, setMode] = useState(() => {
     try {
       const saved = window.localStorage.getItem(storageKey);
-      if (saved === '0') return false;
-      if (saved === '1') return true;
+      if (saved === 'linear' || saved === 'expanded' || saved === 'collapsed') return saved;
     } catch {}
-    return Boolean(defaultCollapsed);
+    return defaultCollapsed ? 'collapsed' : 'linear';
   });
 
-  const toggleCollapsed = () => {
-    setCollapsed((prev) => {
-      const next = !prev;
-      try { window.localStorage.setItem(storageKey, next ? '1' : '0'); } catch {}
-      return next;
-    });
+  const changeMode = (nextMode) => {
+    setMode(nextMode);
+    try { window.localStorage.setItem(storageKey, nextMode); } catch {}
   };
 
   const roles = useMemo(() => {
@@ -75,19 +73,22 @@ export function VinaWorkflowMap({
     [steps]
   );
 
-  const activeIndex = useMemo(
-    () => visibleSteps.findIndex((s) => s.id === activeStepId || s.tabKey === activeStepId),
-    [visibleSteps, activeStepId]
-  );
+  const activeIndex = useMemo(() => {
+    const idx = visibleSteps.findIndex((s) => s.id === activeStepId || s.tabKey === activeStepId);
+    return idx >= 0 ? idx : 0;
+  }, [visibleSteps, activeStepId]);
 
-  const activeStep = activeIndex >= 0 ? visibleSteps[activeIndex] : null;
+  const activeStep = visibleSteps[activeIndex] || null;
   const prevStep = activeIndex > 0 ? visibleSteps[activeIndex - 1] : null;
-  const nextStep = activeIndex >= 0 && activeIndex + 1 < visibleSteps.length ? visibleSteps[activeIndex + 1] : null;
+  const nextStep = activeIndex + 1 < visibleSteps.length ? visibleSteps[activeIndex + 1] : null;
 
   if (!steps || steps.length === 0) return null;
 
   return (
-    <section className={`vc-wf-card ${compact ? 'vc-wf-compact' : ''} ${collapsed ? 'vc-wf-collapsed' : ''}`} aria-label={title}>
+    <section
+      className={`vc-wf-card ${compact ? 'vc-wf-compact' : ''} vc-wf-mode-${mode}`}
+      aria-label={title}
+    >
       <div className="vc-wf-header">
         <div className="vc-wf-title-wrap">
           <div className="vc-wf-eyebrow">
@@ -95,50 +96,121 @@ export function VinaWorkflowMap({
             <span>LUỒNG NGHIỆP VỤ · {steps.length} BƯỚC</span>
             {activeStep && (
               <span className="vc-wf-active-pill">
-                Đang ở B{activeStep.stepNo || activeIndex + 1}: {activeStep.title}
+                B{activeStep.stepNo || activeIndex + 1}/{visibleSteps.length}: {activeStep.title}
               </span>
             )}
             {totalPending > 0 && (
               <span className="vc-wf-pending-pill">{totalPending} việc đang chờ</span>
             )}
           </div>
-          {!collapsed && <h2 className="vc-wf-title">{title}</h2>}
-          {!collapsed && subtitle && <p className="vc-wf-subtitle">{subtitle}</p>}
+          {mode === 'expanded' && <h2 className="vc-wf-title">{title}</h2>}
+          {mode === 'expanded' && subtitle && <p className="vc-wf-subtitle">{subtitle}</p>}
         </div>
 
         <div className="vc-wf-header-actions">
-          {prevStep && onSelectStep && (
+          {mode !== 'expanded' && (
             <button
               type="button"
-              className="vc-wf-prev-btn"
-              onClick={() => onSelectStep(prevStep)}
-              title={`Quay lại bước trước: ${prevStep.title}`}
+              className="vc-wf-toggle-btn"
+              onClick={() => changeMode('expanded')}
             >
-              ← Bước trước: {prevStep.title}
+              Xem chi tiết {steps.length} bước
             </button>
           )}
-          {nextStep && onSelectStep && (
+          {mode === 'collapsed' ? (
             <button
               type="button"
               className="vc-wf-next-btn"
-              onClick={() => onSelectStep(nextStep)}
-              title={`Chuyển sang bước tiếp theo: ${nextStep.title}`}
+              onClick={() => changeMode('linear')}
             >
-              Bước tiếp theo: {nextStep.title} →
+              Mở luồng nghiệp vụ ▾
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="vc-wf-toggle-btn"
+              onClick={() => changeMode(mode === 'expanded' ? 'linear' : 'collapsed')}
+            >
+              {mode === 'expanded' ? 'Chế độ gọn' : 'Thu gọn ▴'}
             </button>
           )}
-          <button
-            type="button"
-            className="vc-wf-toggle-btn"
-            onClick={toggleCollapsed}
-            aria-expanded={!collapsed}
-          >
-            {collapsed ? 'Mở sơ đồ luồng ▾' : 'Thu gọn ▴'}
-          </button>
         </div>
       </div>
 
-      {!collapsed && (
+      {/* Mode 1 (Default): Compact 2-Row Linear Stepper + 3-Column Prev -> Now -> Next */}
+      {mode === 'linear' && activeStep && (
+        <div className="vc-wf-linear-wrap">
+          <div className="vc-wf-pill-rail" role="navigation" aria-label="Các bước quy trình">
+            {visibleSteps.map((step, idx) => {
+              const isCurrent = idx === activeIndex;
+              const isDone = idx < activeIndex;
+              const countVal = step.count ?? step.pendingCount;
+              const hasCount = countVal !== undefined && countVal !== null && countVal !== '' && Number(countVal) > 0;
+              return (
+                <React.Fragment key={step.id || step.title || idx}>
+                  <button
+                    type="button"
+                    className={`vc-wf-pill-step ${isCurrent ? 'active' : ''} ${isDone ? 'done' : ''}`}
+                    onClick={() => onSelectStep?.(step)}
+                    title={step.subtitle || step.title}
+                  >
+                    <span className="vc-wf-pill-no">B{step.stepNo || idx + 1}</span>
+                    <span className="vc-wf-pill-label">{step.title}</span>
+                    {hasCount && <span className="vc-wf-pill-badge">{countVal}</span>}
+                  </button>
+                  {idx < visibleSteps.length - 1 && (
+                    <span className="vc-wf-pill-sep" aria-hidden="true">→</span>
+                  )}
+                </React.Fragment>
+              );
+            })}
+          </div>
+
+          <div className="vc-wf-trio">
+            <div
+              className={`vc-wf-trio-box vc-wf-trio-prev ${prevStep && onSelectStep ? 'clickable' : ''}`}
+              onClick={() => prevStep && onSelectStep?.(prevStep)}
+              role={prevStep && onSelectStep ? 'button' : undefined}
+              tabIndex={prevStep && onSelectStep ? 0 : undefined}
+            >
+              <div className="vc-wf-trio-kicker">← BƯỚC TRƯỚC ĐÓ</div>
+              <div className="vc-wf-trio-title">
+                {prevStep ? `B${prevStep.stepNo || activeIndex}: ${prevStep.title}` : 'Điểm khởi đầu quy trình'}
+              </div>
+              <div className="vc-wf-trio-desc">
+                {prevStep ? (prevStep.subtitle || 'Bấm để quay lại kiểm tra dữ liệu đầu vào.') : 'Đây là bước đầu tiên để tiếp nhận và khởi tạo dữ liệu.'}
+              </div>
+            </div>
+
+            <div className="vc-wf-trio-box vc-wf-trio-now">
+              <div className="vc-wf-trio-kicker">★ ĐANG THAO TÁC · BƯỚC {activeStep.stepNo || activeIndex + 1}/{visibleSteps.length}</div>
+              <div className="vc-wf-trio-title">{activeStep.title}</div>
+              <div className="vc-wf-trio-desc">
+                {activeStep.subtitle || 'Thực hiện kiểm tra, cập nhật và hoàn tất nghiệp vụ tại màn hình bên dưới.'}
+                {activeStep.role ? ` · Phụ trách: ${activeStep.role}` : ''}
+              </div>
+            </div>
+
+            <div
+              className={`vc-wf-trio-box vc-wf-trio-next ${nextStep && onSelectStep ? 'clickable' : ''}`}
+              onClick={() => nextStep && onSelectStep?.(nextStep)}
+              role={nextStep && onSelectStep ? 'button' : undefined}
+              tabIndex={nextStep && onSelectStep ? 0 : undefined}
+            >
+              <div className="vc-wf-trio-kicker">BƯỚC TIẾP THEO LÀM GÌ →</div>
+              <div className="vc-wf-trio-title">
+                {nextStep ? `B${nextStep.stepNo || activeIndex + 2}: ${nextStep.title}` : 'Hoàn tất & Báo cáo tổng hợp'}
+              </div>
+              <div className="vc-wf-trio-desc">
+                {nextStep ? (nextStep.subtitle || 'Bấm để chuyển thẳng sang màn hình xử lý tiếp theo.') : 'Quy trình đã đến chặng cuối — xuất báo cáo hoặc đối soát kết quả.'}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Mode 2: Full Expanded Cards with Role Filter + Prev/Next links */}
+      {mode === 'expanded' && (
         <>
           {roles.length > 2 && (
             <div className="vc-wf-roles" role="tablist" aria-label="Lọc luồng theo vai trò">
@@ -163,7 +235,7 @@ export function VinaWorkflowMap({
           <div className="vc-wf-track">
             {visibleSteps.map((step, idx) => {
               const phase = PHASE_META[step.phase] || PHASE_META.process;
-              const isActive = step.id === activeStepId || step.tabKey === activeStepId;
+              const isActive = idx === activeIndex;
               const countVal = step.count ?? step.pendingCount;
               const hasCount = countVal !== undefined && countVal !== null && countVal !== '';
               const statusClass = step.status ? `vc-wf-status-${step.status}` : '';
