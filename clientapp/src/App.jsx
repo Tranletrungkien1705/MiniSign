@@ -10,7 +10,9 @@ import { SignGateConsolePage } from './pages/SignGateConsolePage'
 import { UsbTokenStudioPage } from './pages/UsbTokenStudioPage'
 import './vinacore-ui/styles/vinacore-responsive.css'
 import {
-  VinaAppRail,
+  VinaAppSwitcherButton,
+  VinaNotifBell,
+  VinaRowDetailHost,
   VinaLanguageSwitcher,
   VinaCopilotDrawer,
   VinaConsentCheckbox,
@@ -280,26 +282,27 @@ function Layout({ orgState, reloadOrgs }) {
   const canExportPdf = !!exportConfig?.onExportPdf
 
   return (
-    <div style={{ display: 'flex', width: '100%', minHeight: '100vh' }}>
-    <VinaAppRail activeKey="CONTRACT" />
-    <div style={{ flex: 1, minWidth: 0 }} className={`vc-shell ${sidebarCollapsed ? 'sidebar-collapsed' : ''}`}>
+    <div className={`vc-shell ${sidebarCollapsed ? 'sidebar-collapsed' : ''}`}>
+      <VinaRowDetailHost />
       <header className="vc-topbar">
-        <div className="row" style={{ gap: 8, flexWrap: 'nowrap', flexShrink: 0 }}>
-          <button type="button" className="vc-mobile-toggle" onClick={() => setMobileNavOpen(o => !o)} aria-label="Mở menu">
+        <div className="vc-topbar-left">
+          <button type="button" className="vc-mobile-toggle" onClick={() => setMobileNavOpen(o => !o)} aria-label="Mở menu" aria-expanded={mobileNavOpen}>
             <Icon name="menu" size={18} />
           </button>
           <button
             type="button"
-            className="vc-top-btn vc-sidebar-toggle"
+            className="vc-tb-btn vc-tb-icon vc-sidebar-toggle"
             onClick={() => setSidebarCollapsed(c => !c)}
-            aria-label="Thu gọn / mở rộng menu"
+            title={sidebarCollapsed ? 'Mở rộng menu trái' : 'Thu gọn menu trái'}
+            aria-label={sidebarCollapsed ? 'Mở rộng menu trái' : 'Thu gọn menu trái'}
             aria-pressed={sidebarCollapsed}
           >
-            {sidebarCollapsed ? '☰' : '⇄'}
+            <Icon name={sidebarCollapsed ? 'panel-left-open' : 'panel-left-close'} size={18} />
           </button>
+          <VinaAppSwitcherButton />
           <div className="vc-brand" onClick={() => nav('/')}>
             <div className="vc-brand-mark"><Icon name="brand" size={18} /></div>
-            <div>
+            <div style={{ minWidth: 0 }}>
               <div className="vc-brand-name">MiniSign</div>
               <div className="vc-brand-sub">Cổng Ký số &amp; PKI</div>
             </div>
@@ -313,6 +316,7 @@ function Layout({ orgState, reloadOrgs }) {
         </div>
 
         <div className="vc-top-right">
+          <VinaNotifBell />
           <VinaLanguageSwitcher />
           {orgState.items?.length > 0 && (
             <select aria-label="Chuyển tổ chức" className="vc-org-select" value={orgState.currentOrgId || ''} onChange={e => handleOrgSwitch(e.target.value)}>
@@ -320,15 +324,15 @@ function Layout({ orgState, reloadOrgs }) {
             </select>
           )}
           <button type="button" className="vc-top-btn cmd-btn" onClick={() => { setCmdOpen(true); setCmdQ('') }} title="Tìm nhanh (Ctrl+K)">
-            <Icon name="search" size={13} /> <span className="vc-kbd">Ctrl+K</span>
+            <Icon name="search" size={14} /> <span className="vc-kbd">Ctrl+K</span>
           </button>
           <button
             type="button"
             className="vc-top-btn sso-btn"
             onClick={() => (session?.authenticated ? setSessionModalOpen(true) : startSsoLogin())}
           >
-            <Icon name="shield" size={13} />{' '}
-            <span>
+            <Icon name="shield" size={14} />{' '}
+            <span className="vc-user-label">
               {session?.authenticated
                 ? `${session.tenant ? `[${session.tenant}] ` : ''}${session.name || session.email || 'Tài khoản'}`
                 : 'Đăng nhập MiniSSO'}
@@ -336,6 +340,7 @@ function Layout({ orgState, reloadOrgs }) {
           </button>
           {session?.authenticated ? (
             <button type="button" className="vc-top-btn sso-btn" onClick={handleLogout}>
+              <Icon name="logout" size={14} />
               <span>Đăng xuất</span>
             </button>
           ) : (
@@ -367,7 +372,9 @@ function Layout({ orgState, reloadOrgs }) {
                 <React.Fragment key={group}>
                   <button type="button" className="vc-nav-group vc-nav-group-btn" aria-expanded={isOpen} onClick={() => toggleGroup(group)}>
                     <span>{group}</span>
-                    <span aria-hidden="true">{isOpen ? '▾' : '▸'}</span>
+                    <span className="vc-nav-group-chev" aria-hidden="true">
+                      <Icon name={isOpen ? 'chevron-down' : 'chevron-right'} size={15} />
+                    </span>
                   </button>
                   {isOpen && items.map(s => {
                     const [spPath, spQuery] = s.to.split('?')
@@ -579,7 +586,6 @@ function Layout({ orgState, reloadOrgs }) {
           </div>
         </div>
       )}
-    </div>
     </div>
   )
 }

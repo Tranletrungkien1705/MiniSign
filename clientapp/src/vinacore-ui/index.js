@@ -30,3 +30,4 @@ export {
   extractUpstreamPath,
   isDirectOriginEnvironment
 } from './security/vinaEdgeClient.js';
+export { VinaAppSwitcherButton, VinaNotifBell, VinaRowDetailHost } from './components/VinaTopbarHub.jsx';
