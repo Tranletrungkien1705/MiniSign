@@ -66,6 +66,7 @@ export function VinaCopilotDrawer({
   const [open, setOpen] = useState(defaultOpen);
   const [input, setInput] = useState('');
   const [busy, setBusy] = useState(false);
+  const [authLocked, setAuthLocked] = useState(false);
   const [conversationId, setConversationId] = useState(cachedInit?.conversationId || null);
   const [meta, setMeta] = useState(null);
   const [messages, setMessages] = useState(
@@ -113,7 +114,17 @@ export function VinaCopilotDrawer({
     })
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
-        if (active && data) setMeta(data);
+        if (active && data) {
+          setMeta(data);
+          const unauth = data.authenticated === false ||
+            (Array.isArray(data.actorRoles) && data.actorRoles.length > 0 && data.actorRoles.every((r) => String(r).toLowerCase() === 'guest'));
+          setAuthLocked(unauth);
+          if (unauth) {
+            try { localStorage.removeItem(storageKey); } catch {}
+            setConversationId(null);
+            setMessages([{ id: 'welcome', role: 'assistant', content: welcomeMessage }]);
+          }
+        }
       })
       .catch(() => {});
 
@@ -148,7 +159,10 @@ export function VinaCopilotDrawer({
 
   const effectiveBotName = meta?.persona?.botName || botName;
   const actorRoles = meta?.actorRoles || [];
-  const isGuestActor = actorRoles.length > 0 && actorRoles.every((r) => String(r).toLowerCase() === 'guest');
+  const isGuestActor = authLocked || meta?.authenticated === false ||
+    (actorRoles.length > 0 && actorRoles.every((r) => String(r).toLowerCase() === 'guest'));
+  const hasNoRole = actorRoles.length > 0 && actorRoles.every((r) => ['guest', 'locked', 'suspended', 'disabled', 'none'].includes(String(r).toLowerCase()));
+  const copilotLocked = isGuestActor || hasNoRole;
   const effectiveRole = actorRoles.length ? actorRoles.join(', ') : roleLabel;
   const effectiveProvider = meta?.activeProvider
     ? (meta.activeProvider === 'gemini' || meta.activeProvider === 'gemini-gateway'
@@ -174,7 +188,7 @@ export function VinaCopilotDrawer({
 
   const sendPrompt = async (text) => {
     const trimmed = (text ?? input).trim();
-    if (!trimmed || busy) return;
+    if (!trimmed || busy || copilotLocked) return;
 
     setInput('');
     setMessages((prev) => [...prev, { id: `u-${Date.now()}`, role: 'user', content: trimmed }]);
@@ -188,6 +202,10 @@ export function VinaCopilotDrawer({
         body: JSON.stringify({ message: trimmed, conversationId })
       });
       const data = await res.json().catch(() => null);
+      if (res.status === 401) {
+        setAuthLocked(true);
+        try { localStorage.removeItem(storageKey); } catch {}
+      }
       if (data?.conversationId) setConversationId(data.conversationId);
 
       const rawAction = data?.actionData || null;
@@ -360,7 +378,7 @@ export function VinaCopilotDrawer({
             </div>
           </header>
 
-          {chips.length > 0 ? (
+          {!copilotLocked && chips.length > 0 ? (
             <div className="vc-copilot-prompts">
               {chips.map((prompt) => (
                 <button
@@ -376,7 +394,28 @@ export function VinaCopilotDrawer({
           ) : null}
 
           <div className="vc-copilot-messages">
-            {messages.map((m) => (
+            {copilotLocked ? (
+              <div
+                className="vc-msg vc-msg-bot"
+                style={{ borderColor: '#fca5a5', background: '#fef2f2', color: '#7f1d1d' }}
+              >
+                <div style={{ fontWeight: 700, marginBottom: '6px' }}>
+                  🔒 Yêu cầu đăng nhập &amp; phân quyền
+                </div>
+                <div style={{ fontSize: '13px', lineHeight: 1.5 }}>
+                  Bạn đã đăng xuất, chưa có token phiên hợp lệ, hoặc tài khoản chưa được cấp quyền sử dụng Trợ lý AI Copilot.
+                </div>
+                <div style={{ marginTop: '10px' }}>
+                  <a
+                    href={ssoLoginUrl || '/api/auth/sso/login'}
+                    className="vc-btn vc-btn-primary"
+                    style={{ textDecoration: 'none', display: 'inline-block', fontSize: '12.5px' }}
+                  >
+                    Đăng nhập MiniSSO để sử dụng →
+                  </a>
+                </div>
+              </div>
+            ) : messages.map((m) => (
               <div
                 key={m.id}
                 className={`vc-msg ${m.role === 'user' ? 'vc-msg-user' : 'vc-msg-bot'}`}
@@ -504,11 +543,11 @@ export function VinaCopilotDrawer({
               style={{ flex: 1, minWidth: 0 }}
               value={input}
               onChange={(e) => setInput(e.target.value)}
-              placeholder="Nhập lệnh hoặc câu hỏi tiếng Việt..."
-              disabled={busy}
+              placeholder={copilotLocked ? 'Vui lòng đăng nhập MiniSSO để dùng Copilot...' : 'Nhập lệnh hoặc câu hỏi tiếng Việt...'}
+              disabled={busy || copilotLocked}
               aria-label="Nhập nội dung chat Copilot"
             />
-            <button type="submit" className="vc-btn vc-btn-primary" disabled={busy || !input.trim()}>
+            <button type="submit" className="vc-btn vc-btn-primary" disabled={busy || copilotLocked || !input.trim()}>
               {busy ? '...' : 'Gửi'}
             </button>
           </form>

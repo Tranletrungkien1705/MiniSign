@@ -333,12 +333,14 @@ export function VinaRowDetailHost() {
   const { t } = useVinaI18n();
   const [rowDetail, setRowDetail] = useState(null);
   const [pdfPreview, setPdfPreview] = useState(null);
+  const [pdfReady, setPdfReady] = useState(false);
   const iframeRef = useRef(null);
   const activePdfRef = useRef(null);
 
   const closePdfPreview = () => {
     const current = activePdfRef.current;
     activePdfRef.current = null;
+    setPdfReady(false);
     setPdfPreview(null);
     if (current?.revokeOnClose && current?.url && String(current.url).startsWith('blob:')) {
       window.setTimeout(() => {
@@ -362,6 +364,7 @@ export function VinaRowDetailHost() {
         revokeOnClose: Boolean(opts.revokeOnClose)
       };
       activePdfRef.current = next;
+      setPdfReady(false);
       setPdfPreview(next);
     };
     window.__VINACORE_OPEN_PDF_PREVIEW__ = openHandler;
@@ -495,26 +498,26 @@ export function VinaRowDetailHost() {
                 )}
               </div>
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                <span style={{ fontSize: 12, fontWeight: 600, color: pdfReady ? '#047857' : '#b45309', padding: '4px 8px', borderRadius: 6, background: pdfReady ? '#ecfdf5' : '#fffbeb', border: `1px solid ${pdfReady ? '#a7f3d0' : '#fde68a'}` }}>
+                  {pdfReady ? '✓ Đã hiển thị bản xem trước' : '⏳ Đang hiển thị bản xem trước...'}
+                </span>
                 <button
                   type="button"
+                  disabled={!pdfReady}
                   onClick={handlePrintPdf}
-                  style={{ border: '1px solid #047857', background: '#047857', color: '#ffffff', borderRadius: 8, padding: '6px 12px', fontSize: 12.5, fontWeight: 600, cursor: 'pointer' }}
+                  title={pdfReady ? 'In tài liệu PDF' : 'Vui lòng chờ PDF hiển thị xong trước khi in'}
+                  style={{ border: '1px solid #047857', background: pdfReady ? '#047857' : '#94a3b8', color: '#ffffff', borderRadius: 8, padding: '6px 12px', fontSize: 12.5, fontWeight: 600, cursor: pdfReady ? 'pointer' : 'not-allowed' }}
                 >
                   {t('topbar.pdf_print', 'In ngay')}
                 </button>
                 <button
                   type="button"
-                  onClick={() => window.open(pdfPreview.url, '_blank', 'noopener,noreferrer')}
-                  style={{ border: '1px solid #cbd5e1', background: '#ffffff', color: '#0f172a', borderRadius: 8, padding: '6px 12px', fontSize: 12.5, fontWeight: 600, cursor: 'pointer' }}
-                >
-                  {t('topbar.pdf_open_tab', 'Mở tab mới')}
-                </button>
-                <button
-                  type="button"
+                  disabled={!pdfReady}
                   onClick={handleDownloadPdf}
-                  style={{ border: '1px solid #cbd5e1', background: '#ffffff', color: '#0f172a', borderRadius: 8, padding: '6px 12px', fontSize: 12.5, fontWeight: 600, cursor: 'pointer' }}
+                  title={pdfReady ? 'Tải tệp PDF về máy' : 'Phải xem trước PDF hoàn tất mới được tải về'}
+                  style={{ border: '1px solid #047857', background: pdfReady ? '#ecfdf5' : '#f1f5f9', color: pdfReady ? '#047857' : '#94a3b8', borderRadius: 8, padding: '6px 12px', fontSize: 12.5, fontWeight: 700, cursor: pdfReady ? 'pointer' : 'not-allowed' }}
                 >
-                  {t('topbar.pdf_download', 'Tải .pdf')}
+                  {pdfReady ? t('topbar.pdf_download_ready', '✓ Tải .pdf') : t('topbar.pdf_wait_preview', 'Chờ xem trước...')}
                 </button>
                 <button
                   type="button"
@@ -525,11 +528,12 @@ export function VinaRowDetailHost() {
                 </button>
               </div>
             </div>
-            <div style={{ flex: 1, minHeight: 0, background: '#525659' }}>
+            <div style={{ flex: 1, minHeight: 0, background: '#525659', position: 'relative' }}>
               {React.createElement('iframe', {
                 ref: iframeRef,
                 src: pdfPreview.url,
                 title: pdfPreview.title || 'Xem trước tài liệu PDF',
+                onLoad: () => setPdfReady(true),
                 style: { width: '100%', height: '76vh', border: 'none', background: '#525659', display: 'block' }
               })}
             </div>

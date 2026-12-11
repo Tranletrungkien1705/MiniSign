@@ -151,7 +151,8 @@ public sealed record CopilotMetaResponse(
     IReadOnlyList<string> ActorRoles,
     IReadOnlyList<VinaCopilotToolDescriptor> AllowedTools,
     bool HistoryConsentGranted,
-    int AuthorizedApiCount = 0);
+    int AuthorizedApiCount = 0,
+    bool Authenticated = true);
 
 public sealed class VinaCopilotOptions
 {
@@ -168,6 +169,7 @@ public sealed class VinaCopilotOptions
     public string? CodeGptApiUrl { get; set; }
     public TimeSpan PendingActionTtl { get; set; } = TimeSpan.FromMinutes(15);
     public bool RequireConsentRecordForHistory { get; set; } = true;
+    public bool RequireAuthenticatedUser { get; set; } = true;
     public int RateLimitMaxRequests { get; set; } = 40;
     public int RateLimitWindowSeconds { get; set; } = 60;
 }

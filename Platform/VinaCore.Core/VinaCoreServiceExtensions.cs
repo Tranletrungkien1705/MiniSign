@@ -23,6 +23,7 @@ public sealed class VinaCoreOptions
     public string? OpenAiModel { get; set; }
     public TimeSpan PendingActionTtl { get; set; } = TimeSpan.FromMinutes(15);
     public bool RequireConsentRecordForHistory { get; set; } = true;
+    public bool RequireAuthenticatedUserForCopilot { get; set; } = true;
     public int CopilotRateLimitMaxRequests { get; set; } = 40;
     public int CopilotRateLimitWindowSeconds { get; set; } = 60;
     public VinaEdgeShieldOptions EdgeShield { get; set; } = new();
@@ -55,6 +56,7 @@ public static class VinaCoreServiceExtensions
             OpenAiModel = options.OpenAiModel,
             PendingActionTtl = options.PendingActionTtl,
             RequireConsentRecordForHistory = options.RequireConsentRecordForHistory,
+            RequireAuthenticatedUser = options.RequireAuthenticatedUserForCopilot,
             RateLimitMaxRequests = options.CopilotRateLimitMaxRequests,
             RateLimitWindowSeconds = options.CopilotRateLimitWindowSeconds
         });
