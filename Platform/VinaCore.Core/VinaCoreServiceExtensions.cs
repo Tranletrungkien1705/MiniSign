@@ -67,6 +67,18 @@ public static class VinaCoreServiceExtensions
             client.Timeout = TimeSpan.FromSeconds(25);
         });
 
+        // Token-bound loopback HTTP client for Universal All-API Copilot (no auto-redirect, raw Cookie/Auth header forwarding)
+        services.AddHttpClient(VinaDynamicApiExecutor.LoopbackClientName, client =>
+        {
+            client.Timeout = TimeSpan.FromSeconds(15);
+        }).ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler
+        {
+            UseCookies = false,
+            AllowAutoRedirect = false
+        });
+
+        services.TryAddSingleton<VinaApiCatalogDiscoveryService>();
+
         services.AddSingleton(sp =>
         {
             var tools = sp.GetServices<IVinaCopilotTool>();
@@ -74,7 +86,9 @@ public static class VinaCoreServiceExtensions
             var llmClient = sp.GetRequiredService<VinaGeminiOpenAiClient>();
             var consentStore = sp.GetService<VinaConsentStore>();
             var guard = sp.GetRequiredService<VinaCopilotEthicalGuard>();
-            return new VinaCopilotEngine(options.ConnectionString, tools, copilotOpts, llmClient, consentStore, guard);
+            var apiCatalog = sp.GetService<VinaApiCatalogDiscoveryService>();
+            var httpFactory = sp.GetService<IHttpClientFactory>();
+            return new VinaCopilotEngine(options.ConnectionString, tools, copilotOpts, llmClient, consentStore, guard, apiCatalog, httpFactory);
         });
 
         return services;

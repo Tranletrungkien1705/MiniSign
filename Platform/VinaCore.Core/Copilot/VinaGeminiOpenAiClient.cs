@@ -12,14 +12,15 @@ public sealed record LlmDecision(
     string? TextReply);
 
 /// <summary>
-/// Native Google Gemini + OpenAI REST function-calling & multi-turn conversational client
-/// controlled by AI_PROVIDER=gemini|openai|auto, with automatic Cloudflare Central AI Gateway
+/// Native Google Gemini + OpenAI + CodeGPT REST function-calling & multi-turn conversational client
+/// controlled by AI_PROVIDER=gemini|openai|codegpt|auto, with automatic Cloudflare Central AI Gateway
 /// support on Render production containers (zero hardcoded API keys in source/git).
 /// </summary>
 public sealed class VinaGeminiOpenAiClient
 {
     public const string DefaultAiGatewayUrl = "https://vinacore-edge-gateway.kientlt59.workers.dev/edge/ai/chat";
     public const string DefaultGeminiModel = "gemini-3.5-flash";
+    public const string DefaultCodeGptApiUrl = "https://api-beta.codegpt.co/api/v1/chat/completions";
 
     private readonly HttpClient _http;
     private readonly VinaCopilotOptions _options;
@@ -46,14 +47,16 @@ public sealed class VinaGeminiOpenAiClient
         var hasGeminiGateway = !string.IsNullOrWhiteSpace(GetAiGatewayUrl());
         var hasGemini = hasGeminiDirect || hasGeminiGateway;
         var hasOpenAi = !string.IsNullOrWhiteSpace(GetOpenAiKey());
+        var hasCodeGpt = !string.IsNullOrWhiteSpace(GetCodeGptKey()) && !string.IsNullOrWhiteSpace(GetCodeGptAgentId());
 
         return mode switch
         {
             "gemini" => hasGemini ? (hasGeminiDirect ? "gemini" : "gemini-gateway") : "fallback",
             "openai" => hasOpenAi ? "openai" : "fallback",
+            "codegpt" => hasCodeGpt ? "codegpt" : "fallback",
             _ => hasGemini
                 ? (hasGeminiDirect ? "gemini" : "gemini-gateway")
-                : (hasOpenAi ? "openai" : "fallback")
+                : (hasOpenAi ? "openai" : (hasCodeGpt ? "codegpt" : "fallback"))
         };
     }
 
@@ -173,7 +176,8 @@ public sealed class VinaGeminiOpenAiClient
         CopilotActorContext actor,
         IReadOnlyList<IVinaCopilotTool> allowedTools,
         CancellationToken ct = default,
-        IReadOnlyList<CopilotHistoryMessage>? recentHistory = null)
+        IReadOnlyList<CopilotHistoryMessage>? recentHistory = null,
+        string? apiCatalogPrompt = null)
     {
         var active = GetActiveProviderLabel();
         if (active == "fallback")
@@ -181,16 +185,24 @@ public sealed class VinaGeminiOpenAiClient
             return null;
         }
 
-        var sysPrompt = BuildSystemInstruction(persona, actor, allowedTools);
+        var sysPrompt = BuildSystemInstruction(persona, actor, allowedTools, apiCatalogPrompt);
 
         if (active is "gemini" or "gemini-gateway")
         {
             var gem = await CallGeminiAsync(prompt, sysPrompt, persona.SystemCode, allowedTools, recentHistory, ct);
             if (gem is not null) return gem;
 
-            if (ResolveProviderMode() == "auto" && !string.IsNullOrWhiteSpace(GetOpenAiKey()))
+            if (ResolveProviderMode() == "auto")
             {
-                return await CallOpenAiAsync(prompt, sysPrompt, allowedTools, recentHistory, ct);
+                if (!string.IsNullOrWhiteSpace(GetOpenAiKey()))
+                {
+                    var oaiFallback = await CallOpenAiAsync(prompt, sysPrompt, allowedTools, recentHistory, ct);
+                    if (oaiFallback is not null) return oaiFallback;
+                }
+                if (!string.IsNullOrWhiteSpace(GetCodeGptKey()) && !string.IsNullOrWhiteSpace(GetCodeGptAgentId()))
+                {
+                    return await CallCodeGptAsync(prompt, sysPrompt, recentHistory, ct);
+                }
             }
             return null;
         }
@@ -200,10 +212,24 @@ public sealed class VinaGeminiOpenAiClient
             var oai = await CallOpenAiAsync(prompt, sysPrompt, allowedTools, recentHistory, ct);
             if (oai is not null) return oai;
 
-            if (ResolveProviderMode() == "auto" && (!string.IsNullOrWhiteSpace(GetGeminiKey()) || !string.IsNullOrWhiteSpace(GetAiGatewayUrl())))
+            if (ResolveProviderMode() == "auto")
             {
-                return await CallGeminiAsync(prompt, sysPrompt, persona.SystemCode, allowedTools, recentHistory, ct);
+                if (!string.IsNullOrWhiteSpace(GetGeminiKey()) || !string.IsNullOrWhiteSpace(GetAiGatewayUrl()))
+                {
+                    var gemFallback = await CallGeminiAsync(prompt, sysPrompt, persona.SystemCode, allowedTools, recentHistory, ct);
+                    if (gemFallback is not null) return gemFallback;
+                }
+                if (!string.IsNullOrWhiteSpace(GetCodeGptKey()) && !string.IsNullOrWhiteSpace(GetCodeGptAgentId()))
+                {
+                    return await CallCodeGptAsync(prompt, sysPrompt, recentHistory, ct);
+                }
             }
+            return null;
+        }
+
+        if (active == "codegpt")
+        {
+            return await CallCodeGptAsync(prompt, sysPrompt, recentHistory, ct);
         }
 
         return null;
@@ -437,6 +463,91 @@ public sealed class VinaGeminiOpenAiClient
         }
     }
 
+    private async Task<LlmDecision?> CallCodeGptAsync(
+        string prompt,
+        string systemInstruction,
+        IReadOnlyList<CopilotHistoryMessage>? recentHistory,
+        CancellationToken ct)
+    {
+        var apiKey = GetCodeGptKey();
+        var agentId = GetCodeGptAgentId();
+        if (string.IsNullOrWhiteSpace(apiKey) || string.IsNullOrWhiteSpace(agentId)) return null;
+
+        var messages = new JsonArray
+        {
+            new JsonObject { ["role"] = "system", ["content"] = systemInstruction }
+        };
+
+        if (recentHistory is { Count: > 0 })
+        {
+            foreach (var h in recentHistory.TakeLast(6))
+            {
+                if (string.IsNullOrWhiteSpace(h.Content)) continue;
+                var role = h.Role.Equals("assistant", StringComparison.OrdinalIgnoreCase) ? "assistant" : "user";
+                messages.Add(new JsonObject { ["role"] = role, ["content"] = h.Content.Length > 800 ? h.Content[..800] : h.Content });
+            }
+        }
+        messages.Add(new JsonObject { ["role"] = "user", ["content"] = prompt });
+
+        var body = new JsonObject
+        {
+            ["agentId"] = agentId.Trim(),
+            ["stream"] = false,
+            ["format"] = "json",
+            ["messages"] = messages
+        };
+
+        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeoutCts.CancelAfter(TimeSpan.FromSeconds(20));
+
+        try
+        {
+            using var req = new HttpRequestMessage(HttpMethod.Post, GetCodeGptApiUrl())
+            {
+                Content = new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json")
+            };
+            req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", apiKey.Trim());
+            req.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+
+            using var resp = await _http.SendAsync(req, timeoutCts.Token);
+            if (!resp.IsSuccessStatusCode) return null;
+
+            var json = await resp.Content.ReadAsStringAsync(timeoutCts.Token);
+            using var doc = JsonDocument.Parse(json);
+            if (!doc.RootElement.TryGetProperty("choices", out var choices) || choices.GetArrayLength() == 0)
+            {
+                return null;
+            }
+
+            var msg = choices[0].GetProperty("message");
+            var content = msg.TryGetProperty("content", out var contentEl) ? contentEl.GetString() : null;
+            return !string.IsNullOrWhiteSpace(content)
+                ? new LlmDecision("codegpt", null, new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase), content.Trim())
+                : null;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private string? GetCodeGptKey() =>
+        !string.IsNullOrWhiteSpace(_options.CodeGptApiKey)
+            ? _options.CodeGptApiKey
+            : Environment.GetEnvironmentVariable("CODEGPT_API_KEY");
+
+    private string? GetCodeGptAgentId() =>
+        !string.IsNullOrWhiteSpace(_options.CodeGptAgentId)
+            ? _options.CodeGptAgentId
+            : Environment.GetEnvironmentVariable("CODEGPT_AGENT_ID");
+
+    private string GetCodeGptApiUrl() =>
+        !string.IsNullOrWhiteSpace(_options.CodeGptApiUrl)
+            ? _options.CodeGptApiUrl.Trim()
+            : (Environment.GetEnvironmentVariable("CODEGPT_API_URL")?.Trim() is { Length: > 0 } envUrl
+                ? envUrl
+                : DefaultCodeGptApiUrl);
+
     private string? GetGeminiKey() =>
         !string.IsNullOrWhiteSpace(_options.GeminiApiKey)
             ? _options.GeminiApiKey
@@ -488,18 +599,24 @@ public sealed class VinaGeminiOpenAiClient
     private static string BuildSystemInstruction(
         VinaCopilotPersona persona,
         CopilotActorContext actor,
-        IReadOnlyList<IVinaCopilotTool> allowedTools)
+        IReadOnlyList<IVinaCopilotTool> allowedTools,
+        string? apiCatalogPrompt = null)
     {
         var roles = actor.Roles.Count == 0 ? "User" : string.Join(", ", actor.Roles);
         var custom = string.IsNullOrWhiteSpace(persona.SystemInstruction) ? string.Empty : $" {persona.SystemInstruction}";
         var toolSummary = allowedTools.Count > 0
             ? $" Các công cụ nghiệp vụ có sẵn: {string.Join(", ", allowedTools.Select(t => $"{t.Name} ({t.DisplayName})"))}."
             : string.Empty;
+        var apiSection = string.IsNullOrWhiteSpace(apiCatalogPrompt)
+            ? string.Empty
+            : $"\n\n{apiCatalogPrompt}\nNguyên tắc gọi API: Luôn hiểu rõ chức năng & tham số của API trước khi gọi. " +
+              $"Ưu tiên công cụ nghiệp vụ chuyên biệt nếu khớp; với mọi dữ liệu hoặc thao tác khác trong hệ thống, hãy gọi `query_app_api` (cho GET) hoặc `mutate_app_api` (cho POST/PUT/PATCH/DELETE) theo đúng route trong danh mục trên — hệ thống sẽ tự gắn token phiên đăng nhập của tài khoản hiện tại và áp dụng phân quyền RBAC. " +
+              $"Nếu cần tìm route chính xác theo từ khóa, gọi `list_available_apis`. TUYỆT ĐỐI không bịa số liệu hoặc hứa 'để tôi kiểm tra sau' mà hãy gọi tool ngay.";
 
         return $"Bạn là {persona.BotName} — trợ lý AI nghiệp vụ thông minh của hệ thống {persona.SystemCode} ({persona.RoleTitle}) thuộc hệ sinh thái VinaCore. " +
                $"Người dùng hiện tại có vai trò [{roles}]. Luôn trả lời bằng tiếng Việt tự nhiên, sắc bén, rõ từng bước hành động và không trả lời rập khuôn. " +
                $"Khi người dùng yêu cầu tra cứu số liệu thực tế hoặc tạo/duyệt chứng từ trong DB, hãy gọi function tool tương ứng. " +
-               $"Khi người dùng hỏi câu hỏi tự do về quy trình, giải thích nghiệp vụ, so sánh phương án hoặc hướng dẫn thao tác, hãy tư vấn trực tiếp sâu sắc dựa trên ngữ cảnh hệ thống.{toolSummary}{custom}";
+               $"Khi người dùng hỏi câu hỏi tự do về quy trình, giải thích nghiệp vụ, so sánh phương án hoặc hướng dẫn thao tác, hãy tư vấn trực tiếp sâu sắc dựa trên ngữ cảnh hệ thống.{toolSummary}{custom}{apiSection}";
     }
 
     private static string MapGeminiType(string type) => type.ToLowerInvariant() switch

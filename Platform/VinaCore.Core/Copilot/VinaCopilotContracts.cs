@@ -39,7 +39,10 @@ public sealed record CopilotActorContext(
     string? FullName,
     IReadOnlyList<string> Roles,
     string? TenantId = null,
-    string? IpAddress = null);
+    string? IpAddress = null,
+    string? AuthorizationHeader = null,
+    string? CookieHeader = null,
+    string? OriginBaseUrl = null);
 
 public sealed record CopilotTableData(
     string? Title,
@@ -114,7 +117,8 @@ public sealed record CopilotChatResponse(
     string? EntityCode = null,
     bool BlockedByRbac = false,
     IReadOnlyList<string>? SuggestedPrompts = null,
-    int HttpStatusCode = 200);
+    int HttpStatusCode = 200,
+    object? ActionData = null);
 
 public sealed record CopilotAuditEntry(
     string Id,
@@ -146,7 +150,8 @@ public sealed record CopilotMetaResponse(
     string ActiveProvider,
     IReadOnlyList<string> ActorRoles,
     IReadOnlyList<VinaCopilotToolDescriptor> AllowedTools,
-    bool HistoryConsentGranted);
+    bool HistoryConsentGranted,
+    int AuthorizedApiCount = 0);
 
 public sealed class VinaCopilotOptions
 {
@@ -158,6 +163,9 @@ public sealed class VinaCopilotOptions
     public string? GeminiModel { get; set; }
     public string? OpenAiApiKey { get; set; }
     public string? OpenAiModel { get; set; }
+    public string? CodeGptApiKey { get; set; }
+    public string? CodeGptAgentId { get; set; }
+    public string? CodeGptApiUrl { get; set; }
     public TimeSpan PendingActionTtl { get; set; } = TimeSpan.FromMinutes(15);
     public bool RequireConsentRecordForHistory { get; set; } = true;
     public int RateLimitMaxRequests { get; set; } = 40;

@@ -47,7 +47,8 @@ export function VinaCopilotDrawer({
   defaultOpen = false,
   useClosedShadow = true,
   edgeClient = null,
-  onActionConfirmed = null
+  onActionConfirmed = null,
+  onClientAction = null
 }) {
   const fetchFn = edgeClient?.fetch || secureFetch;
   const storageKey = `vc_copilot_v2::${String(botName || 'VinaCore').toLowerCase().replace(/\s+/g, '_')}`;
@@ -162,6 +163,15 @@ export function VinaCopilotDrawer({
     ? suggestedPrompts
     : (meta?.persona?.suggestedPrompts?.length ? meta.persona.suggestedPrompts : []);
 
+  const dispatchClientAction = (actionData, rawResponse = null, closeDrawer = false) => {
+    if (!actionData || typeof actionData !== 'object') return;
+    if (actionData.action === 'openVideoStudio' && typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('personalops:open-ai-video', { detail: actionData }));
+    }
+    onClientAction?.(actionData, rawResponse);
+    if (closeDrawer) setOpen(false);
+  };
+
   const sendPrompt = async (text) => {
     const trimmed = (text ?? input).trim();
     if (!trimmed || busy) return;
@@ -180,6 +190,14 @@ export function VinaCopilotDrawer({
       const data = await res.json().catch(() => null);
       if (data?.conversationId) setConversationId(data.conversationId);
 
+      const rawAction = data?.actionData || null;
+      const storedAction = rawAction
+        ? (() => {
+            const { studioResult, ...light } = rawAction;
+            return light;
+          })()
+        : null;
+
       setMessages((prev) => [
         ...prev,
         {
@@ -191,9 +209,14 @@ export function VinaCopilotDrawer({
           table: data?.table || null,
           pendingAction: data?.pendingAction || null,
           exportLinks: data?.exportLinks || null,
+          actionData: storedAction,
           blockedByRbac: Boolean(data?.blockedByRbac) || res.status === 401 || res.status === 403
         }
       ]);
+
+      if (rawAction?.action === 'openVideoStudio') {
+        dispatchClientAction(rawAction, data, false);
+      }
     } catch {
       setMessages((prev) => [
         ...prev,
@@ -297,6 +320,17 @@ export function VinaCopilotDrawer({
               <div className="vc-copilot-pills">
                 <span className="vc-pill">Vai trò: {effectiveRole}</span>
                 <span className="vc-pill">{effectiveProvider}</span>
+                {meta?.authorizedApiCount > 0 ? (
+                  <button
+                    type="button"
+                    className="vc-pill"
+                    style={{ cursor: 'pointer', border: '1px solid rgba(255,255,255,0.35)', background: 'rgba(255,255,255,0.14)', color: '#fff' }}
+                    onClick={() => sendPrompt('Liệt kê danh sách API tài khoản tôi được phép gọi')}
+                    title="Xem toàn bộ API hệ thống được cấp quyền cho tài khoản hiện tại (gắn token đăng nhập)"
+                  >
+                    API quyền: {meta.authorizedApiCount}
+                  </button>
+                ) : null}
                 <span className="vc-pill">Alt+C</span>
               </div>
             </div>
@@ -416,6 +450,18 @@ export function VinaCopilotDrawer({
                         Trạng thái: {m.pendingAction.status}
                       </div>
                     )}
+                  </div>
+                ) : null}
+
+                {m.actionData?.action === 'openVideoStudio' ? (
+                  <div style={{ marginTop: '8px', display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
+                    <button
+                      type="button"
+                      className="vc-btn vc-btn-primary"
+                      onClick={() => dispatchClientAction({ ...m.actionData, autoRender: true }, null, true)}
+                    >
+                      🎬 Mở AI Video Studio &amp; Render .webm ngay
+                    </button>
                   </div>
                 ) : null}
 

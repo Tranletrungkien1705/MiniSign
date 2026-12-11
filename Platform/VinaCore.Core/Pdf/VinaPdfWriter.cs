@@ -139,6 +139,9 @@ public sealed class VinaUnicodeFontResolver : IFontResolver
 
 public static class VinaPdfWriter
 {
+    public const int MaxPdfRows = 2000;
+    private const string TruncatedFooterNote = "Hiển thị 2.000 dòng đầu; xuất Excel để lấy toàn bộ dữ liệu";
+
     private static readonly XColor PrimaryNavy = XColor.FromArgb(15, 23, 42);
     private static readonly XColor AccentBlue = XColor.FromArgb(37, 99, 235);
     private static readonly XColor BorderSlate = XColor.FromArgb(203, 213, 225);
@@ -146,6 +149,37 @@ public static class VinaPdfWriter
     private static readonly XColor ZebraBg = XColor.FromArgb(241, 245, 249);
     private static readonly XColor MutedText = XColor.FromArgb(100, 116, 139);
     private static readonly XColor BodyText = XColor.FromArgb(30, 41, 59);
+
+    private static readonly XSolidBrush BrushPrimaryNavy = new(PrimaryNavy);
+    private static readonly XSolidBrush BrushAccentBlue = new(AccentBlue);
+    private static readonly XSolidBrush BrushSoftBg = new(SoftBg);
+    private static readonly XSolidBrush BrushZebraBg = new(ZebraBg);
+    private static readonly XSolidBrush BrushMutedText = new(MutedText);
+    private static readonly XSolidBrush BrushBodyText = new(BodyText);
+    private static readonly XSolidBrush BrushHeaderTag = new(XColor.FromArgb(147, 197, 253));
+    private static readonly XSolidBrush BrushHeaderMeta = new(XColor.FromArgb(226, 232, 240));
+
+    private static readonly XPen PenCardBorder = new(BorderSlate, 0.75);
+    private static readonly XPen PenRowBorder = new(BorderSlate, 0.4);
+    private static readonly XPen PenFooterBorder = new(BorderSlate, 0.5);
+
+    private sealed class FontSet
+    {
+        public XFont Title { get; } = new("VinaSans", 15, XFontStyle.Bold);
+        public XFont Subtitle { get; } = new("VinaSans", 9.5, XFontStyle.Regular);
+        public XFont Section { get; } = new("VinaSans", 10, XFontStyle.Bold);
+        public XFont KpiLabel { get; } = new("VinaSans", 8, XFontStyle.Regular);
+        public XFont KpiValue { get; } = new("VinaSans", 12, XFontStyle.Bold);
+        public XFont Th { get; } = new("VinaSans", 8.5, XFontStyle.Bold);
+        public XFont Td { get; } = new("VinaSans", 8.2, XFontStyle.Regular);
+        public XFont Foot { get; } = new("VinaSans", 7.8, XFontStyle.Regular);
+    }
+
+    private static readonly Lazy<FontSet> CachedFonts = new(() =>
+    {
+        VinaUnicodeFontResolver.EnsureRegistered();
+        return new FontSet();
+    });
 
     public static byte[] Generate(VinaPdfDocumentRequest request)
     {
@@ -157,21 +191,23 @@ public static class VinaPdfWriter
         doc.Info.Author = request.SystemName;
         doc.Info.Creator = "VinaCore.Core.Pdf";
 
-        var fontTitle = new XFont("VinaSans", 15, XFontStyle.Bold);
-        var fontSubtitle = new XFont("VinaSans", 9.5, XFontStyle.Regular);
-        var fontSection = new XFont("VinaSans", 10, XFontStyle.Bold);
-        var fontKpiLabel = new XFont("VinaSans", 8, XFontStyle.Regular);
-        var fontKpiValue = new XFont("VinaSans", 12, XFontStyle.Bold);
-        var fontTh = new XFont("VinaSans", 8.5, XFontStyle.Bold);
-        var fontTd = new XFont("VinaSans", 8.2, XFontStyle.Regular);
-        var fontFoot = new XFont("VinaSans", 7.8, XFontStyle.Regular);
+        var fonts = CachedFonts.Value;
+        var fontTitle = fonts.Title;
+        var fontSubtitle = fonts.Subtitle;
+        var fontSection = fonts.Section;
+        var fontKpiLabel = fonts.KpiLabel;
+        var fontKpiValue = fonts.KpiValue;
+        var fontTh = fonts.Th;
+        var fontTd = fonts.Td;
+        var fontFoot = fonts.Foot;
 
         const double margin = 32;
         var pages = new List<PdfPage>();
-        var gfxList = new List<XGraphics>();
+        XGraphics? activeGfx = null;
 
         (PdfPage page, XGraphics gfx, double contentWidth, double pageHeight) NewPage()
         {
+            activeGfx?.Dispose();
             var page = doc.AddPage();
             page.Size = PdfSharpCore.PageSize.A4;
             page.Orientation = request.Landscape
@@ -179,9 +215,11 @@ public static class VinaPdfWriter
                 : PdfSharpCore.PageOrientation.Portrait;
             var gfx = XGraphics.FromPdfPage(page);
             pages.Add(page);
-            gfxList.Add(gfx);
+            activeGfx = gfx;
             return (page, gfx, page.Width.Point - (margin * 2), page.Height.Point);
         }
+
+        var rowsTruncated = false;
 
         try
         {
@@ -192,12 +230,12 @@ public static class VinaPdfWriter
 
             // Header Banner
             const double bannerH = 56;
-            current.gfx.DrawRectangle(new XSolidBrush(PrimaryNavy), margin, y, contentW, bannerH);
-            current.gfx.DrawRectangle(new XSolidBrush(AccentBlue), margin, y, 5, bannerH);
+            current.gfx.DrawRectangle(BrushPrimaryNavy, margin, y, contentW, bannerH);
+            current.gfx.DrawRectangle(BrushAccentBlue, margin, y, 5, bannerH);
             current.gfx.DrawString(
                 request.SystemName.ToUpperInvariant(),
                 fontKpiLabel,
-                new XSolidBrush(XColor.FromArgb(147, 197, 253)),
+                BrushHeaderTag,
                 new XRect(margin + 14, y + 8, contentW - 140, 14),
                 XStringFormats.TopLeft);
             current.gfx.DrawString(
@@ -213,7 +251,7 @@ public static class VinaPdfWriter
             current.gfx.DrawString(
                 rightMeta,
                 fontKpiLabel,
-                new XSolidBrush(XColor.FromArgb(226, 232, 240)),
+                BrushHeaderMeta,
                 new XRect(margin + 14, y + 10, contentW - 24, 14),
                 XStringFormats.TopRight);
 
@@ -224,7 +262,7 @@ public static class VinaPdfWriter
                 current.gfx.DrawString(
                     ClipText(current.gfx, request.Subtitle, fontSubtitle, contentW),
                     fontSubtitle,
-                    new XSolidBrush(MutedText),
+                    BrushMutedText,
                     new XRect(margin, y, contentW, 15),
                     XStringFormats.TopLeft);
                 y += 16;
@@ -238,7 +276,7 @@ public static class VinaPdfWriter
                     current.gfx.DrawString(
                         ClipText(current.gfx, metaText, fontFoot, contentW),
                         fontFoot,
-                        new XSolidBrush(BodyText),
+                        BrushBodyText,
                         new XRect(margin, y, contentW, 13),
                         XStringFormats.TopLeft);
                     y += 15;
@@ -262,17 +300,17 @@ public static class VinaPdfWriter
                     }
                     var kpi = request.Kpis[i];
                     var cx = margin + colIdx * (cardW + gap);
-                    current.gfx.DrawRectangle(new XPen(BorderSlate, 0.75), new XSolidBrush(SoftBg), cx, y, cardW, cardH);
+                    current.gfx.DrawRectangle(PenCardBorder, BrushSoftBg, cx, y, cardW, cardH);
                     current.gfx.DrawString(
                         ClipText(current.gfx, kpi.Label, fontKpiLabel, cardW - 14),
                         fontKpiLabel,
-                        new XSolidBrush(MutedText),
+                        BrushMutedText,
                         new XRect(cx + 7, y + 6, cardW - 14, 12),
                         XStringFormats.TopLeft);
                     current.gfx.DrawString(
                         ClipText(current.gfx, kpi.Value, fontKpiValue, cardW - 14),
                         fontKpiValue,
-                        new XSolidBrush(PrimaryNavy),
+                        BrushPrimaryNavy,
                         new XRect(cx + 7, y + 20, cardW - 14, 18),
                         XStringFormats.TopLeft);
                 }
@@ -293,7 +331,7 @@ public static class VinaPdfWriter
 
                 void DrawTableHeader(XGraphics g, ref double curY)
                 {
-                    g.DrawRectangle(new XSolidBrush(PrimaryNavy), margin, curY, contentW, headerH);
+                    g.DrawRectangle(BrushPrimaryNavy, margin, curY, contentW, headerH);
                     var x = margin;
                     for (var c = 0; c < request.Columns.Count; c++)
                     {
@@ -313,7 +351,10 @@ public static class VinaPdfWriter
 
                 DrawTableHeader(current.gfx, ref y);
 
-                for (var r = 0; r < request.Rows.Count; r++)
+                var rowLimit = Math.Min(request.Rows.Count, MaxPdfRows);
+                rowsTruncated = request.Rows.Count > MaxPdfRows;
+
+                for (var r = 0; r < rowLimit; r++)
                 {
                     if (y + rowH > bottomLimit)
                     {
@@ -324,7 +365,7 @@ public static class VinaPdfWriter
                         current.gfx.DrawString(
                             $"{request.Title} (tiếp theo)",
                             fontSection,
-                            new XSolidBrush(PrimaryNavy),
+                            BrushPrimaryNavy,
                             new XRect(margin, y, contentW, 16),
                             XStringFormats.TopLeft);
                         y += 20;
@@ -332,8 +373,8 @@ public static class VinaPdfWriter
                     }
 
                     var row = request.Rows[r];
-                    var bgBrush = r % 2 == 1 ? new XSolidBrush(ZebraBg) : XBrushes.White;
-                    current.gfx.DrawRectangle(new XPen(BorderSlate, 0.4), bgBrush, margin, y, contentW, rowH);
+                    var bgBrush = r % 2 == 1 ? BrushZebraBg : XBrushes.White;
+                    current.gfx.DrawRectangle(PenRowBorder, bgBrush, margin, y, contentW, rowH);
 
                     var x = margin;
                     for (var c = 0; c < request.Columns.Count; c++)
@@ -345,7 +386,7 @@ public static class VinaPdfWriter
                         current.gfx.DrawString(
                             ClipText(current.gfx, val, fontTd, w - 8),
                             fontTd,
-                            new XSolidBrush(BodyText),
+                            BrushBodyText,
                             new XRect(x + 4, y, w - 8, rowH),
                             fmt);
                         x += w;
@@ -375,7 +416,7 @@ public static class VinaPdfWriter
                 current.gfx.DrawString(
                     dateText,
                     fontFoot,
-                    new XSolidBrush(MutedText),
+                    BrushMutedText,
                     new XRect(margin + halfW, y, halfW, 13),
                     XStringFormats.TopCenter);
                 y += 14;
@@ -383,13 +424,13 @@ public static class VinaPdfWriter
                 current.gfx.DrawString(
                     request.SignOff.LeftRole,
                     fontTh,
-                    new XSolidBrush(PrimaryNavy),
+                    BrushPrimaryNavy,
                     new XRect(margin, y, halfW, 15),
                     XStringFormats.TopCenter);
                 current.gfx.DrawString(
                     request.SignOff.RightRole,
                     fontTh,
-                    new XSolidBrush(PrimaryNavy),
+                    BrushPrimaryNavy,
                     new XRect(margin + halfW, y, halfW, 15),
                     XStringFormats.TopCenter);
 
@@ -397,50 +438,51 @@ public static class VinaPdfWriter
                 current.gfx.DrawString(
                     request.SignOff.LeftName,
                     fontSubtitle,
-                    new XSolidBrush(BodyText),
+                    BrushBodyText,
                     new XRect(margin, y, halfW, 14),
                     XStringFormats.TopCenter);
                 current.gfx.DrawString(
                     request.SignOff.RightName,
                     fontSubtitle,
-                    new XSolidBrush(BodyText),
+                    BrushBodyText,
                     new XRect(margin + halfW, y, halfW, 14),
                     XStringFormats.TopCenter);
             }
 
+            activeGfx?.Dispose();
+            activeGfx = null;
+
             // Page Footers
             var totalPages = pages.Count;
-            var footNote = string.IsNullOrWhiteSpace(request.FooterNote)
+            var baseFootNote = string.IsNullOrWhiteSpace(request.FooterNote)
                 ? $"{request.SystemName} • Chuẩn xuất bản PDF Unicode VinaCore"
                 : request.FooterNote;
+            var footNote = rowsTruncated ? $"{baseFootNote} • {TruncatedFooterNote}" : baseFootNote;
 
             for (var i = 0; i < totalPages; i++)
             {
                 var p = pages[i];
-                var g = gfxList[i];
+                using var g = XGraphics.FromPdfPage(p, XGraphicsPdfPageOptions.Append);
                 var pw = p.Width.Point - (margin * 2);
                 var fy = p.Height.Point - 28;
-                g.DrawLine(new XPen(BorderSlate, 0.5), margin, fy - 4, margin + pw, fy - 4);
+                g.DrawLine(PenFooterBorder, margin, fy - 4, margin + pw, fy - 4);
                 g.DrawString(
                     ClipText(g, footNote, fontFoot, pw - 90),
                     fontFoot,
-                    new XSolidBrush(MutedText),
+                    BrushMutedText,
                     new XRect(margin, fy, pw - 90, 14),
                     XStringFormats.TopLeft);
                 g.DrawString(
                     $"Trang {i + 1} / {totalPages}",
                     fontFoot,
-                    new XSolidBrush(MutedText),
+                    BrushMutedText,
                     new XRect(margin, fy, pw, 14),
                     XStringFormats.TopRight);
             }
         }
         finally
         {
-            foreach (var g in gfxList)
-            {
-                g.Dispose();
-            }
+            activeGfx?.Dispose();
         }
 
         using var ms = new MemoryStream();
@@ -452,22 +494,35 @@ public static class VinaPdfWriter
     {
         if (string.IsNullOrEmpty(text)) return string.Empty;
         var clean = text.Replace('\r', ' ').Replace('\n', ' ').Trim();
-        if (maxWidth <= 8 || gfx.MeasureString(clean, font).Width <= maxWidth)
+        if (clean.Length == 0 || maxWidth <= 8) return clean;
+        // Fast upper-bound check avoids MeasureString for short cells (~0.85em max glyph width)
+        if (clean.Length * font.Size * 0.85 <= maxWidth)
+        {
+            return clean;
+        }
+        if (gfx.MeasureString(clean, font).Width <= maxWidth)
         {
             return clean;
         }
 
         const string ellipsis = "…";
-        var len = clean.Length;
-        while (len > 1)
+        var lo = 1;
+        var hi = clean.Length - 1;
+        var best = 0;
+        while (lo <= hi)
         {
-            len--;
-            var candidate = string.Concat(clean.AsSpan(0, len), ellipsis);
+            var mid = (lo + hi) >> 1;
+            var candidate = string.Concat(clean.AsSpan(0, mid), ellipsis);
             if (gfx.MeasureString(candidate, font).Width <= maxWidth)
             {
-                return candidate;
+                best = mid;
+                lo = mid + 1;
+            }
+            else
+            {
+                hi = mid - 1;
             }
         }
-        return ellipsis;
+        return best > 0 ? string.Concat(clean.AsSpan(0, best), ellipsis) : ellipsis;
     }
 }

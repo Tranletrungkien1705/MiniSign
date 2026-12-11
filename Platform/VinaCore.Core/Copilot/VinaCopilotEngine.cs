@@ -151,6 +151,8 @@ public sealed class VinaCopilotEngine : IAsyncDisposable
     private readonly VinaGeminiOpenAiClient _llmClient;
     private readonly VinaConsentStore? _consentStore;
     private readonly VinaCopilotEthicalGuard _ethicalGuard;
+    private readonly VinaApiCatalogDiscoveryService? _apiCatalog;
+    private readonly IReadOnlyList<IVinaCopilotTool> _universalApiTools;
     private readonly SemaphoreSlim _schemaGate = new(1, 1);
     private readonly ConcurrentDictionary<string, PendingActionSlot> _pendingActions = new(StringComparer.OrdinalIgnoreCase);
     private bool _schemaReady;
@@ -172,7 +174,9 @@ public sealed class VinaCopilotEngine : IAsyncDisposable
         VinaCopilotOptions options,
         VinaGeminiOpenAiClient llmClient,
         VinaConsentStore? consentStore = null,
-        VinaCopilotEthicalGuard? ethicalGuard = null)
+        VinaCopilotEthicalGuard? ethicalGuard = null,
+        VinaApiCatalogDiscoveryService? apiCatalog = null,
+        IHttpClientFactory? httpFactory = null)
     {
         _pool = new VinaDbConnectionPool(connectionString);
         _tools = tools.ToList();
@@ -180,6 +184,44 @@ public sealed class VinaCopilotEngine : IAsyncDisposable
         _llmClient = llmClient;
         _consentStore = consentStore;
         _ethicalGuard = ethicalGuard ?? new VinaCopilotEthicalGuard(options.RateLimitMaxRequests, options.RateLimitWindowSeconds);
+        _apiCatalog = apiCatalog;
+        if (apiCatalog is not null && httpFactory is not null)
+        {
+            _universalApiTools =
+            [
+                new VinaListAvailableApisTool(apiCatalog),
+                new VinaQueryAppApiTool(apiCatalog, httpFactory),
+                new VinaMutateAppApiTool(apiCatalog, httpFactory)
+            ];
+        }
+        else if (apiCatalog is not null)
+        {
+            _universalApiTools = [new VinaListAvailableApisTool(apiCatalog)];
+        }
+        else
+        {
+            _universalApiTools = Array.Empty<IVinaCopilotTool>();
+        }
+    }
+
+    private IReadOnlyList<IVinaCopilotTool> GetExecutionToolsForActor(CopilotActorContext actor)
+    {
+        var domainAllowed = GetAllowedTools(actor);
+        if (_universalApiTools.Count == 0) return domainAllowed;
+
+        var isGuest = VinaApiCatalogDiscoveryService.IsGuestActor(actor);
+        var list = new List<IVinaCopilotTool>(domainAllowed.Count + _universalApiTools.Count);
+        list.AddRange(domainAllowed);
+        foreach (var ut in _universalApiTools)
+        {
+            // Guests never receive mutating API tool
+            if (isGuest && ut.AccessMode == CopilotAccessMode.Mutating) continue;
+            if (!list.Any(t => t.Name.Equals(ut.Name, StringComparison.OrdinalIgnoreCase)))
+            {
+                list.Add(ut);
+            }
+        }
+        return list;
     }
 
     public IReadOnlyList<IVinaCopilotTool> GetAllowedTools(CopilotActorContext actor)
@@ -210,7 +252,8 @@ public sealed class VinaCopilotEngine : IAsyncDisposable
             ActorRoles: actor.Roles,
             AllowedTools: allowed.Select(t => new VinaCopilotToolDescriptor(
                 t.Name, t.DisplayName, t.Description, t.AccessMode, t.AllowedRoles, t.Parameters)).ToList(),
-            HistoryConsentGranted: historyConsent);
+            HistoryConsentGranted: historyConsent,
+            AuthorizedApiCount: _apiCatalog?.GetAuthorizedApis(actor).Count ?? 0);
     }
 
     public async Task<CopilotChatResponse> ChatAsync(
@@ -285,8 +328,9 @@ public sealed class VinaCopilotEngine : IAsyncDisposable
 
         await TrySaveHistoryAsync(conversationId, actor, "user", prompt, null, ct);
 
-        var allowedTools = GetAllowedTools(actor);
-        var restrictedTools = _tools.Except(allowedTools).ToList();
+        var allowedDomainTools = GetAllowedTools(actor);
+        var allowedTools = GetExecutionToolsForActor(actor);
+        var restrictedTools = _tools.Except(allowedDomainTools).ToList();
 
         // Check if prompt explicitly targets a restricted tool for strict RBAC enforcement
         var matchedRestricted = VinaVietnameseIntentRouter.MatchBestTool(prompt, restrictedTools);
@@ -336,7 +380,8 @@ public sealed class VinaCopilotEngine : IAsyncDisposable
             }
         }
 
-        var llmDecision = await _llmClient.TryInvokeAsync(prompt, _options.Persona, actor, allowedTools, ct, recentHistory);
+        var apiCatalogPrompt = _apiCatalog?.BuildCompactPromptCatalog(actor);
+        var llmDecision = await _llmClient.TryInvokeAsync(prompt, _options.Persona, actor, allowedTools, ct, recentHistory, apiCatalogPrompt);
         if (llmDecision is not null)
         {
             providerUsed = llmDecision.ProviderUsed;
@@ -376,11 +421,20 @@ public sealed class VinaCopilotEngine : IAsyncDisposable
                 || norm.Contains("se kiem tra") || norm.Contains("kiem tra ngay");
         }
 
-        if (selectedTool is null && matchedAllowedFallback is not null &&
-            (llmDirectText is null || matchedAllowedFallback.AccessMode == CopilotAccessMode.ReadOnly || IsDeferredApiPromise(llmDirectText)))
+        if (selectedTool is null)
         {
-            selectedTool = matchedAllowedFallback;
-            toolArgs = VinaVietnameseIntentRouter.ExtractArguments(prompt, selectedTool);
+            var explicitApi = TryResolveExplicitOrSemanticApiCall(prompt, allowedTools, actor);
+            if (explicitApi is not null)
+            {
+                selectedTool = explicitApi.Value.Tool;
+                toolArgs = explicitApi.Value.Args;
+            }
+            else if (matchedAllowedFallback is not null &&
+                (llmDirectText is null || matchedAllowedFallback.AccessMode == CopilotAccessMode.ReadOnly || IsDeferredApiPromise(llmDirectText)))
+            {
+                selectedTool = matchedAllowedFallback;
+                toolArgs = VinaVietnameseIntentRouter.ExtractArguments(prompt, selectedTool);
+            }
         }
 
         if (selectedTool is null)
@@ -419,6 +473,22 @@ public sealed class VinaCopilotEngine : IAsyncDisposable
                 BlockedByRbac: true,
                 SuggestedPrompts: _options.Persona.SuggestedPrompts,
                 HttpStatusCode: 403);
+        }
+
+        // Pre-verify RBAC on mutate_app_api BEFORE creating a confirmation card so unauthorized users get 403 immediately
+        if (selectedTool.Name.Equals("mutate_app_api", StringComparison.OrdinalIgnoreCase) && _apiCatalog is not null)
+        {
+            var reqMethod = toolArgs.TryGetValue("method", out var rm) ? rm?.ToString()?.Trim().ToUpperInvariant() ?? "POST" : "POST";
+            var reqPath = toolArgs.TryGetValue("path", out var rp) ? rp?.ToString()?.Trim() ?? string.Empty : string.Empty;
+            var matchedEp = _apiCatalog.MatchEndpoint(reqMethod, reqPath);
+            if (matchedEp is not null && !_apiCatalog.IsActorAuthorizedForEndpoint(actor, matchedEp))
+            {
+                var reqRoles = matchedEp.AllowedRoles.Count > 0 ? string.Join(", ", matchedEp.AllowedRoles) : "Quyền cao hơn";
+                var denyMsg = $"Từ chối phân quyền (RBAC): Tài khoản hiện tại [{string.Join(", ", actor.Roles)}] không được phép thực thi `{reqMethod} {matchedEp.RouteTemplate}` (yêu cầu: {reqRoles}).";
+                await WriteAuditAsync(actor, prompt, selectedTool.Name, "Mutating", JsonSerializer.Serialize(toolArgs), "RBAC_DENIED", "BlockedByRbac", providerUsed, ct);
+                await TrySaveHistoryAsync(conversationId, actor, "assistant", denyMsg, selectedTool.Name, ct);
+                return new CopilotChatResponse(conversationId, _options.Persona.BotName, providerUsed, denyMsg, BlockedByRbac: true, SuggestedPrompts: _options.Persona.SuggestedPrompts, HttpStatusCode: 403);
+            }
         }
 
         // Confirm-Before-Write for any Mutating tool
@@ -476,7 +546,7 @@ public sealed class VinaCopilotEngine : IAsyncDisposable
         try
         {
             using var toolCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            toolCts.CancelAfter(TimeSpan.FromSeconds(20));
+            toolCts.CancelAfter(TimeSpan.FromSeconds(55));
             result = await selectedTool.ExecuteAsync(toolArgs, actor, toolCts.Token);
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
@@ -487,6 +557,14 @@ public sealed class VinaCopilotEngine : IAsyncDisposable
         {
             result = new CopilotToolResult($"Không thể hoàn tất tra cứu lúc này ({ex.GetType().Name}). Vui lòng thử lại sau giây lát.");
         }
+        var isRbacDeniedResult = result.EntityCode is "RBAC_DENIED" or "HTTP_403" or "HTTP_401";
+        var resultHttpStatus = result.EntityCode switch
+        {
+            "HTTP_401" => 401,
+            "RBAC_DENIED" or "HTTP_403" => 403,
+            _ => 200
+        };
+
         await WriteAuditAsync(
             actor,
             prompt,
@@ -494,7 +572,7 @@ public sealed class VinaCopilotEngine : IAsyncDisposable
             selectedTool.AccessMode.ToString(),
             JsonSerializer.Serialize(toolArgs),
             result.EntityCode,
-            "Executed",
+            isRbacDeniedResult ? "BlockedByRbac" : "Executed",
             providerUsed,
             ct);
 
@@ -509,7 +587,10 @@ public sealed class VinaCopilotEngine : IAsyncDisposable
             ExportLinks: result.ExportLinks,
             ToolExecuted: selectedTool.Name,
             EntityCode: result.EntityCode,
-            SuggestedPrompts: _options.Persona.SuggestedPrompts);
+            BlockedByRbac: isRbacDeniedResult,
+            SuggestedPrompts: _options.Persona.SuggestedPrompts,
+            HttpStatusCode: resultHttpStatus,
+            ActionData: result.RawData);
     }
 
     public async Task<CopilotChatResponse> ConfirmActionAsync(
@@ -593,7 +674,7 @@ public sealed class VinaCopilotEngine : IAsyncDisposable
                     HttpStatusCode: 404);
             }
 
-            var allowed = GetAllowedTools(actor);
+            var allowed = GetExecutionToolsForActor(actor);
             var tool = allowed.FirstOrDefault(t => t.Name.Equals(pending.ToolName, StringComparison.OrdinalIgnoreCase));
             if (tool is null)
             {
@@ -624,6 +705,13 @@ public sealed class VinaCopilotEngine : IAsyncDisposable
             // Mark Confirmed before tool execution so concurrent callers can never double-execute
             slot.Action = pending with { Status = PendingActionStatus.Confirmed };
             var executed = await tool.ExecuteAsync(pending.Arguments, actor, ct);
+            var confirmDenied = executed.EntityCode is "RBAC_DENIED" or "HTTP_403" or "HTTP_401";
+            var confirmStatus = executed.EntityCode switch
+            {
+                "HTTP_401" => 401,
+                "RBAC_DENIED" or "HTTP_403" => 403,
+                _ => 200
+            };
 
             await WriteAuditAsync(
                 actor,
@@ -632,7 +720,7 @@ public sealed class VinaCopilotEngine : IAsyncDisposable
                 tool.AccessMode.ToString(),
                 JsonSerializer.Serialize(pending.Arguments),
                 executed.EntityCode ?? actionId,
-                "ConfirmedAndExecuted",
+                confirmDenied ? "BlockedByRbac" : "ConfirmedAndExecuted",
                 "confirm",
                 ct);
 
@@ -644,7 +732,10 @@ public sealed class VinaCopilotEngine : IAsyncDisposable
                 Table: executed.Table,
                 ExportLinks: executed.ExportLinks,
                 ToolExecuted: tool.Name,
-                EntityCode: executed.EntityCode);
+                EntityCode: executed.EntityCode,
+                BlockedByRbac: confirmDenied,
+                HttpStatusCode: confirmStatus,
+                ActionData: executed.RawData);
         }
         finally
         {
@@ -932,6 +1023,80 @@ public sealed class VinaCopilotEngine : IAsyncDisposable
                 _pendingActions.TryRemove(kv.Key, out _);
             }
         }
+    }
+
+    private (IVinaCopilotTool Tool, Dictionary<string, object?> Args)? TryResolveExplicitOrSemanticApiCall(
+        string prompt,
+        IReadOnlyList<IVinaCopilotTool> allowedTools,
+        CopilotActorContext actor)
+    {
+        if (_apiCatalog is null) return null;
+
+        // 1. Explicit "/api/..." path mentioned in user message (e.g. "GET /api/v1/users", "gọi /api/v1/orders", "POST /api/v1/orders {...}")
+        var apiMatch = Regex.Match(prompt, @"(?:\b(GET|POST|PUT|PATCH|DELETE)\s+)?(/api/[A-Za-z0-9_\-/{}.?=&%]+)", RegexOptions.IgnoreCase);
+        if (apiMatch.Success)
+        {
+            var method = string.IsNullOrWhiteSpace(apiMatch.Groups[1].Value)
+                ? "GET"
+                : apiMatch.Groups[1].Value.Trim().ToUpperInvariant();
+            var path = apiMatch.Groups[2].Value.Trim().TrimEnd('.', ',', ';', ')', ']', '"', '\'');
+
+            if (method == "GET")
+            {
+                var queryTool = allowedTools.FirstOrDefault(t => t.Name.Equals("query_app_api", StringComparison.OrdinalIgnoreCase));
+                if (queryTool is not null)
+                {
+                    return (queryTool, new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
+                    {
+                        ["path"] = path,
+                        ["reason"] = "Truy vấn trực tiếp theo yêu cầu người dùng"
+                    });
+                }
+            }
+            else
+            {
+                var mutateTool = allowedTools.FirstOrDefault(t => t.Name.Equals("mutate_app_api", StringComparison.OrdinalIgnoreCase));
+                if (mutateTool is not null)
+                {
+                    var bodyMatch = Regex.Match(prompt, @"(\{[\s\S]*\})");
+                    return (mutateTool, new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
+                    {
+                        ["method"] = method,
+                        ["path"] = path,
+                        ["body"] = bodyMatch.Success ? bodyMatch.Groups[1].Value : "{}",
+                        ["summary"] = $"Thực thi {method} {path} theo yêu cầu người dùng"
+                    });
+                }
+            }
+        }
+
+        // 2. Semantic fallback: if prompt asks to view/fetch data and no static domain tool matched, match an authorized parameterless GET API
+        var norm = VinaVietnameseIntentRouter.Normalize(prompt);
+        var hasStaticDomainMatch = VinaVietnameseIntentRouter.MatchBestTool(
+            prompt,
+            allowedTools.Where(t => t.Name is not ("list_available_apis" or "query_app_api" or "mutate_app_api")).ToList()) is not null;
+
+        if (!hasStaticDomainMatch &&
+            !norm.Contains("danh sach api") && !norm.Contains("liet ke api") && !norm.Contains("quyen api") &&
+            (norm.StartsWith("xem ") || norm.StartsWith("tra cuu ") || norm.StartsWith("lay ") || norm.StartsWith("thong ke ") || norm.StartsWith("danh sach ") || norm.Contains("bao nhieu")))
+        {
+            var queryTool = allowedTools.FirstOrDefault(t => t.Name.Equals("query_app_api", StringComparison.OrdinalIgnoreCase));
+            if (queryTool is not null)
+            {
+                var bestGet = _apiCatalog.SearchAuthorizedApis(actor, prompt, "GET", 3)
+                    .FirstOrDefault(ep => !ep.RouteTemplate.Contains('{'));
+                if (bestGet is not null)
+                {
+                    return (queryTool, new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
+                    {
+                        ["path"] = bestGet.RouteTemplate,
+                        ["reason"] = bestGet.Summary
+                    });
+                }
+            }
+        }
+
+        return null;
     }
 
     private string BuildFallbackGuidance(IReadOnlyList<IVinaCopilotTool> allowedTools)
