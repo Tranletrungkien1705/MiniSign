@@ -117,9 +117,16 @@ public sealed class CopilotAndConsentTests
     {
         await using var host = await PlatformTestHost.CreateAsync();
 
-        // 1. Guest meta + read-only queue & audit verify
+        // 1. Unauthenticated Guest -> empty allowedTools & 401 Unauthorized on chat
         var meta = await host.Client.GetFromJsonAsync<JsonElement>("/api/v1/copilot/meta");
         Assert.Equal("SignCopilot", meta.GetProperty("persona").GetProperty("botName").GetString());
+        Assert.Equal(0, meta.GetProperty("allowedTools").GetArrayLength());
+
+        var guestVault = await host.Client.PostAsJsonAsync("/api/v1/copilot/chat", new { message = "Kiểm tra kho chứng thư số CKS" });
+        Assert.Equal(HttpStatusCode.Unauthorized, guestVault.StatusCode);
+
+        // 2. Authenticated Văn thư can read queue, verify audit & vault, but blocked on USB token session!
+        await host.Client.PostAsJsonAsync("/api/v1/auth/workspace-session", new WorkspaceReq("vanthu-01", "Văn thư"));
 
         var queue = await host.Client.PostAsJsonAsync("/api/v1/copilot/chat", new { message = "Danh sách hồ sơ đang chờ trình ký" });
         Assert.Equal(HttpStatusCode.OK, queue.StatusCode);
@@ -129,11 +136,6 @@ public sealed class CopilotAndConsentTests
         Assert.Equal(HttpStatusCode.OK, verify.StatusCode);
         Assert.Equal("verify_signature_audit", (await verify.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("toolExecuted").GetString());
 
-        // 2. RBAC: Guest blocked on vault & USB token session; Văn thư can read vault but blocked on USB token session!
-        var guestVault = await host.Client.PostAsJsonAsync("/api/v1/copilot/chat", new { message = "Kiểm tra kho chứng thư số CKS" });
-        Assert.Equal(HttpStatusCode.Forbidden, guestVault.StatusCode);
-
-        await host.Client.PostAsJsonAsync("/api/v1/auth/workspace-session", new WorkspaceReq("vanthu-01", "Văn thư"));
         var vtVault = await host.Client.PostAsJsonAsync("/api/v1/copilot/chat", new { message = "Kiểm tra kho chứng thư số CKS" });
         Assert.Equal(HttpStatusCode.OK, vtVault.StatusCode);
         Assert.Equal("check_certificate_vault", (await vtVault.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("toolExecuted").GetString());

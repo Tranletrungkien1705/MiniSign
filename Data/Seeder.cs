@@ -475,7 +475,7 @@ public static class Seeder
                     TenantOrgName = "QContract USB Token Client Bridge", CertificateId = c3?.Id,
                     CertSerial = c3?.Serial ?? "fptca2026031122334403", ProviderName = c3?.ProviderName ?? "FPT.CA",
                     HsmSlotLabel = "PKCS11-USB-01", SigningMode = "UsbToken", PinPolicy = "PKCS#11 DigestInfo + PIN",
-                    Status = "ACTIVE", WebhookUrl = "https://qcontract.vinacore.vn/hooks/esign",
+                    Status = "ACTIVE", WebhookUrl = "https://contract.vinacore.vn/hooks/esign",
                     CreatedAt = now.AddDays(-9), UpdatedAt = now.AddHours(-1)
                 },
                 new SignGateTenantVault
@@ -557,7 +557,7 @@ public static class Seeder
                     OrgId = orgId, RequestCode = "SG-REQ-26003", Channel = "QCONTRACT", DocType = "PDF_PADES",
                     DocName = "HopDong_DaiLy_Hyundai3S_2026.pdf", SourceContent = pendingXml, PayloadHashSha256 = h3,
                     CertificateId = c3?.Id, CertSerial = c3?.Serial ?? "", Status = "QUEUED",
-                    CallbackWebhookUrl = "https://qcontract.vinacore.vn/hooks/esign", WebhookStatus = "PENDING",
+                    CallbackWebhookUrl = "https://contract.vinacore.vn/hooks/esign", WebhookStatus = "PENDING",
                     RequestedBy = "Legal Reviewer", CreatedAt = now.AddMinutes(-25)
                 }
             );
