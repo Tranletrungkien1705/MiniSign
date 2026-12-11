@@ -90,10 +90,10 @@ function Layout({ orgState, reloadOrgs }) {
     email: null,
     tenant: null,
     roles: [],
-    ssoAuthority: 'https://minisso.onrender.com',
+    ssoAuthority: 'https://minisso-pw2f.onrender.com',
     ssoLoginUrl: '/api/auth/sso/login',
-    ssoRegisterUrl: 'https://minisso.onrender.com/register',
-    ssoPortalUrl: 'https://minisso.onrender.com/portal'
+    ssoRegisterUrl: 'https://minisso-pw2f.onrender.com/register',
+    ssoPortalUrl: 'https://minisso-pw2f.onrender.com/portal'
   })
   const [sessionModalOpen, setSessionModalOpen] = useState(false)
   const [consentOpen, setConsentOpen] = useState(false)
@@ -248,9 +248,9 @@ function Layout({ orgState, reloadOrgs }) {
     }
   }
 
-  const ssoRegisterUrl = session?.ssoRegisterUrl || 'https://minisso.onrender.com/register'
-  const ssoPortalUrl = session?.ssoPortalUrl || 'https://minisso.onrender.com/portal'
-  const ssoAuthority = session?.ssoAuthority || 'https://minisso.onrender.com'
+  const ssoRegisterUrl = session?.ssoRegisterUrl || 'https://minisso-pw2f.onrender.com/register'
+  const ssoPortalUrl = session?.ssoPortalUrl || 'https://minisso-pw2f.onrender.com/portal'
+  const ssoAuthority = session?.ssoAuthority || 'https://minisso-pw2f.onrender.com'
 
   if (!isPublicRoute) {
     if (!session.checked || (!session.authenticated && !ssoError)) {
@@ -268,7 +268,7 @@ function Layout({ orgState, reloadOrgs }) {
             <p className="muted">Đăng nhập tập trung MiniSSO chưa hoàn tất ({ssoError}). Vui lòng thử lại.</p>
             <div style={{ display: 'grid', gap: 10, marginTop: 14 }}>
               <button type="button" className="btn" onClick={startSsoLogin}>Đăng nhập tập trung qua MiniSSO</button>
-              <a href="https://minisso.onrender.com/register" target="_blank" rel="noreferrer">Đăng ký tài khoản mới</a>
+              <a href="https://minisso-pw2f.onrender.com/register" target="_blank" rel="noreferrer">Đăng ký tài khoản mới</a>
             </div>
           </div>
         </div>

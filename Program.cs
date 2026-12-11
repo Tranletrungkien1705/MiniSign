@@ -42,7 +42,7 @@ builder.Services.Configure<ForwardedHeadersOptions>(o =>
 });
 builder.Services.AddFleetObs();
 builder.Services.AddHttpClient();
-var ssoAuthority = Environment.GetEnvironmentVariable("SSO_AUTHORITY") ?? "https://minisso.onrender.com";
+var ssoAuthority = Environment.GetEnvironmentVariable("SSO_AUTHORITY") ?? "https://minisso-pw2f.onrender.com";
 var ssoClientSecret = Environment.GetEnvironmentVariable("SSO_CLIENT_SECRET") ?? string.Empty;
 
 static bool IsAllowedOrigin(string origin)
