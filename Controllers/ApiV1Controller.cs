@@ -1,3 +1,4 @@
+using System.Security;
 using Microsoft.AspNetCore.Mvc;
 using MiniSign.Data;
 using MiniSign.Models;
@@ -42,9 +43,116 @@ public class ApiV1Controller(ISignService svc, ICache cache, ITenantContext tena
                 c.Id, c.Subject, c.Serial, c.ProviderName, c.TaxCode, c.KeySize, c.Algorithm, c.ThumbprintSha256,
                 c.NotBefore, c.NotAfter, c.DaysUntilExpiry,
                 status = (int)c.Status, statusText = Ui.Cert(c).text, statusCss = Ui.Cert(c).css, usable = c.IsUsable,
-                c.RevokedAt, c.RevocationReasonCode, c.RevocationNote
+                c.RevokedAt, c.RevocationReasonCode, c.RevocationNote,
+                sealImageUrl = c.SealImageUrl,
+                sealPreviewUrl = !string.IsNullOrWhiteSpace(c.SealImageUrl) ? c.SealImageUrl : $"/api/v1/certs/{c.Id}/seal.svg",
+                hasCustomSeal = !string.IsNullOrWhiteSpace(c.SealImageUrl)
             }).ToList();
         return page.HasValue ? Ok(SignService.Paginate(all, page.Value, pageSize ?? 15)) : Ok(all);
+    }
+
+    [HttpGet("certs/{id:int}/seal.svg")]
+    [Produces("image/svg+xml")]
+    public async Task<IActionResult> CertSealSvg(int id)
+    {
+        var c = await svc.GetCertAsync(id);
+        if (c == null) return NotFound();
+
+        var (statusText, statusCss) = Ui.Cert(c);
+        var isRevoked = c.Status == CertStatus.Revoked;
+        var isWarn = statusCss == "warning";
+        var isDanger = statusCss == "danger";
+        var accent = isDanger ? "#dc2626" : isWarn ? "#d97706" : "#00703c";
+        var stampColor = isRevoked ? "#991b1b" : "#dc2626";
+        var badgeBg = isDanger ? "#fef2f2" : isWarn ? "#fffbeb" : "#ecfdf5";
+        var badgeBorder = isDanger ? "#fecaca" : isWarn ? "#fde68a" : "#a7f3d0";
+
+        static string Esc(string? s, int maxLen = 58)
+        {
+            var t = (s ?? "").Trim();
+            if (t.Length > maxLen) t = t[..(maxLen - 1)] + "…";
+            return SecurityElement.Escape(t) ?? "";
+        }
+
+        var subj = Esc(c.Subject, 48);
+        var subjLine1 = subj;
+        var subjLine2 = "";
+        if ((c.Subject ?? "").Trim().Length > 34)
+        {
+            var raw = (c.Subject ?? "").Trim();
+            var splitIdx = raw.LastIndexOf(' ', Math.Min(34, raw.Length - 1));
+            if (splitIdx < 14) splitIdx = Math.Min(34, raw.Length);
+            subjLine1 = Esc(raw[..splitIdx].Trim(), 38);
+            subjLine2 = Esc(raw[splitIdx..].Trim(), 42);
+        }
+
+        var prov = Esc(c.ProviderName, 32);
+        var tax = Esc(string.IsNullOrWhiteSpace(c.TaxCode) ? "Nội bộ PKI" : $"MST: {c.TaxCode}", 28);
+        var serial = Esc(c.Serial, 34);
+        var validity = Esc($"{c.NotBefore:dd/MM/yyyy} – {c.NotAfter:dd/MM/yyyy}", 34);
+        var stText = Esc(statusText.ToUpperInvariant(), 26);
+        var stampLabel = isRevoked ? "ĐÃ THU HỒI" : "ĐÃ KÝ SỐ";
+        var providerShort = Esc(c.ProviderName.Split(' ')[0].ToUpperInvariant(), 14);
+
+        var svg = $"""
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 240" width="600" height="240" role="img" aria-label="Mẫu con dấu chữ ký số {subj}">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="100%" stop-color="#f8fafc"/>
+    </linearGradient>
+    <pattern id="grid" width="20" height="20" patternUnits="userSpaceOnUse">
+      <path d="M 20 0 L 0 0 0 20" fill="none" stroke="#e2e8f0" stroke-width="0.6" opacity="0.55"/>
+    </pattern>
+  </defs>
+  <rect x="2" y="2" width="596" height="236" rx="16" fill="url(#bg)" stroke="{accent}" stroke-width="2.5"/>
+  <rect x="10" y="10" width="580" height="220" rx="11" fill="url(#grid)" stroke="#cbd5e1" stroke-width="1" stroke-dasharray="4 3"/>
+
+  <!-- Official Circular Red Digital Seal Stamp -->
+  <g transform="translate(106, 120)">
+    <circle cx="0" cy="0" r="76" fill="rgba(220,38,38,0.035)" stroke="{stampColor}" stroke-width="3.2"/>
+    <circle cx="0" cy="0" r="68" fill="none" stroke="{stampColor}" stroke-width="1.2" stroke-dasharray="3 2"/>
+    <circle cx="0" cy="0" r="46" fill="none" stroke="{stampColor}" stroke-width="1.6"/>
+    <text x="0" y="-51" text-anchor="middle" font-family="Be Vietnam Pro, Segoe UI, Arial, sans-serif" font-size="9" font-weight="800" fill="{stampColor}" letter-spacing="1.1">{providerShort}</text>
+    <text x="0" y="57" text-anchor="middle" font-family="Be Vietnam Pro, Segoe UI, Arial, sans-serif" font-size="7.8" font-weight="700" fill="{stampColor}" letter-spacing="0.6">RSA-{c.KeySize} · PKI</text>
+    <g transform="rotate(-10)">
+      <rect x="-54" y="-15" width="108" height="30" rx="5" fill="#ffffff" fill-opacity="0.92" stroke="{stampColor}" stroke-width="2"/>
+      <text x="0" y="5" text-anchor="middle" font-family="Be Vietnam Pro, Segoe UI, Arial, sans-serif" font-size="13.5" font-weight="800" fill="{stampColor}" letter-spacing="0.9">{stampLabel}</text>
+    </g>
+    <text x="0" y="-26" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="10.5" fill="{stampColor}">★ ★ ★</text>
+    <text x="0" y="30" text-anchor="middle" font-family="JetBrains Mono, Consolas, monospace" font-size="7.2" font-weight="700" fill="{stampColor}">{tax}</text>
+  </g>
+
+  <!-- Right Panel: Certificate Specimen Details -->
+  <g transform="translate(206, 26)">
+    <rect x="0" y="0" width="142" height="24" rx="12" fill="{badgeBg}" stroke="{badgeBorder}" stroke-width="1.2"/>
+    <circle cx="14" cy="12" r="4.5" fill="{accent}"/>
+    <text x="25" y="16" font-family="Be Vietnam Pro, Segoe UI, Arial, sans-serif" font-size="10.5" font-weight="800" fill="{accent}">{stText}</text>
+
+    <text x="372" y="16" text-anchor="end" font-family="JetBrains Mono, Consolas, monospace" font-size="10.5" font-weight="700" fill="#64748b">MINISIGN CA</text>
+
+    <text x="0" y="46" font-family="Be Vietnam Pro, Segoe UI, Arial, sans-serif" font-size="10" font-weight="700" fill="#64748b" letter-spacing="0.7">CHỨNG THƯ SỐ CHỦ THỂ (CN)</text>
+    <text x="0" y="69" font-family="Be Vietnam Pro, Segoe UI, Arial, sans-serif" font-size="16" font-weight="800" fill="#0f172a">{subjLine1}</text>
+    {(string.IsNullOrEmpty(subjLine2) ? "" : $"<text x=\"0\" y=\"89\" font-family=\"Be Vietnam Pro, Segoe UI, Arial, sans-serif\" font-size=\"15\" font-weight=\"700\" fill=\"#0f172a\">{subjLine2}</text>")}
+
+    <line x1="0" y1="103" x2="372" y2="103" stroke="#e2e8f0" stroke-width="1"/>
+
+    <text x="0" y="123" font-family="Be Vietnam Pro, Segoe UI, Arial, sans-serif" font-size="11" font-weight="600" fill="#64748b">Nhà cung cấp CA:</text>
+    <text x="112" y="123" font-family="Be Vietnam Pro, Segoe UI, Arial, sans-serif" font-size="11.5" font-weight="700" fill="#0f172a">{prov}</text>
+
+    <text x="0" y="144" font-family="Be Vietnam Pro, Segoe UI, Arial, sans-serif" font-size="11" font-weight="600" fill="#64748b">Số Serial CTS:</text>
+    <text x="112" y="144" font-family="JetBrains Mono, Consolas, monospace" font-size="11.5" font-weight="700" fill="{accent}">{serial}</text>
+
+    <text x="0" y="165" font-family="Be Vietnam Pro, Segoe UI, Arial, sans-serif" font-size="11" font-weight="600" fill="#64748b">Hiệu lực chứng thư:</text>
+    <text x="112" y="165" font-family="JetBrains Mono, Consolas, monospace" font-size="11.5" font-weight="600" fill="#0f172a">{validity}</text>
+
+    <text x="0" y="186" font-family="Be Vietnam Pro, Segoe UI, Arial, sans-serif" font-size="10.5" font-weight="600" fill="#64748b">Thuật toán ký số:</text>
+    <text x="112" y="186" font-family="JetBrains Mono, Consolas, monospace" font-size="10.5" font-weight="600" fill="#334155">{Esc(c.Algorithm, 24)} · {c.KeySize}-bit</text>
+  </g>
+</svg>
+""";
+        Response.Headers["Cache-Control"] = "no-cache";
+        return Content(svg, "image/svg+xml; charset=utf-8");
     }
 
     [HttpGet("certs/monitor")]
@@ -54,7 +162,7 @@ public class ApiV1Controller(ISignService svc, ICache cache, ITenantContext tena
     public async Task<IActionResult> CreateCert([FromBody] CertReq r)
     {
         if (string.IsNullOrWhiteSpace(r.Subject)) return BadRequest(new { error = "Cần chủ thể (CN)." });
-        var (ok, msg, id) = await svc.CreateCertAsync(r.Subject.Trim(), r.Years <= 0 ? 3 : r.Years, r.ProviderName, r.TaxCode, r.KeySize);
+        var (ok, msg, id) = await svc.CreateCertAsync(r.Subject.Trim(), r.Years <= 0 ? 3 : r.Years, r.ProviderName, r.TaxCode, r.KeySize, r.SealImageUrl);
         if (ok) await cache.RemoveByPrefixAsync($"sign:dash:{tenant.OrgId}");
         return ok ? Ok(new { id, msg }) : BadRequest(new { error = msg });
     }
@@ -62,7 +170,7 @@ public class ApiV1Controller(ISignService svc, ICache cache, ITenantContext tena
     [HttpPut("certs/{id:int}")]
     public async Task<IActionResult> UpdateCert(int id, [FromBody] CertReq r)
     {
-        var (ok, msg) = await svc.UpdateCertAsync(id, r.Subject ?? "", r.ProviderName, r.TaxCode, r.NotAfter);
+        var (ok, msg) = await svc.UpdateCertAsync(id, r.Subject ?? "", r.ProviderName, r.TaxCode, r.NotAfter, r.SealImageUrl, r.SealImageUrl != null || r.ClearSealImage);
         if (ok) await cache.RemoveByPrefixAsync($"sign:dash:{tenant.OrgId}");
         return ok ? Ok(new { ok, msg }) : BadRequest(new { error = msg });
     }
@@ -117,7 +225,7 @@ public class ApiV1Controller(ISignService svc, ICache cache, ITenantContext tena
     {
         using var qrGen = new QRCodeGenerator();
         using var qrData = qrGen.CreateQrCode(string.IsNullOrWhiteSpace(text) ? "MINISIGN" : text, QRCodeGenerator.ECCLevel.M);
-        var svg = new SvgQRCode(qrData).GetGraphic(4, "#0f766e", "#ffffff", true);
+        var svg = new SvgQRCode(qrData).GetGraphic(4, "#00703c", "#ffffff", true);
         return Content(svg, "image/svg+xml; charset=utf-8");
     }
 
@@ -387,7 +495,7 @@ public class ApiV1Controller(ISignService svc, ICache cache, ITenantContext tena
 
 public record DashDto(int Certs, int Active, int Signs);
 
-public class CertReq { public string Subject { get; set; } = ""; public int Years { get; set; } = 3; public string? ProviderName { get; set; } public string? TaxCode { get; set; } public int KeySize { get; set; } = 2048; public DateTime? NotAfter { get; set; } }
+public class CertReq { public string Subject { get; set; } = ""; public int Years { get; set; } = 3; public string? ProviderName { get; set; } public string? TaxCode { get; set; } public int KeySize { get; set; } = 2048; public DateTime? NotAfter { get; set; } public string? SealImageUrl { get; set; } public bool ClearSealImage { get; set; } }
 public class RevokeReq { public string? ReasonCode { get; set; } public string? Note { get; set; } }
 public class RenewReq { public int Years { get; set; } = 1; }
 public class SignReq { public int CertId { get; set; } public string? DocName { get; set; } public string? Content { get; set; } }

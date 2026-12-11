@@ -1,3 +1,5 @@
+import { openVinaPdfPreview } from './vinacore-ui/index.js'
+
 const base = '/api/v1'
 
 async function req(path, opts = {}) {
@@ -12,6 +14,30 @@ async function req(path, opts = {}) {
   try { data = text ? JSON.parse(text) : null } catch { data = { error: text } }
   if (!res.ok) throw new Error(data?.error || data?.msg || `Lỗi HTTP ${res.status}`)
   return { data, cache: res.headers.get('X-Cache') }
+}
+
+export async function previewPdfFile(url, opts = {}, fallbackName = 'document.pdf', title = 'Xem trước tài liệu PDF') {
+  const headers = {}
+  if (opts.body !== undefined) headers['Content-Type'] = 'application/json'
+  const res = await fetch(url, {
+    credentials: 'same-origin',
+    method: opts.method || 'GET',
+    headers,
+    body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined
+  })
+  if (!res.ok) {
+    let msg = `Lỗi xuất PDF HTTP ${res.status}`
+    try {
+      const data = await res.json()
+      msg = data?.error || data?.message || msg
+    } catch { /* ignore */ }
+    throw new Error(msg)
+  }
+  const blob = await res.blob()
+  const cd = res.headers.get('Content-Disposition') || ''
+  const match = cd.match(/filename\*=UTF-8''([^;]+)|filename="?([^";]+)"?/i)
+  const fileName = decodeURIComponent(match?.[1] || match?.[2] || fallbackName)
+  openVinaPdfPreview(blob, title || fileName, fileName)
 }
 
 export async function downloadFile(url, opts = {}, fallbackName = 'export.bin') {
@@ -104,17 +130,17 @@ export const api = {
   // SLA BI Reports & Exports
   signBi: () => req('/reports/sign-bi'),
   exportExcel: () => downloadFile(`${base}/export/sign.xlsx`, {}, 'minisign-bao-cao-ky-so.xlsx'),
-  exportPdf: () => downloadFile(`${base}/export/sign.pdf`, {}, 'minisign-ha-tang-ky-so.pdf'),
-  exportEnvelopeCertificatePdf: (id) => downloadFile(`${base}/export/envelopes/${id}/certificate.pdf`, {}, `chung-nhan-ky-so-${id}.pdf`),
+  exportPdf: () => previewPdfFile(`${base}/export/sign.pdf`, {}, 'minisign-ha-tang-ky-so.pdf', 'Báo cáo Hạ tầng Ký số & PKI'),
+  exportEnvelopeCertificatePdf: (id) => previewPdfFile(`${base}/export/envelopes/${id}/certificate.pdf`, {}, `chung-nhan-ky-so-${id}.pdf`, `Chứng nhận Ký số Hồ sơ #${id}`),
   exportBiExcel: () => downloadFile(`${base}/export/bi.xlsx`, {}, 'minisign-sla-bi.xlsx'),
-  exportBiPdf: () => downloadFile(`${base}/export/bi.pdf`, {}, 'minisign-sla-bi.pdf'),
-  exportVerifyReportPdf: (p) => downloadFile(`${base}/export/verify-report.pdf${qs(p)}`, {}, 'minisign-xac-thuc.pdf'),
+  exportBiPdf: () => previewPdfFile(`${base}/export/bi.pdf`, {}, 'minisign-sla-bi.pdf', 'Báo cáo Hiệu suất Ký số SLA BI'),
+  exportVerifyReportPdf: (p) => previewPdfFile(`${base}/export/verify-report.pdf${qs(p)}`, {}, 'minisign-xac-thuc.pdf', 'Phiếu Xác thực Chứng thư số / Hồ sơ'),
   exportSignGateExcel: () => downloadFile(`${base}/export/signgate.xlsx`, {}, 'minisign-signgate.xlsx'),
-  exportSignGatePdf: () => downloadFile(`${base}/export/signgate.pdf`, {}, 'minisign-signgate.pdf'),
+  exportSignGatePdf: () => previewPdfFile(`${base}/export/signgate.pdf`, {}, 'minisign-signgate.pdf', 'Báo cáo SignGate Gateway & TSA'),
   exportUsbTokenExcel: () => downloadFile(`${base}/export/usb-token.xlsx`, {}, 'minisign-usb-token.xlsx'),
-  exportUsbTokenPdf: () => downloadFile(`${base}/export/usb-token.pdf`, {}, 'minisign-usb-token.pdf'),
+  exportUsbTokenPdf: () => previewPdfFile(`${base}/export/usb-token.pdf`, {}, 'minisign-usb-token.pdf', 'Báo cáo Phiên ký USB Token'),
   exportTableExcel: (payload) => downloadFile(`${base}/export/table.xlsx`, { method: 'POST', body: payload }, payload?.fileName || 'minisign-table.xlsx'),
-  exportTablePdf: (payload) => downloadFile(`${base}/export/table.pdf`, { method: 'POST', body: payload }, payload?.fileName || 'minisign-table.pdf'),
+  exportTablePdf: (payload) => previewPdfFile(`${base}/export/table.pdf`, { method: 'POST', body: payload }, payload?.fileName || 'minisign-table.pdf', payload?.title || 'Xem trước tài liệu PDF'),
 
   // SignGate Gateway APIs
   signgateOverview: () => req('/signgate/overview'),

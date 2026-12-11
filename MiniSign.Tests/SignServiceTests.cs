@@ -231,4 +231,29 @@ public class SignServiceTests
             Assert.True(verify.valid);
         }
     }
+
+    [Fact]
+    public async Task CertSealSvg_And_CustomSealImageUrl_WorkEndToEnd()
+    {
+        var (db, svc, conn) = NewSvc(); using (conn)
+        {
+            await Seeder.SeedAsync(db);
+            var hsm = await db.Certificates.FirstAsync(c => c.Serial == "hsmcloud20260455667704");
+            var ctrl = new ApiV1Controller(svc, new NoopCache(), new TenantContext { OrgId = TenantContext.DefaultOrgId })
+            {
+                ControllerContext = new ControllerContext { HttpContext = new Microsoft.AspNetCore.Http.DefaultHttpContext() }
+            };
+
+            var svgRes = Assert.IsType<ContentResult>(await ctrl.CertSealSvg(hsm.Id));
+            Assert.Equal("image/svg+xml; charset=utf-8", svgRes.ContentType);
+            Assert.Contains("hsmcloud20260455667704", svgRes.Content);
+            Assert.Contains("HSM Cloud", svgRes.Content);
+
+            var dataUrl = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+            var (ok, _) = await svc.UpdateCertAsync(hsm.Id, hsm.Subject, hsm.ProviderName, hsm.TaxCode, null, dataUrl, updateSealImage: true);
+            Assert.True(ok);
+            var updated = await svc.GetCertAsync(hsm.Id);
+            Assert.Equal(dataUrl, updated!.SealImageUrl);
+        }
+    }
 }

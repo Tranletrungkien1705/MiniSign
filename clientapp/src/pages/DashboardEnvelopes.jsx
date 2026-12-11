@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { api, fmtDateTime, fmtNum } from '../api'
 import { Badge, Drawer, Field, Flash, Icon, Modal, Pager, QrImg } from '../components/Ui'
+import { SignaturePad } from '../components/SignaturePad'
 import { VinaWorkflowMap, useVinaPageExport } from '../vinacore-ui/index.js'
 
 export function Dashboard() {
@@ -54,7 +55,7 @@ export function Dashboard() {
   const maxEnv = Math.max(1, ...envGroups.map(x => x.count))
 
   const certGroups = [
-    { label: 'An toàn (>90 ngày)', count: monitor?.healthyCount ?? certs.filter(c => c.status === 0 && c.daysUntilExpiry > 90).length, color: '#0f766e' },
+    { label: 'An toàn (>90 ngày)', count: monitor?.healthyCount ?? certs.filter(c => c.status === 0 && c.daysUntilExpiry > 90).length, color: '#00703c' },
     { label: 'Sắp hết hạn (<=90n)', count: (monitor?.expiring7Count || 0) + (monitor?.expiring30Count || 0) + (monitor?.expiring90Count || 0), color: '#d97706' },
     { label: 'Đã thu hồi / Hết hạn', count: (monitor?.revokedCount || 0) + (monitor?.expiredCount || 0), color: '#dc2626' }
   ]
@@ -739,6 +740,8 @@ export function EnvelopeDetailDrawer({ id, certs = [], onClose, onChanged }) {
   const [certId, setCertId] = useState('')
   const [rejectReason, setRejectReason] = useState('')
   const [showReject, setShowReject] = useState(false)
+  const [showSigPad, setShowSigPad] = useState(false)
+  const [handwrittenSig, setHandwrittenSig] = useState('')
   const [msg, setMsg] = useState(null)
 
   const load = async () => {
@@ -852,7 +855,22 @@ export function EnvelopeDetailDrawer({ id, certs = [], onClose, onChanged }) {
           <div className="tabs" style={{ marginBottom: 10 }}>
             <button type="button" className={`tab-btn ${authMode === 'otp' ? 'active' : ''}`} onClick={() => setAuthMode('otp')}>Xác thực OTP</button>
             <button type="button" className={`tab-btn ${authMode === 'cert' ? 'active' : ''}`} onClick={() => setAuthMode('cert')}>Ký bằng Chứng thư &amp; PIN</button>
+            <button type="button" className={`tab-btn ${showSigPad ? 'active' : ''}`} onClick={() => setShowSigPad(s => !s)}>
+              {showSigPad ? 'Ẩn bảng ký tay' : '+ Vẽ chữ ký tay'}
+            </button>
           </div>
+          {showSigPad && (
+            <div style={{ marginBottom: 12 }}>
+              <SignaturePad
+                compact
+                height={150}
+                value={handwrittenSig}
+                onChange={setHandwrittenSig}
+                signerLabel={activeSigner.signerName}
+                title="Bảng trắng vẽ chữ ký tay đính kèm (Mực đen)"
+              />
+            </div>
+          )}
           {authMode === 'otp' ? (
             <div className="row" style={{ alignItems: 'flex-end' }}>
               <Field label="Mã OTP 6 chữ số">

@@ -280,7 +280,7 @@ sealed class GateHandler(IHttpContextAccessor accessor)
                 || !p.StartsWithSegments("/api")
                 || p.StartsWithSegments("/api/auth") || p.StartsWithSegments("/api/v1/auth")
                 || p.StartsWithSegments("/api/v1/consent") || p.StartsWithSegments("/api/v1/copilot")
-                || p.StartsWithSegments("/api/verify");
+                || p.StartsWithSegments("/api/verify") || p.StartsWithSegments("/api/v1/public");
             if (anon || http.Items[ "MiniSign.ApiKeyValid" ] is true) context.Succeed(requirement);
         }
         return Task.CompletedTask;

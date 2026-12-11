@@ -1,4 +1,5 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useVinaI18n } from '../i18n/VinaI18nProvider.jsx';
 
 const ImagePlusIcon = () => (
@@ -26,6 +27,247 @@ const TrashIcon = () => (
     <line x1="14" x2="14" y1="11" y2="17" />
   </svg>
 );
+
+const ZoomInIcon = ({ size = 14 }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <circle cx="11" cy="11" r="8" />
+    <line x1="21" y1="21" x2="16.65" y2="16.65" />
+    <line x1="11" y1="8" x2="11" y2="14" />
+    <line x1="8" y1="11" x2="14" y2="11" />
+  </svg>
+);
+
+const ExternalLinkIcon = () => (
+  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
+    <polyline points="15 3 21 3 21 9" />
+    <line x1="10" y1="14" x2="21" y2="3" />
+  </svg>
+);
+
+const DownloadIcon = () => (
+  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+    <polyline points="7 10 12 15 17 10" />
+    <line x1="12" y1="15" x2="12" y2="3" />
+  </svg>
+);
+
+const CloseIcon = () => (
+  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <line x1="18" y1="6" x2="6" y2="18" />
+    <line x1="6" y1="6" x2="18" y2="18" />
+  </svg>
+);
+
+function dataUrlToBlob(dataUrl) {
+  const [header, body] = String(dataUrl).split(',', 2);
+  const mimeMatch = header.match(/data:([^;]+)/i);
+  const mime = mimeMatch ? mimeMatch[1] : 'image/png';
+  if (header.includes(';base64')) {
+    const bin = atob(body || '');
+    const arr = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+    return new Blob([arr], { type: mime });
+  }
+  return new Blob([decodeURIComponent(body || '')], { type: mime });
+}
+
+function guessExtFromSrc(src) {
+  const s = String(src || '').toLowerCase();
+  if (s.includes('image/svg') || s.includes('.svg')) return 'svg';
+  if (s.includes('image/webp') || s.includes('.webp')) return 'webp';
+  if (s.includes('image/jpeg') || s.includes('.jpg') || s.includes('.jpeg')) return 'jpg';
+  return 'png';
+}
+
+function sanitizeFileName(name, fallbackExt = 'png') {
+  const base = String(name || 'hinh-anh')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-zA-Z0-9._-]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 64) || 'hinh-anh';
+  return /\.[a-z0-9]{2,5}$/i.test(base) ? base : `${base}.${fallbackExt}`;
+}
+
+async function openImageInNewTab(src) {
+  if (!src || typeof window === 'undefined') return;
+  try {
+    if (String(src).startsWith('data:')) {
+      const blob = dataUrlToBlob(src);
+      const blobUrl = URL.createObjectURL(blob);
+      window.open(blobUrl, '_blank', 'noopener,noreferrer');
+      window.setTimeout(() => { try { URL.revokeObjectURL(blobUrl); } catch {} }, 60000);
+      return;
+    }
+    window.open(src, '_blank', 'noopener,noreferrer');
+  } catch {
+    window.open(src, '_blank', 'noopener,noreferrer');
+  }
+}
+
+async function downloadImageSrc(src, fileName) {
+  if (!src || typeof document === 'undefined') return;
+  const safeName = sanitizeFileName(fileName, guessExtFromSrc(src));
+  try {
+    let href = src;
+    let revoke = false;
+    if (String(src).startsWith('data:')) {
+      href = URL.createObjectURL(dataUrlToBlob(src));
+      revoke = true;
+    } else if (!String(src).startsWith('blob:')) {
+      const res = await fetch(src, { credentials: 'same-origin' });
+      if (res.ok) {
+        const blob = await res.blob();
+        href = URL.createObjectURL(blob);
+        revoke = true;
+      }
+    }
+    const a = document.createElement('a');
+    a.href = href;
+    a.download = safeName;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    if (revoke) {
+      window.setTimeout(() => { try { URL.revokeObjectURL(href); } catch {} }, 2500);
+    }
+  } catch {
+    const a = document.createElement('a');
+    a.href = src;
+    a.download = safeName;
+    a.target = '_blank';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+  }
+}
+
+/**
+ * Lightbox xem ảnh phóng to toàn màn hình (100% / 150% / 200%, Mở tab mới, Tải ảnh về, ESC / click nền).
+ */
+export function VinaImageLightbox({
+  open = false,
+  src = '',
+  title = 'Xem ảnh chi tiết',
+  subtitle = '',
+  fileName = '',
+  onClose = null,
+}) {
+  const [zoom, setZoom] = useState(100);
+  const backdropDown = useRef(false);
+
+  useEffect(() => {
+    if (!open) return undefined;
+    setZoom(100);
+    const onKey = (e) => {
+      if (e.key === 'Escape') onClose?.();
+      else if (e.key === '+' || e.key === '=') setZoom((z) => Math.min(200, z + 50));
+      else if (e.key === '-') setZoom((z) => Math.max(100, z - 50));
+    };
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    window.addEventListener('keydown', onKey);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [open, src, onClose]);
+
+  if (!open || !src || typeof document === 'undefined') return null;
+
+  const zoomLevels = [100, 150, 200];
+
+  const modalNode = (
+    <div
+      className="vc-lightbox-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-label={title || 'Xem ảnh chi tiết'}
+      onMouseDown={(e) => { backdropDown.current = e.target === e.currentTarget; }}
+      onClick={(e) => {
+        if (backdropDown.current && e.target === e.currentTarget) onClose?.();
+        backdropDown.current = false;
+      }}
+    >
+      <div className="vc-lightbox-shell" onClick={(e) => e.stopPropagation()}>
+        <div className="vc-lightbox-head">
+          <div className="vc-lightbox-meta">
+            <div className="vc-lightbox-title">{title || 'Xem ảnh chi tiết'}</div>
+            {subtitle && <div className="vc-lightbox-sub">{subtitle}</div>}
+          </div>
+          <div className="vc-lightbox-actions">
+            <div className="vc-lightbox-zoom-group" role="group" aria-label="Tỷ lệ phóng to">
+              {zoomLevels.map((lv) => (
+                <button
+                  key={lv}
+                  type="button"
+                  className={`vc-lightbox-zoom-btn${zoom === lv ? ' is-active' : ''}`}
+                  onClick={() => setZoom(lv)}
+                >
+                  {lv}%
+                </button>
+              ))}
+            </div>
+            <button
+              type="button"
+              className="vc-lightbox-btn"
+              onClick={() => openImageInNewTab(src)}
+              title="Mở ảnh trong tab mới"
+            >
+              <ExternalLinkIcon /> <span>Mở tab mới</span>
+            </button>
+            <button
+              type="button"
+              className="vc-lightbox-btn vc-lightbox-btn-primary"
+              onClick={() => downloadImageSrc(src, fileName || title)}
+              title="Tải ảnh về máy"
+            >
+              <DownloadIcon /> <span>Tải ảnh về</span>
+            </button>
+            <button
+              type="button"
+              className="vc-lightbox-btn vc-lightbox-btn-close"
+              onClick={() => onClose?.()}
+              aria-label="Đóng xem ảnh"
+            >
+              <CloseIcon /> <span>Đóng</span>
+            </button>
+          </div>
+        </div>
+
+        <div
+          className="vc-lightbox-stage"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) onClose?.();
+          }}
+        >
+          <div className="vc-lightbox-canvas" style={{ width: `${zoom}%`, minWidth: zoom === 100 ? 'auto' : `${zoom}%` }}>
+            <img
+              src={src}
+              alt={title || 'Ảnh phóng to'}
+              className="vc-lightbox-img"
+              style={{
+                maxWidth: zoom === 100 ? '100%' : 'none',
+                maxHeight: zoom === 100 ? '68vh' : 'none',
+                width: zoom === 100 ? 'auto' : `${zoom}%`,
+                cursor: zoom < 200 ? 'zoom-in' : 'zoom-out',
+              }}
+              onClick={() => setZoom((z) => (z === 100 ? 150 : z === 150 ? 200 : 100))}
+            />
+          </div>
+        </div>
+
+        <div className="vc-lightbox-foot">
+          <span>Bấm trực tiếp vào ảnh để đổi mức phóng to ({zoom}%) · Nhấn ESC hoặc bấm nền ngoài để đóng</span>
+        </div>
+      </div>
+    </div>
+  );
+
+  return createPortal(modalNode, document.body);
+}
 
 /**
  * Nén ảnh client-side về WebP/JPEG gọn nhẹ (<= maxWidth px) để lưu bền vững trong DB SQLite/PostgreSQL.
@@ -66,7 +308,7 @@ async function compressImageFile(file, maxWidth = 640, quality = 0.82) {
 }
 
 /**
- * Hiển thị ảnh đại diện người dùng / logo công ty / ảnh sản phẩm có fallback sạch.
+ * Hiển thị ảnh đại diện người dùng / logo công ty / ảnh con dấu có fallback sạch & click xem Lightbox toàn màn hình.
  */
 export function VinaAvatar({
   src = '',
@@ -75,29 +317,85 @@ export function VinaAvatar({
   shape = 'circle', // 'circle' | 'rounded' | 'square'
   bg = '#00703c',
   className = '',
+  previewable = true,
+  previewTitle = '',
+  previewSubtitle = '',
+  fileName = '',
+  onClick = null,
 }) {
   const { t } = useVinaI18n();
   const [broken, setBroken] = useState(false);
+  const [lightboxOpen, setLightboxOpen] = useState(false);
   const initial = String(name || 'V').trim().slice(0, 2).toUpperCase();
   const radius = shape === 'circle' ? '50%' : shape === 'rounded' ? '10px' : '4px';
 
+  useEffect(() => { setBroken(false); }, [src]);
+
   if (src && !broken) {
+    const canZoom = previewable !== false;
+    const handleTrigger = (e) => {
+      if (onClick) {
+        onClick(e);
+        return;
+      }
+      if (!canZoom) return;
+      e.stopPropagation();
+      setLightboxOpen(true);
+    };
+
     return (
-      <img
-        src={src}
-        alt={name || t('img.alt', 'Ảnh')}
-        className={`vc-media-avatar ${className}`}
-        style={{
-          width: size,
-          height: size,
-          borderRadius: radius,
-          objectFit: 'cover',
-          border: '1px solid #e2e8f0',
-          background: '#f8fafc',
-          flexShrink: 0,
-        }}
-        onError={() => setBroken(true)}
-      />
+      <>
+        <span
+          className={`vc-media-avatar-wrap${canZoom ? ' is-previewable' : ''} ${className}`}
+          role={canZoom ? 'button' : undefined}
+          tabIndex={canZoom ? 0 : undefined}
+          title={canZoom ? `Bấm để xem ảnh phóng to${name ? ` — ${name}` : ''}` : name}
+          aria-label={canZoom ? `Xem ảnh ${name || ''}` : undefined}
+          onClick={handleTrigger}
+          onKeyDown={canZoom ? (e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              handleTrigger(e);
+            }
+          } : undefined}
+          style={{
+            width: size,
+            height: size,
+            borderRadius: radius,
+          }}
+        >
+          <img
+            src={src}
+            alt={name || t('img.alt', 'Ảnh')}
+            className="vc-media-avatar"
+            style={{
+              width: '100%',
+              height: '100%',
+              borderRadius: radius,
+              objectFit: 'cover',
+              border: '1px solid #e2e8f0',
+              background: '#f8fafc',
+              display: 'block',
+            }}
+            onError={() => setBroken(true)}
+          />
+          {canZoom && (
+            <span className="vc-media-avatar-zoom-badge" aria-hidden="true">
+              <ZoomInIcon size={Math.max(11, Math.min(16, Math.round(size * 0.28)))} />
+            </span>
+          )}
+        </span>
+        {canZoom && (
+          <VinaImageLightbox
+            open={lightboxOpen}
+            src={src}
+            title={previewTitle || name || 'Xem ảnh chi tiết'}
+            subtitle={previewSubtitle}
+            fileName={fileName || previewTitle || name}
+            onClose={() => setLightboxOpen(false)}
+          />
+        )}
+      </>
     );
   }
   return (
@@ -125,10 +423,8 @@ export function VinaAvatar({
 }
 
 /**
- * Bộ tải ảnh chuẩn VinaCore (Avatar User, Logo Công ty, Ảnh Sản phẩm/Xe/Phụ tùng).
- * Hỗ trợ:
- *  - Nếu truyền `uploadEndpoint` (VD: '/api/v1/media/upload'): tự POST `{ ownerType, ownerId, fileName, dataUrl }` và trả về `url` từ DB.
- *  - Nếu không truyền `uploadEndpoint`: trả trực tiếp `dataUrl` đã nén nhẹ qua `onChange(dataUrl)`.
+ * Bộ tải ảnh chuẩn VinaCore (Avatar User, Logo Công ty, Con dấu / Chữ ký số, Ảnh Sản phẩm).
+ * Hỗ trợ xem ảnh phóng to trực tiếp qua VinaImageLightbox.
  */
 export function VinaImageUploader({
   value = '',
@@ -147,6 +443,7 @@ export function VinaImageUploader({
   removable = true,
   disabled = false,
   useEdgeR2 = false,
+  previewSubtitle = '',
 }) {
   const { t } = useVinaI18n();
   const label = labelProp === undefined ? t('img.label', 'Ảnh hiển thị') : labelProp;
@@ -156,6 +453,7 @@ export function VinaImageUploader({
   const inputRef = useRef(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
+  const [lightboxOpen, setLightboxOpen] = useState(false);
 
   const handleFile = async (file) => {
     if (!file) return;
@@ -259,7 +557,16 @@ export function VinaImageUploader({
     <div className="vc-img-uploader">
       {label && <div className="vc-img-uploader-label">{label}</div>}
       <div className="vc-img-uploader-row">
-        <VinaAvatar src={value} name={label} size={size} shape={shape} bg="#0e223d" />
+        <VinaAvatar
+          src={value}
+          name={label}
+          size={size}
+          shape={shape}
+          bg="#00703c"
+          previewable={true}
+          previewTitle={label}
+          previewSubtitle={previewSubtitle}
+        />
         <div className="vc-img-uploader-actions">
           <input
             ref={inputRef}
@@ -278,6 +585,16 @@ export function VinaImageUploader({
             {busy ? <LoaderIcon /> : <ImagePlusIcon />}{' '}
             {busy ? t('img.processing', 'Đang xử lý...') : (value ? t('img.change', 'Đổi ảnh') : t('img.upload', 'Tải ảnh lên'))}
           </button>
+          {value && (
+            <button
+              type="button"
+              className="vc-btn"
+              style={{ color: '#00703c', borderColor: '#a7f3d0', background: '#ecfdf5' }}
+              onClick={() => setLightboxOpen(true)}
+            >
+              <ZoomInIcon size={14} /> Xem ảnh
+            </button>
+          )}
           {value && removable && !disabled && (
             <button
               type="button"
@@ -293,6 +610,14 @@ export function VinaImageUploader({
           {err && <div className="vc-img-uploader-err">{err}</div>}
         </div>
       </div>
+      <VinaImageLightbox
+        open={lightboxOpen}
+        src={value}
+        title={label || 'Xem ảnh chi tiết'}
+        subtitle={previewSubtitle}
+        fileName={label}
+        onClose={() => setLightboxOpen(false)}
+      />
     </div>
   );
 }

@@ -71,7 +71,7 @@ export function ReportsBi() {
                 <g key={st.stepOrder}>
                   <text x="4" y={y + 16} fontSize="12" fill="#334155" fontWeight="600">{st.label} ({st.signedCount}/{st.totalSteps})</text>
                   <rect x="135" y={y + 3} width="230" height="18" rx="6" fill="#f1f5f9" />
-                  <rect x="135" y={y + 3} width={w} height="18" rx="6" fill="#0f766e" />
+                  <rect x="135" y={y + 3} width={w} height="18" rx="6" fill="#00703c" />
                   <text x="374" y={y + 16} fontSize="12" fill="#0f172a" fontWeight="700">{fmtNum(st.avgWaitHours)} giờ</text>
                 </g>
               )

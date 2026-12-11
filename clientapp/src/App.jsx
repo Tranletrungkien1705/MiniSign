@@ -181,6 +181,12 @@ function Layout({ orgState, reloadOrgs }) {
   }) || activeMod.subs[0], [activeMod, loc.pathname, loc.search])
 
   useEffect(() => {
+    if (activeSub?.group) {
+      setOpenGroups(prev => (prev[activeSub.group] ? prev : { ...prev, [activeSub.group]: true }))
+    }
+  }, [activeSub?.group])
+
+  useEffect(() => {
     if (!isPublicRoute && session.checked && !session.authenticated && !ssoError) {
       const base = session?.ssoLoginUrl || '/api/auth/sso/login'
       window.location.assign(`${base}?returnTo=${encodeURIComponent(window.location.pathname + window.location.search)}`)

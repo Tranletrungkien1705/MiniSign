@@ -2,8 +2,9 @@ import React, { useEffect, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { api, fmtDate, fmtDateTime } from '../api'
 import { Badge, Field, Flash, Icon, Pager, QrImg } from '../components/Ui'
+import { SignaturePad } from '../components/SignaturePad'
 import { SignLogDrawer } from './DashboardEnvelopes'
-import { useVinaPageExport } from '../vinacore-ui/index.js'
+import { VinaImageLightbox, useVinaPageExport } from '../vinacore-ui/index.js'
 
 async function sha256FileHex(file) {
   const buf = await file.arrayBuffer()
@@ -21,6 +22,7 @@ export function Verify() {
   const [rsaForm, setRsaForm] = useState({ serial: '', content: '', signature: '' })
   const [res, setRes] = useState(null)
   const [err, setErr] = useState('')
+  const [certSealLightbox, setCertSealLightbox] = useState(null)
 
   const runPublicVerify = async (overrideQuery) => {
     setErr('')
@@ -184,15 +186,40 @@ export function Verify() {
 
           {res.certificate && (
             <>
-              <div className="section-h" style={{ marginTop: 0 }}>Thông tin Chứng thư số (CA)</div>
-              <div className="dl">
-                <div className="dl-item"><span className="k">Chủ thể (CN)</span><span className="v">{res.certificate.subject}</span></div>
-                <div className="dl-item"><span className="k">Nhà cung cấp CA</span><span className="v">{res.certificate.providerName}</span></div>
-                <div className="dl-item"><span className="k">Serial</span><span className="v mono">{res.certificate.serial}</span></div>
-                <div className="dl-item"><span className="k">Trạng thái CTS</span><span className="v"><Badge text={res.certificate.statusText} css={res.certificate.statusCss} /></span></div>
-                <div className="dl-item"><span className="k">Hiệu lực</span><span className="v tnum">{fmtDate(res.certificate.notBefore)} – {fmtDate(res.certificate.notAfter)}</span></div>
-                {res.signedAt && <div className="dl-item"><span className="k">Thời điểm ký</span><span className="v tnum">{fmtDateTime(res.signedAt)}</span></div>}
+              <div className="section-h" style={{ marginTop: 0 }}>Thông tin Chứng thư số (CA) &amp; Mẫu Con dấu</div>
+              <div className="row" style={{ alignItems: 'stretch', gap: 14, marginBottom: 14 }}>
+                <div className="dl" style={{ flex: 1, marginBottom: 0 }}>
+                  <div className="dl-item"><span className="k">Chủ thể (CN)</span><span className="v">{res.certificate.subject}</span></div>
+                  <div className="dl-item"><span className="k">Nhà cung cấp CA</span><span className="v">{res.certificate.providerName}</span></div>
+                  <div className="dl-item"><span className="k">Serial</span><span className="v mono">{res.certificate.serial}</span></div>
+                  <div className="dl-item"><span className="k">Trạng thái CTS</span><span className="v"><Badge text={res.certificate.statusText} css={res.certificate.statusCss} /></span></div>
+                  <div className="dl-item"><span className="k">Hiệu lực</span><span className="v tnum">{fmtDate(res.certificate.notBefore)} – {fmtDate(res.certificate.notAfter)}</span></div>
+                  {res.signedAt && <div className="dl-item"><span className="k">Thời điểm ký</span><span className="v tnum">{fmtDateTime(res.signedAt)}</span></div>}
+                </div>
+                {res.certificate.sealPreviewUrl && (
+                  <button
+                    type="button"
+                    className="cert-seal-thumb-btn"
+                    style={{ width: 220, height: 'auto', minHeight: 100, padding: 6 }}
+                    title="Bấm để xem ảnh con dấu chứng thư phóng to"
+                    onClick={() => setCertSealLightbox({
+                      src: res.certificate.sealPreviewUrl,
+                      title: res.certificate.subject,
+                      subtitle: `${res.certificate.providerName} · Serial: ${res.certificate.serial} · ${res.certificate.statusText}`
+                    })}
+                  >
+                    <img src={res.certificate.sealPreviewUrl} alt={`Con dấu ${res.certificate.subject}`} className="cert-seal-thumb-img" />
+                    <span className="cert-seal-thumb-zoom"><Icon name="zoom-in" size={16} /></span>
+                  </button>
+                )}
               </div>
+              <VinaImageLightbox
+                open={!!certSealLightbox}
+                src={certSealLightbox?.src || ''}
+                title={certSealLightbox?.title || 'Ảnh chứng thư số'}
+                subtitle={certSealLightbox?.subtitle || ''}
+                onClose={() => setCertSealLightbox(null)}
+              />
             </>
           )}
 
@@ -256,21 +283,53 @@ export function Sign() {
   const nav = useNavigate()
   const [sp] = useSearchParams()
   const [certs, setCerts] = useState([])
-  const [f, setF] = useState({ certId: sp.get('certId') || '', docName: 'hopdong_dichvu.pdf', content: '' })
+  const [f, setF] = useState({ certId: sp.get('certId') || '', docName: 'hopdong_dichvu.pdf', content: 'Hợp đồng cung ứng dịch vụ ký số & xác thực điện tử MiniSign năm 2026.' })
+  const [drawnSig, setDrawnSig] = useState('')
+  const [savingToCert, setSavingToCert] = useState(false)
+  const [flashMsg, setFlashMsg] = useState(null)
+  const [lightbox, setLightbox] = useState(null)
   const [res, setRes] = useState(null)
   const [err, setErr] = useState(null)
 
-  useEffect(() => {
-    api.certs().then(r => {
-      const usable = r.data.filter(c => c.usable)
+  const loadCerts = async () => {
+    try {
+      const r = await api.certs()
+      const usable = (r.data || []).filter(c => c.usable)
       setCerts(usable)
-      if (!f.certId && usable[0]) setF(s => ({ ...s, certId: usable[0].id }))
-    })
-  }, [])
+      setF(s => (!s.certId && usable[0] ? { ...s, certId: String(usable[0].id) } : s))
+    } catch (e) { setErr(e.message) }
+  }
+
+  useEffect(() => { loadCerts() }, [])
+
+  const activeCert = certs.find(c => String(c.id) === String(f.certId)) || certs[0] || null
 
   const doSign = async () => {
-    try { const r = await api.sign({ certId: Number(f.certId), docName: f.docName, content: f.content }); setRes(r.data); setErr(null) }
-    catch (e) { setErr(e.message); setRes(null) }
+    try {
+      const r = await api.sign({ certId: Number(f.certId), docName: f.docName, content: f.content })
+      setRes({ ...r.data, drawnSignature: drawnSig || activeCert?.sealPreviewUrl || '', certSubject: activeCert?.subject || '' })
+      setErr(null)
+    } catch (e) { setErr(e.message); setRes(null) }
+  }
+
+  const saveDrawnToCert = async () => {
+    if (!activeCert || !drawnSig) return
+    setSavingToCert(true)
+    setFlashMsg(null)
+    try {
+      await api.updateCert(activeCert.id, {
+        subject: activeCert.subject,
+        providerName: activeCert.providerName,
+        taxCode: activeCert.taxCode,
+        sealImageUrl: drawnSig
+      })
+      setFlashMsg({ ok: true, text: `Đã lưu mẫu chữ ký tay mực đen vào chứng thư "${activeCert.subject}".` })
+      await loadCerts()
+    } catch (e) {
+      setFlashMsg({ ok: false, text: e.message })
+    } finally {
+      setSavingToCert(false)
+    }
   }
 
   const exportSignScreen = (type) => {
@@ -294,40 +353,150 @@ export function Sign() {
     onExportPdf: () => exportSignScreen('pdf')
   }, [res, certs, f.docName])
 
+  const stampPreviewSrc = drawnSig || activeCert?.sealPreviewUrl || ''
+
   return (
     <>
-      <div className="card">
-        <div className="card-header"><h1 className="card-title">Ký tài liệu trực tiếp (SHA256withRSA)</h1></div>
-        <div className="form-grid" style={{ marginBottom: 12 }}>
-          <Field label="Chứng thư ký">
-            <select value={f.certId} onChange={e => setF({ ...f, certId: e.target.value })}>
-              {certs.map(c => <option key={c.id} value={c.id}>{c.subject} ({c.serial})</option>)}
-            </select>
+      <Flash msg={flashMsg} />
+      <div className="sign-studio-grid">
+        <div className="card" style={{ marginBottom: 0 }}>
+          <div className="card-header">
+            <div>
+              <h1 className="card-title">Ký tài liệu trực tiếp (SHA256withRSA)</h1>
+              <div className="muted">Chọn chứng thư số CA &amp; vẽ chữ ký tay trực tuyến trên bảng trắng mực đen</div>
+            </div>
+          </div>
+          <div className="form-grid" style={{ marginBottom: 12 }}>
+            <Field label="Chứng thư ký *">
+              <select value={f.certId} onChange={e => setF({ ...f, certId: e.target.value })}>
+                {certs.map(c => <option key={c.id} value={c.id}>{c.subject} ({c.serial})</option>)}
+              </select>
+            </Field>
+            <Field label="Tên tài liệu *">
+              <input value={f.docName} onChange={e => setF({ ...f, docName: e.target.value })} />
+            </Field>
+          </div>
+          <Field label="Nội dung tài liệu cần ký *">
+            <textarea rows={5} value={f.content} onChange={e => setF({ ...f, content: e.target.value })} placeholder="Dán nội dung XML, JSON hoặc văn bản cần ký số…" />
           </Field>
-          <Field label="Tên tài liệu">
-            <input value={f.docName} onChange={e => setF({ ...f, docName: e.target.value })} />
-          </Field>
+
+          <div className="row" style={{ marginTop: 14, justifyContent: 'space-between' }}>
+            <div className="row" style={{ gap: 8 }}>
+              <button type="button" className="btn sm" onClick={doSign} disabled={!f.certId}><Icon name="pen" size={14} /> Ký số ngay</button>
+              <button type="button" className="btn ghost sm" onClick={() => nav('/verify')}><Icon name="shield" size={14} /> Mở Cổng xác thực</button>
+            </div>
+            {drawnSig && activeCert && (
+              <button type="button" className="btn ghost sm" disabled={savingToCert} onClick={saveDrawnToCert}>
+                <Icon name="check" size={14} /> {savingToCert ? 'Đang lưu...' : 'Lưu chữ ký tay vào CTS'}
+              </button>
+            )}
+          </div>
         </div>
-        <Field label="Nội dung tài liệu cần ký *">
-          <textarea rows={5} value={f.content} onChange={e => setF({ ...f, content: e.target.value })} placeholder="Dán nội dung XML, JSON hoặc văn bản cần ký số…" />
-        </Field>
-        <div className="row" style={{ marginTop: 12 }}>
-          <button type="button" className="btn sm" onClick={doSign} disabled={!f.certId}><Icon name="pen" size={14} /> Ký số ngay</button>
-          <button type="button" className="btn ghost sm" onClick={() => nav('/verify')}><Icon name="shield" size={14} /> Mở Cổng xác thực</button>
+
+        <div className="card" style={{ marginBottom: 0 }}>
+          <div className="card-header">
+            <div>
+              <h2 className="card-title">Bảng trắng ký tay trực tuyến (Chữ đen)</h2>
+              <div className="muted">Viết chữ ký bằng chuột hoặc chạm màn hình — hiển thị nét đen trên nền trắng tinh</div>
+            </div>
+            <span className="badge primary">PNG nét đen</span>
+          </div>
+
+          <SignaturePad
+            height={196}
+            value={drawnSig}
+            onChange={setDrawnSig}
+            signerLabel={activeCert?.subject || 'Người ký MiniSign'}
+            title="Bảng trắng vẽ chữ ký tay"
+            subtitle="Mực đen (#0f172a) được chọn sẵn · Hỗ trợ chuột, trackpad & cảm ứng di động"
+          />
+
+          {activeCert && (
+            <div className="sig-stamp-preview-card">
+              <div className="row" style={{ justifyContent: 'space-between', marginBottom: 8 }}>
+                <span style={{ fontSize: 12, fontWeight: 700, color: 'var(--brand)' }}>
+                  Xem trước con dấu &amp; chữ ký hiển thị trên văn bản
+                </span>
+                {stampPreviewSrc && (
+                  <button
+                    type="button"
+                    className="btn ghost xs"
+                    onClick={() => setLightbox({
+                      src: stampPreviewSrc,
+                      title: drawnSig ? `Chữ ký tay — ${activeCert.subject}` : activeCert.subject,
+                      subtitle: `Serial: ${activeCert.serial} · ${activeCert.providerName}`
+                    })}
+                  >
+                    <Icon name="zoom-in" size={12} /> Xem phóng to
+                  </button>
+                )}
+              </div>
+              <div className="sig-stamp-preview-inner">
+                <button
+                  type="button"
+                  className="sig-stamp-visual-btn"
+                  onClick={() => stampPreviewSrc && setLightbox({
+                    src: stampPreviewSrc,
+                    title: drawnSig ? `Chữ ký tay — ${activeCert.subject}` : activeCert.subject,
+                    subtitle: `Serial: ${activeCert.serial} · ${activeCert.providerName}`
+                  })}
+                  title="Bấm để xem ảnh chữ ký phóng to"
+                >
+                  {drawnSig ? (
+                    <img src={drawnSig} alt="Chữ ký tay đã vẽ" className="sig-stamp-drawn-img" />
+                  ) : (
+                    <img src={activeCert.sealPreviewUrl || `/api/v1/certs/${activeCert.id}/seal.svg`} alt="Mẫu con dấu chứng thư" className="sig-stamp-drawn-img" />
+                  )}
+                </button>
+                <div className="sig-stamp-meta">
+                  <div className="sig-stamp-meta-badge">✓ Ký số điện tử hợp lệ</div>
+                  <div style={{ fontWeight: 700, fontSize: 12.5, color: 'var(--text)' }}>{activeCert.subject}</div>
+                  <div className="mono muted" style={{ fontSize: 11 }}>Serial: {activeCert.serial}</div>
+                  <div className="muted" style={{ fontSize: 11 }}>CA: {activeCert.providerName} · {fmtDateTime(new Date().toISOString())}</div>
+                </div>
+              </div>
+            </div>
+          )}
         </div>
       </div>
 
-      {err && <Flash msg={{ ok: false, text: err }} />}
+      {err && <div style={{ marginTop: 14 }}><Flash msg={{ ok: false, text: err }} /></div>}
       {res && (
-        <div className="card" style={{ borderLeft: '4px solid var(--ok)' }}>
+        <div className="card" style={{ marginTop: 16, borderLeft: '4px solid var(--ok)' }}>
           <div className="card-header"><h2 className="card-title" style={{ color: 'var(--ok)' }}>Đã ký số thành công</h2><Badge text={res.algo} css="success" /></div>
-          <div className="dl">
-            <div className="dl-item"><span className="k">Serial CTS</span><span className="v mono">{res.serial}</span></div>
-            <div className="dl-item"><span className="k">SHA-256</span><span className="v mono" style={{ fontSize: 12 }}>{res.hash}</span></div>
-            <div className="dl-item" style={{ gridColumn: '1 / -1' }}><span className="k">Chữ ký số (Base64)</span><span className="v mono" style={{ fontSize: 11.5 }}>{res.signature}</span></div>
+          <div className="row" style={{ alignItems: 'stretch', gap: 14 }}>
+            <div className="dl" style={{ flex: 1, marginBottom: 0 }}>
+              <div className="dl-item"><span className="k">Serial CTS</span><span className="v mono">{res.serial}</span></div>
+              <div className="dl-item"><span className="k">SHA-256</span><span className="v mono" style={{ fontSize: 12 }}>{res.hash}</span></div>
+              <div className="dl-item" style={{ gridColumn: '1 / -1' }}><span className="k">Chữ ký số (Base64)</span><span className="v mono" style={{ fontSize: 11.5 }}>{res.signature}</span></div>
+            </div>
+            {res.drawnSignature && (
+              <button
+                type="button"
+                className="cert-seal-thumb-btn"
+                style={{ width: 220, height: 'auto', minHeight: 110, padding: 8 }}
+                onClick={() => setLightbox({
+                  src: res.drawnSignature,
+                  title: `Chữ ký văn bản ${f.docName}`,
+                  subtitle: `Ký bởi ${res.certSubject || res.serial} · ${res.algo || 'SHA256withRSA'}`
+                })}
+                title="Bấm để xem ảnh chữ ký đã đóng"
+              >
+                <img src={res.drawnSignature} alt="Chữ ký đã đóng" className="cert-seal-thumb-img" />
+                <span className="cert-seal-thumb-zoom"><Icon name="zoom-in" size={16} /></span>
+              </button>
+            )}
           </div>
         </div>
       )}
+
+      <VinaImageLightbox
+        open={!!lightbox}
+        src={lightbox?.src || ''}
+        title={lightbox?.title || 'Xem ảnh chữ ký'}
+        subtitle={lightbox?.subtitle || ''}
+        onClose={() => setLightbox(null)}
+      />
     </>
   )
 }

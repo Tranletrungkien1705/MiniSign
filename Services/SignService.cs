@@ -19,8 +19,8 @@ public interface ISignService
     Task<Certificate?> GetCertAsync(int id);
     Task<Certificate?> GetBySerialAsync(string serial);
     Task<(bool ok, string msg, int id)> CreateCertAsync(string subject, int years);
-    Task<(bool ok, string msg, int id)> CreateCertAsync(string subject, int years, string? providerName, string? taxCode, int keySize);
-    Task<(bool ok, string msg)> UpdateCertAsync(int id, string subject, string? providerName, string? taxCode, DateTime? notAfter);
+    Task<(bool ok, string msg, int id)> CreateCertAsync(string subject, int years, string? providerName, string? taxCode, int keySize, string? sealImageUrl = null);
+    Task<(bool ok, string msg)> UpdateCertAsync(int id, string subject, string? providerName, string? taxCode, DateTime? notAfter, string? sealImageUrl = null, bool updateSealImage = false);
     Task<(bool ok, string msg)> DeleteCertAsync(int id);
     Task<(bool ok, string msg)> RevokeAsync(int id);
     Task<(bool ok, string msg)> RevokeAsync(int id, string? reasonCode, string? note);
@@ -85,9 +85,9 @@ public class SignService(AppDbContext db) : ISignService
         db.Certificates.IgnoreQueryFilters().FirstOrDefaultAsync(c => c.Serial == serial);
 
     public Task<(bool ok, string msg, int id)> CreateCertAsync(string subject, int years)
-        => CreateCertAsync(subject, years, "Internal PKI", null, 2048);
+        => CreateCertAsync(subject, years, "Internal PKI", null, 2048, null);
 
-    public async Task<(bool ok, string msg, int id)> CreateCertAsync(string subject, int years, string? providerName, string? taxCode, int keySize)
+    public async Task<(bool ok, string msg, int id)> CreateCertAsync(string subject, int years, string? providerName, string? taxCode, int keySize, string? sealImageUrl = null)
     {
         if (string.IsNullOrWhiteSpace(subject)) return (false, "Cần tên chủ thể (CN).", 0);
         var ks = keySize is 2048 or 3072 or 4096 ? keySize : 2048;
@@ -105,14 +105,15 @@ public class SignService(AppDbContext db) : ISignService
             PrivateKeyPem = rsa.ExportPkcs8PrivateKeyPem(),
             Algorithm = "SHA256withRSA",
             NotBefore = DateTime.UtcNow.Date,
-            NotAfter = DateTime.UtcNow.Date.AddYears(years <= 0 ? 3 : years)
+            NotAfter = DateTime.UtcNow.Date.AddYears(years <= 0 ? 3 : years),
+            SealImageUrl = string.IsNullOrWhiteSpace(sealImageUrl) ? null : sealImageUrl.Trim()
         };
         db.Certificates.Add(cert);
         await db.SaveChangesAsync();
         return (true, $"Đã tạo chứng thư số (RSA {ks}).", cert.Id);
     }
 
-    public async Task<(bool ok, string msg)> UpdateCertAsync(int id, string subject, string? providerName, string? taxCode, DateTime? notAfter)
+    public async Task<(bool ok, string msg)> UpdateCertAsync(int id, string subject, string? providerName, string? taxCode, DateTime? notAfter, string? sealImageUrl = null, bool updateSealImage = false)
     {
         var c = await db.Certificates.FirstOrDefaultAsync(x => x.Id == id);
         if (c == null) return (false, "Không tìm thấy chứng thư số.");
@@ -121,6 +122,7 @@ public class SignService(AppDbContext db) : ISignService
         if (!string.IsNullOrWhiteSpace(providerName)) c.ProviderName = providerName.Trim();
         c.TaxCode = taxCode?.Trim();
         if (notAfter.HasValue && notAfter.Value > c.NotBefore) c.NotAfter = notAfter.Value;
+        if (updateSealImage) c.SealImageUrl = string.IsNullOrWhiteSpace(sealImageUrl) ? null : sealImageUrl.Trim();
         await db.SaveChangesAsync();
         return (true, "Đã cập nhật chứng thư số.");
     }
@@ -526,7 +528,10 @@ public class SignService(AppDbContext db) : ISignService
         c.Id, c.Subject, c.Serial, c.ProviderName, c.TaxCode, c.KeySize, c.Algorithm, c.ThumbprintSha256,
         c.NotBefore, c.NotAfter, c.DaysUntilExpiry,
         status = (int)c.Status, statusText = Ui.Cert(c).text, statusCss = Ui.Cert(c).css,
-        usable = c.IsUsable, c.RevokedAt, c.RevocationReasonCode, c.RevocationNote
+        usable = c.IsUsable, c.RevokedAt, c.RevocationReasonCode, c.RevocationNote,
+        sealImageUrl = c.SealImageUrl,
+        sealPreviewUrl = !string.IsNullOrWhiteSpace(c.SealImageUrl) ? c.SealImageUrl : $"/api/v1/certs/{c.Id}/seal.svg",
+        hasCustomSeal = !string.IsNullOrWhiteSpace(c.SealImageUrl)
     };
 
     public async Task<List<SignEnvelope>> EnvelopesAsync()

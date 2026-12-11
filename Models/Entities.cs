@@ -44,6 +44,7 @@ public class Certificate : IOrgOwned
     public DateTime? RevokedAt { get; set; }
     public string? RevocationReasonCode { get; set; }
     public string? RevocationNote { get; set; }
+    public string? SealImageUrl { get; set; }
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 
     public bool IsUsable => Status == CertStatus.Active && DateTime.UtcNow.Date >= NotBefore.Date && DateTime.UtcNow.Date <= NotAfter.Date;

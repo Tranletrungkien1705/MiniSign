@@ -654,6 +654,7 @@ public static class Seeder
             "ALTER TABLE \"Certificates\" ADD COLUMN \"RevokedAt\" TEXT NULL",
             "ALTER TABLE \"Certificates\" ADD COLUMN \"RevocationReasonCode\" TEXT NULL",
             "ALTER TABLE \"Certificates\" ADD COLUMN \"RevocationNote\" TEXT NULL",
+            "ALTER TABLE \"Certificates\" ADD COLUMN \"SealImageUrl\" TEXT NULL",
 
             "ALTER TABLE \"SignLogs\" ADD COLUMN \"EnvelopeId\" INTEGER NULL",
             "ALTER TABLE \"SignLogs\" ADD COLUMN \"EnvelopeCode\" TEXT NULL",
@@ -740,6 +741,7 @@ public static class Seeder
             "ALTER TABLE minisign.\"Certificates\" ADD COLUMN IF NOT EXISTS \"RevokedAt\" timestamp NULL",
             "ALTER TABLE minisign.\"Certificates\" ADD COLUMN IF NOT EXISTS \"RevocationReasonCode\" text NULL",
             "ALTER TABLE minisign.\"Certificates\" ADD COLUMN IF NOT EXISTS \"RevocationNote\" text NULL",
+            "ALTER TABLE minisign.\"Certificates\" ADD COLUMN IF NOT EXISTS \"SealImageUrl\" text NULL",
 
             "ALTER TABLE minisign.\"SignLogs\" ADD COLUMN IF NOT EXISTS \"EnvelopeId\" integer NULL",
             "ALTER TABLE minisign.\"SignLogs\" ADD COLUMN IF NOT EXISTS \"EnvelopeCode\" text NULL",
