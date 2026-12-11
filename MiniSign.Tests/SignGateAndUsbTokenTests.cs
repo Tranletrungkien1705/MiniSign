@@ -151,4 +151,70 @@ public class SignGateAndUsbTokenTests
             Assert.Equal("%PDF-", Encoding.ASCII.GetString(usbPdf.FileContents, 0, 5));
         }
     }
+
+    [Fact]
+    public async Task NewGapClosureEndpoints_UsbBridgeSpec_PrepareDigest_Channels_VerifyBatch_TsaTimestamp_And_NetworkProvision_Work()
+    {
+        var (db, sgCtrl, usbCtrl, _, conn) = await NewContextAsync();
+        using (conn)
+        {
+            // 1. GET /api/v1/usb-token/bridge-spec
+            var specRes = Assert.IsType<OkObjectResult>(await usbCtrl.BridgeSpec(CancellationToken.None));
+            var specJson = JsonSerializer.Serialize(specRes.Value);
+            Assert.Contains("http://127.0.0.1:18443/pkcs11/sign", specJson);
+            Assert.Contains("SHA-256", specJson);
+
+            // 2. POST /api/v1/usb-token/prepare-digest -> returns digestBase64 + session
+            var content = "<HopDong>MiniSign USB Token Digest Test</HopDong>";
+            var prepRes = Assert.IsType<OkObjectResult>(await usbCtrl.PrepareDigest(
+                new UsbPrepareHashDto(null, "vnptca202601aabbcc01", "HD_DIGEST.xml", content, "XML", "HTTP", "http://127.0.0.1:18443/pkcs11/sign"),
+                CancellationToken.None));
+            using var prepDoc = JsonDocument.Parse(JsonSerializer.Serialize(prepRes.Value));
+            var digestB64 = prepDoc.RootElement.GetProperty("digestBase64").GetString()!;
+            Assert.Equal(32, Convert.FromBase64String(digestB64).Length);
+            var sessionCode = prepDoc.RootElement.GetProperty("session").GetProperty("SessionCode").GetString()!;
+
+            // 3. Finalize via Server HSM fallback
+            var finRes = Assert.IsType<OkObjectResult>(await usbCtrl.FinalizeSignature(
+                new UsbFinalizeSignatureDto(sessionCode, null, UseServerFallback: true), CancellationToken.None));
+            Assert.Contains("SERVER_FALLBACK", JsonSerializer.Serialize(finRes.Value));
+
+            // 4. GET /api/v1/signgate/channels
+            var chRes = Assert.IsType<OkObjectResult>(await sgCtrl.ListChannels(CancellationToken.None));
+            var chJson = JsonSerializer.Serialize(chRes.Value);
+            Assert.Contains("TVAN", chJson);
+            Assert.Contains("USB_PKCS11", chJson);
+
+            // 5. POST /api/v1/signgate/verify-batch
+            var cert = await db.Certificates.FirstAsync(c => c.Serial == "vnptca202601aabbcc01");
+            var hashHex = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(content))).ToLowerInvariant();
+            using var rsa = RSA.Create();
+            rsa.ImportFromPem(cert.PrivateKeyPem);
+            var sigB64 = Convert.ToBase64String(rsa.SignHash(Convert.FromHexString(hashHex), HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1));
+
+            var batchRes = Assert.IsType<OkObjectResult>(await sgCtrl.VerifyBatch(new SignGateVerifyBatchRequestDto([
+                new SignGateVerifyBatchItemDto("vnptca202601aabbcc01", content, null, sigB64, null),
+                new SignGateVerifyBatchItemDto("bkavca2026079988776607", null, null, null, null)
+            ]), CancellationToken.None));
+            using var batchDoc = JsonDocument.Parse(JsonSerializer.Serialize(batchRes.Value));
+            Assert.Equal(2, batchDoc.RootElement.GetProperty("total").GetInt32());
+            Assert.Equal(1, batchDoc.RootElement.GetProperty("validCount").GetInt32());
+            Assert.Equal(1, batchDoc.RootElement.GetProperty("invalidCount").GetInt32());
+
+            // 6. GET & POST /api/v1/signgate/tsa-timestamp
+            var tsaCreate = Assert.IsType<OkObjectResult>(await sgCtrl.IssueTsaTimestamp(
+                new SignGateTsaRequestDto(hashHex, "VinaCore TSA RFC-3161", "REQ-TSA-01"), CancellationToken.None));
+            Assert.Contains("TSA-", JsonSerializer.Serialize(tsaCreate.Value));
+            Assert.IsType<OkObjectResult>(await sgCtrl.ListTsaTimestampLog(null, 1, 15, CancellationToken.None));
+
+            // 7. POST /api/v1/network-gen/provision & GET /api/v1/network-gen/provisions
+            var provRes = Assert.IsType<OkObjectResult>(await sgCtrl.ProvisionTenantNetwork(
+                new NetworkGenProvisionDto("NET-PROV-01", "Công ty CP Hạ tầng Ký số Việt", "0107778899", "Lê Văn Ký", "Hà Nội", "https://example.local/cb", "VinaCA HSM", "HSM-SLOT-07", "RemoteHSM"),
+                CancellationToken.None));
+            var provJson = JsonSerializer.Serialize(provRes.Value);
+            Assert.Contains("NET-PROV-01", provJson);
+            Assert.Contains("SGV-NET-PROV-01", provJson);
+            Assert.IsType<OkObjectResult>(await sgCtrl.ListNetworkProvisions(CancellationToken.None));
+        }
+    }
 }

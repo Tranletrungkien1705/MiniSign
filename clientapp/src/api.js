@@ -144,6 +144,12 @@ export const api = {
 
   // SignGate Gateway APIs
   signgateOverview: () => req('/signgate/overview'),
+  signgateChannels: () => req('/signgate/channels'),
+  signgateVerifyBatch: (b) => req('/signgate/verify-batch', { method: 'POST', body: b }),
+  signgateTsaTimestampList: (p) => req(`/signgate/tsa-timestamp${qs(p)}`),
+  signgateTsaTimestampCreate: (b) => req('/signgate/tsa-timestamp', { method: 'POST', body: b }),
+  networkGenProvisions: () => req('/network-gen/provisions'),
+  networkGenProvision: (b) => req('/network-gen/provision', { method: 'POST', body: b }),
   signgateVaults: (p) => req(`/signgate/vaults${qs(p)}`),
   upsertSigngateVault: (b) => req('/signgate/vaults', { method: 'POST', body: b }),
   deleteSigngateVault: (id) => req(`/signgate/vaults/${id}`, { method: 'DELETE' }),
@@ -161,9 +167,11 @@ export const api = {
   dispatchSigngateWebhook: (id) => req(`/signgate/webhooks/${id}/dispatch`, { method: 'POST' }),
 
   // USB Token PKCS#11 Bridge Protocol
+  usbBridgeSpec: () => req('/usb-token/bridge-spec'),
   usbCheckApp: (b) => req('/usb-token/check-app', { method: 'POST', body: b || {} }),
   usbReadCert: (b) => req('/usb-token/read-cert', { method: 'POST', body: b || {} }),
   usbPrepareHash: (b) => req('/usb-token/prepare-hash', { method: 'POST', body: b }),
+  usbPrepareDigest: (b) => req('/usb-token/prepare-digest', { method: 'POST', body: b }),
   usbFinalizeSignature: (b) => req('/usb-token/finalize-signature', { method: 'POST', body: b }),
   usbSessions: (p) => req(`/usb-token/sessions${qs(p)}`)
 }

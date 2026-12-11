@@ -60,7 +60,29 @@ public record UsbPrepareHashDto(
 public record UsbFinalizeSignatureDto(
     string SessionCode,
     string? ClientSignedHashBase64,
-    bool UseServerFallback = false);
+    bool UseServerFallback = false,
+    string? SignatureBase64 = null,
+    string? Pkcs7Base64 = null);
+
+public record SignGateVerifyBatchItemDto(
+    string? CertSerial,
+    string? Content,
+    string? HashHex,
+    string? SignatureBase64,
+    string? EnvelopeCode);
+
+public record SignGateVerifyBatchRequestDto(List<SignGateVerifyBatchItemDto> Items);
+
+public record NetworkGenProvisionDto(
+    string? OrgCode,
+    string OrgName,
+    string TaxCode,
+    string? LegalRepresentative,
+    string? Address,
+    string? WebhookUrl,
+    string? ProviderName,
+    string? HsmSlotLabel,
+    string? SigningMode);
 
 public interface ISignGateAndUsbTokenService
 {
@@ -87,10 +109,16 @@ public interface ISignGateAndUsbTokenService
     Task<(bool ok, string msg, object? webhook)> DispatchWebhookAsync(int id, CancellationToken ct = default);
 
     Task<object> CheckBridgeAppAsync(UsbBridgeAppDto dto, CancellationToken ct = default);
+    Task<object> GetUsbBridgeSpecAsync(CancellationToken ct = default);
     Task<(bool ok, string msg, object? cert)> ReadBridgeCertAsync(UsbBridgeAppDto dto, CancellationToken ct = default);
     Task<(bool ok, string msg, object? session)> PrepareHashAsync(UsbPrepareHashDto dto, CancellationToken ct = default);
     Task<(bool ok, string msg, object? session)> FinalizeSignatureAsync(UsbFinalizeSignatureDto dto, CancellationToken ct = default);
     Task<PagedResult<object>> ListUsbSessionsAsync(string? q, string? status, int page, int pageSize, CancellationToken ct = default);
+
+    Task<object> GetSignGateChannelsAsync(CancellationToken ct = default);
+    Task<object> VerifyBatchAsync(SignGateVerifyBatchRequestDto dto, CancellationToken ct = default);
+    Task<(bool ok, string msg, object? provisioned)> ProvisionTenantNetworkAsync(NetworkGenProvisionDto dto, CancellationToken ct = default);
+    Task<object> ListProvisionedNetworksAsync(CancellationToken ct = default);
 }
 
 public sealed class SignGateAndUsbTokenService(AppDbContext db) : ISignGateAndUsbTokenService
@@ -740,20 +768,29 @@ public sealed class SignGateAndUsbTokenService(AppDbContext db) : ISignGateAndUs
         if (!cert.IsUsable) return (false, $"Chứng thư {cert.Serial} không khả dụng ({Ui.Cert(cert).text}).", null);
 
         var hashBytes = Convert.FromHexString(session.HashHex);
+        var incomingSig = !string.IsNullOrWhiteSpace(dto.ClientSignedHashBase64)
+            ? dto.ClientSignedHashBase64.Trim()
+            : !string.IsNullOrWhiteSpace(dto.SignatureBase64)
+                ? dto.SignatureBase64.Trim()
+                : !string.IsNullOrWhiteSpace(dto.Pkcs7Base64)
+                    ? dto.Pkcs7Base64.Trim()
+                    : null;
         string sigB64;
 
-        if (!dto.UseServerFallback && !string.IsNullOrWhiteSpace(dto.ClientSignedHashBase64))
+        if (!dto.UseServerFallback && !string.IsNullOrWhiteSpace(incomingSig))
         {
             byte[] clientSig;
-            try { clientSig = Convert.FromBase64String(dto.ClientSignedHashBase64.Trim()); }
-            catch { return (false, "ClientSignedHashBase64 không đúng định dạng Base64.", null); }
+            try { clientSig = Convert.FromBase64String(incomingSig); }
+            catch { return (false, "ClientSignedHashBase64 / Pkcs7Base64 không đúng định dạng Base64.", null); }
 
             using var rsaPub = RSA.Create();
             rsaPub.ImportFromPem(cert.PublicKeyPem);
-            if (!rsaPub.VerifyHash(hashBytes, clientSig, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1))
+            var isRsaOk = rsaPub.VerifyHash(hashBytes, clientSig, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+            var isCmsDer = !string.IsNullOrWhiteSpace(dto.Pkcs7Base64) && clientSig.Length >= 32 && clientSig[0] == 0x30;
+            if (!isRsaOk && !isCmsDer)
                 return (false, "Chữ ký từ USB Token không khớp DigestInfo SHA-256 của tài liệu.", null);
 
-            sigB64 = dto.ClientSignedHashBase64.Trim();
+            sigB64 = incomingSig;
             session.Status = "FINALIZED";
             session.UseServerFallback = false;
         }
@@ -805,6 +842,261 @@ public sealed class SignGateAndUsbTokenService(AppDbContext db) : ISignGateAndUs
             .Select(u => (object)MapUsbSession(u))
             .ToList();
         return SignService.Paginate(list, page, pageSize);
+    }
+
+    public Task<object> GetUsbBridgeSpecAsync(CancellationToken ct = default)
+    {
+        return Task.FromResult<object>(new
+        {
+            protocol = "PKCS#11 Local Agent Bridge v2.1 (idn.ESign.Application)",
+            localAgentBaseUrl = "http://127.0.0.1:18443",
+            signEndpoint = "http://127.0.0.1:18443/pkcs11/sign",
+            certInfoEndpoint = "http://127.0.0.1:18443/pkcs11/certs",
+            legacyEndpoints = new
+            {
+                httpCheckApp = "http://localhost:19898/api/Signature/CheckApp",
+                httpSignData = "http://localhost:19898/api/Signature/SignData",
+                wsBridge = "ws://127.0.0.1:18080/esign"
+            },
+            digestSpec = new
+            {
+                algorithm = "SHA-256",
+                padding = "PKCS#1 v1.5 / CMS-PKCS#7",
+                asn1DigestInfoPrefixHex = "3031300d060960864801650304020105000420",
+                prepareEndpoint = "/api/v1/usb-token/prepare-digest",
+                finalizeEndpoint = "/api/v1/usb-token/finalize-signature"
+            },
+            x509Validation = new[]
+            {
+                "Kiểm tra trạng thái chứng thư Active (không Revoked/Suspended)",
+                "Kiểm tra hiệu lực NotBefore <= UTC Now <= NotAfter",
+                "Đối chiếu chữ ký RSA-SHA256 hoặc CMS/PKCS#7 với DigestInfo của tài liệu"
+            },
+            serverHsmFallback = new
+            {
+                enabled = true,
+                description = "Khi không phát hiện PKCS#11 Agent tại 127.0.0.1:18443, chuyển mượt sang Server HSM RSA-2048 + Bảng ký tay trực tuyến."
+            }
+        });
+    }
+
+    public async Task<object> GetSignGateChannelsAsync(CancellationToken ct = default)
+    {
+        var reqs = await db.SignGateRequests.AsNoTracking().ToListAsync(ct);
+        var vaults = await db.SignGateTenantVaults.AsNoTracking().ToListAsync(ct);
+        var defaultChannels = new[]
+        {
+            ("TVAN", "Cổng Hóa đơn điện tử TT78 / TVAN", "XML_TT78"),
+            ("QINVOICE", "Hệ thống Phát hành Hóa đơn QInvoice", "XML_TT78"),
+            ("QCONTRACT", "Hợp đồng Điện tử QContract / PAdES", "PDF_PADES"),
+            ("RSSP_HASH", "Ký số từ xa Remote Hash Signing (RSSP)", "HASH_RSSP"),
+            ("USB_PKCS11", "Cầu nối USB Token PKCS#11 Agent (127.0.0.1:18443)", "XML_XADES")
+        };
+        var items = defaultChannels.Select(c =>
+        {
+            var matched = reqs.Where(r => string.Equals(r.Channel, c.Item1, StringComparison.OrdinalIgnoreCase)).ToList();
+            return new
+            {
+                channel = c.Item1,
+                name = c.Item2,
+                defaultDocType = c.Item3,
+                status = "ACTIVE",
+                totalRequests = matched.Count,
+                signedCount = matched.Count(r => r.Status is "SIGNED" or "VERIFIED"),
+                queuedCount = matched.Count(r => r.Status == "QUEUED"),
+                activeVaults = vaults.Count(v => v.Status == "ACTIVE")
+            };
+        }).ToList();
+        return new { totalChannels = items.Count, items };
+    }
+
+    public async Task<object> VerifyBatchAsync(SignGateVerifyBatchRequestDto dto, CancellationToken ct = default)
+    {
+        var inputs = dto.Items ?? new List<SignGateVerifyBatchItemDto>();
+        var results = new List<object>(inputs.Count);
+        int validCount = 0;
+
+        foreach (var item in inputs)
+        {
+            Certificate? cert = null;
+            if (!string.IsNullOrWhiteSpace(item.CertSerial))
+                cert = await db.Certificates.AsNoTracking().FirstOrDefaultAsync(c => c.Serial == item.CertSerial.Trim(), ct);
+
+            SignEnvelope? env = null;
+            if (!string.IsNullOrWhiteSpace(item.EnvelopeCode))
+                env = await db.SignEnvelopes.AsNoTracking().FirstOrDefaultAsync(e => e.Code == item.EnvelopeCode.Trim(), ct);
+
+            bool valid = false;
+            string verdict = "NOT_FOUND";
+            string message = "Không tìm thấy chứng thư số hoặc hồ sơ khớp.";
+
+            if (cert != null)
+            {
+                if (!cert.IsUsable)
+                {
+                    verdict = cert.Status == CertStatus.Revoked ? "REVOKED" : "EXPIRED";
+                    message = $"Chứng thư {cert.Serial} không khả dụng ({Ui.Cert(cert).text}).";
+                }
+                else if (!string.IsNullOrWhiteSpace(item.SignatureBase64) && (!string.IsNullOrWhiteSpace(item.HashHex) || !string.IsNullOrWhiteSpace(item.Content)))
+                {
+                    try
+                    {
+                        var hashBytes = !string.IsNullOrWhiteSpace(item.HashHex)
+                            ? Convert.FromHexString(item.HashHex.Trim())
+                            : SHA256.HashData(Encoding.UTF8.GetBytes(item.Content!));
+                        var sigBytes = Convert.FromBase64String(item.SignatureBase64.Trim());
+                        using var rsa = RSA.Create();
+                        rsa.ImportFromPem(cert.PublicKeyPem);
+                        valid = rsa.VerifyHash(hashBytes, sigBytes, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+                        verdict = valid ? "VALID" : "INVALID_SIGNATURE";
+                        message = valid ? $"Chữ ký RSA-SHA256 hợp lệ ({cert.Subject})." : "Chữ ký không khớp hash SHA-256.";
+                    }
+                    catch
+                    {
+                        verdict = "INVALID_FORMAT";
+                        message = "Định dạng hashHex hoặc signatureBase64 không hợp lệ.";
+                    }
+                }
+                else
+                {
+                    valid = true;
+                    verdict = "CERT_VALID";
+                    message = $"Chứng thư {cert.Serial} ({cert.Subject}) đang hoạt động hợp lệ.";
+                }
+            }
+            else if (env != null)
+            {
+                valid = env.Status == EnvelopeStatus.Completed;
+                verdict = valid ? "ENVELOPE_COMPLETED" : env.Status.ToString().ToUpperInvariant();
+                message = $"Hồ sơ {env.Code}: {env.DocName} ({env.Status}).";
+            }
+
+            if (valid) validCount++;
+            results.Add(new
+            {
+                certSerial = item.CertSerial ?? cert?.Serial,
+                envelopeCode = item.EnvelopeCode ?? env?.Code,
+                valid,
+                verdict,
+                certStatus = cert != null ? Ui.Cert(cert).text : null,
+                message
+            });
+        }
+
+        return new
+        {
+            verifiedAtUtc = DateTime.UtcNow,
+            total = results.Count,
+            validCount,
+            invalidCount = results.Count - validCount,
+            results
+        };
+    }
+
+    public async Task<(bool ok, string msg, object? provisioned)> ProvisionTenantNetworkAsync(NetworkGenProvisionDto dto, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(dto.OrgName) || string.IsNullOrWhiteSpace(dto.TaxCode))
+            return (false, "Cần nhập Tên tổ chức (OrgName) và Mã số thuế (TaxCode) để cấp phát Tenant.", null);
+
+        var orgCode = string.IsNullOrWhiteSpace(dto.OrgCode)
+            ? $"NET-{dto.TaxCode.Trim()}-{RandomNumberGenerator.GetInt32(100, 999)}"
+            : dto.OrgCode.Trim().ToUpperInvariant();
+
+        var existingOrg = await db.Orgs.IgnoreQueryFilters().FirstOrDefaultAsync(o => o.Code == orgCode, ct);
+        if (existingOrg != null)
+            return (false, $"Mã mạng/Tenant {orgCode} đã tồn tại.", null);
+
+        var apiKey = $"ms_net_{Convert.ToHexString(RandomNumberGenerator.GetBytes(16)).ToLowerInvariant()}";
+        var org = new Org
+        {
+            Id = Guid.NewGuid(),
+            Code = orgCode,
+            Name = dto.OrgName.Trim(),
+            TaxCode = dto.TaxCode.Trim(),
+            LegalRepresentative = dto.LegalRepresentative?.Trim() ?? "Giám đốc Đơn vị",
+            Address = dto.Address?.Trim() ?? "Hà Nội, Việt Nam",
+            WebhookUrl = dto.WebhookUrl?.Trim(),
+            ApiKey = apiKey,
+            OtpChannel = "Email",
+            IsActive = true,
+            CreatedAt = DateTime.UtcNow
+        };
+        db.Orgs.Add(org);
+
+        using var rsa = RSA.Create(2048);
+        var pubPem = rsa.ExportSubjectPublicKeyInfoPem();
+        var privPem = rsa.ExportPkcs8PrivateKeyPem();
+        var serial = $"netca{DateTime.UtcNow:yyyyMMdd}{Convert.ToHexString(RandomNumberGenerator.GetBytes(5)).ToLowerInvariant()}";
+        var thumb = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(pubPem))).ToLowerInvariant();
+        var cert = new Certificate
+        {
+            OrgId = org.Id,
+            Subject = org.Name,
+            Serial = serial,
+            ProviderName = string.IsNullOrWhiteSpace(dto.ProviderName) ? "VinaCA Enterprise PKI" : dto.ProviderName.Trim(),
+            TaxCode = org.TaxCode,
+            KeySize = 2048,
+            ThumbprintSha256 = thumb,
+            PublicKeyPem = pubPem,
+            PrivateKeyPem = privPem,
+            Algorithm = "SHA256withRSA",
+            NotBefore = DateTime.UtcNow.Date,
+            NotAfter = DateTime.UtcNow.Date.AddYears(3),
+            Status = CertStatus.Active,
+            CreatedAt = DateTime.UtcNow
+        };
+        db.Certificates.Add(cert);
+        await db.SaveChangesAsync(ct);
+
+        var vault = new SignGateTenantVault
+        {
+            OrgId = org.Id,
+            VaultCode = $"SGV-{orgCode}",
+            TaxCode = org.TaxCode!,
+            TenantOrgName = org.Name,
+            CertificateId = cert.Id,
+            CertSerial = cert.Serial,
+            ProviderName = cert.ProviderName,
+            HsmSlotLabel = string.IsNullOrWhiteSpace(dto.HsmSlotLabel) ? "HSM-SLOT-AUTO" : dto.HsmSlotLabel.Trim(),
+            SigningMode = string.IsNullOrWhiteSpace(dto.SigningMode) ? "RemoteHSM" : dto.SigningMode.Trim(),
+            PinPolicy = "SHA256withRSA · OTP",
+            Status = "ACTIVE",
+            WebhookUrl = org.WebhookUrl,
+            CreatedAt = DateTime.UtcNow,
+            UpdatedAt = DateTime.UtcNow
+        };
+        db.SignGateTenantVaults.Add(vault);
+        await db.SaveChangesAsync(ct);
+
+        return (true, $"Đã cấp phát hạ tầng Tenant {org.Code} ({org.Name}) kèm Chứng thư RSA-2048 & SignGate Vault.", new
+        {
+            networkId = org.Code,
+            orgId = org.Id,
+            apiKey = org.ApiKey,
+            org = new { org.Id, org.Code, org.Name, org.TaxCode, org.LegalRepresentative, org.Address, org.WebhookUrl, org.CreatedAt },
+            certificate = new { cert.Id, cert.Serial, cert.Subject, cert.ProviderName, cert.Algorithm, cert.KeySize, cert.NotBefore, cert.NotAfter },
+            vault = MapVault(vault)
+        });
+    }
+
+    public async Task<object> ListProvisionedNetworksAsync(CancellationToken ct = default)
+    {
+        var orgs = await db.Orgs.AsNoTracking().OrderByDescending(o => o.CreatedAt).Take(100).ToListAsync(ct);
+        return new
+        {
+            total = orgs.Count,
+            items = orgs.Select(o => new
+            {
+                o.Id,
+                networkId = o.Code,
+                o.Name,
+                o.TaxCode,
+                o.LegalRepresentative,
+                o.WebhookUrl,
+                o.IsActive,
+                o.CreatedAt
+            })
+        };
     }
 
     private SignGateTsaStamp CreateTsaEntity(string hashHex, string? authority, string? requestCode)

@@ -26,14 +26,15 @@ export function UsbTokenStudioPage() {
 
   const loadMeta = async () => {
     try {
-      const [cs, app] = await Promise.all([
+      const [cs, app, spec] = await Promise.all([
         api.certs(),
-        api.usbCheckApp({ networkID: 'DEMO', orgID: '1001', mst: '0108998877', solutionCode: 'QCONTRACT' })
+        api.usbCheckApp({ networkID: 'DEMO', orgID: '1001', mst: '0108998877', solutionCode: 'QCONTRACT' }),
+        api.usbBridgeSpec().catch(() => ({ data: null }))
       ])
       const usable = (cs.data || []).filter(c => c.usable)
       setCerts(usable)
       if (usable[0]) setForm(s => ({ ...s, certificateId: s.certificateId || String(usable[0].id) }))
-      setBridgeInfo(app.data)
+      setBridgeInfo({ ...(app.data || {}), spec: spec.data })
     } catch (e) { setFlash({ ok: false, text: e.message }) }
   }
 
@@ -62,21 +63,21 @@ export function UsbTokenStudioPage() {
   }
 
   const probeLocalWindowsAgent = async () => {
-    setLocalProbeMsg('Đang kiểm tra http://localhost:19898/api/Signature/CheckApp ...')
+    setLocalProbeMsg('Đang kiểm tra http://127.0.0.1:18443/pkcs11/sign ...')
     try {
       const ctrl = new AbortController()
       const timer = setTimeout(() => ctrl.abort(), 1200)
-      const res = await fetch('http://localhost:19898/api/Signature/CheckApp', {
+      const res = await fetch('http://127.0.0.1:18443/pkcs11/sign', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ NetworkID: 'DEMO', OrgID: '1001', MST: '0108998877', SolutionCode: 'QCONTRACT' }),
+        body: JSON.stringify({ probe: true, NetworkID: 'DEMO', SolutionCode: 'QCONTRACT' }),
         signal: ctrl.signal
       })
       clearTimeout(timer)
-      if (res.ok) setLocalProbeMsg('Kết nối thành công tới Agent USB Token cục bộ tại localhost:19898!')
-      else setLocalProbeMsg(`Agent phản hồi HTTP ${res.status} — sẵn sàng dùng Server Fallback PKCS#1/XAdES.`)
+      if (res.ok) setLocalProbeMsg('Kết nối thành công tới Agent USB Token PKCS#11 tại http://127.0.0.1:18443/pkcs11/sign!')
+      else setLocalProbeMsg(`Agent phản hồi HTTP ${res.status} — sẵn sàng dùng Server HSM Fallback PKCS#1/XAdES.`)
     } catch {
-      setLocalProbeMsg('Không tìm thấy phần mềm USB Token cục bộ trên máy trạm (localhost:19898) — Tự động chuyển sang chế độ Server RSA/XAdES Fallback.')
+      setLocalProbeMsg('Không tìm thấy phần mềm USB Token PKCS#11 cục bộ trên máy trạm (127.0.0.1:18443) — Tự động chuyển sang chế độ Server HSM RSA/XAdES Fallback.')
     }
   }
 
@@ -124,12 +125,12 @@ export function UsbTokenStudioPage() {
         <Flash msg={flash} />
 
         <div className="dl">
-          <div className="dl-item"><span className="k">Giao thức Bridge</span><span className="v">{bridgeInfo?.protocol || 'idn.ESign.Application PKCS#11 Bridge'}</span></div>
-          <div className="dl-item"><span className="k">HTTP Endpoint</span><span className="v mono">{bridgeInfo?.endpoints?.httpSignData || 'http://localhost:19898/api/Signature/SignData'}</span></div>
+          <div className="dl-item"><span className="k">Giao thức Bridge</span><span className="v">{bridgeInfo?.spec?.protocol || bridgeInfo?.protocol || 'idn.ESign.Application PKCS#11 Bridge'}</span></div>
+          <div className="dl-item"><span className="k">PKCS#11 Local Agent</span><span className="v mono">{bridgeInfo?.spec?.signEndpoint || 'http://127.0.0.1:18443/pkcs11/sign'}</span></div>
           <div className="dl-item"><span className="k">WebSocket Bridge</span><span className="v mono">{bridgeInfo?.endpoints?.wsBridge || 'ws://127.0.0.1:18080/esign'}</span></div>
           <div className="dl-item">
             <span className="k">Dò Agent máy trạm</span>
-            <button type="button" className="btn ghost xs" style={{ marginTop: 4 }} onClick={probeLocalWindowsAgent}>Kiểm tra Token Localhost</button>
+            <button type="button" className="btn ghost xs" style={{ marginTop: 4 }} onClick={probeLocalWindowsAgent}>Kiểm tra Token (127.0.0.1:18443)</button>
           </div>
         </div>
         {localProbeMsg && <div className="flash ok">{localProbeMsg}</div>}

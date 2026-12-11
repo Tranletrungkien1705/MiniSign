@@ -13,6 +13,36 @@ public sealed class SignGateController(ISignGateAndUsbTokenService svc) : Contro
     public async Task<IActionResult> Overview(CancellationToken ct)
         => Ok(await svc.GetOverviewAsync(ct));
 
+    [HttpGet("channels")]
+    public async Task<IActionResult> ListChannels(CancellationToken ct = default)
+        => Ok(await svc.GetSignGateChannelsAsync(ct));
+
+    [HttpPost("verify-batch")]
+    public async Task<IActionResult> VerifyBatch([FromBody] SignGateVerifyBatchRequestDto dto, CancellationToken ct = default)
+        => Ok(await svc.VerifyBatchAsync(dto, ct));
+
+    [HttpGet("tsa-timestamp")]
+    public async Task<IActionResult> ListTsaTimestampLog([FromQuery] string? q = null, [FromQuery] int page = 1, [FromQuery] int pageSize = 15, CancellationToken ct = default)
+        => Ok(await svc.ListTsaStampsAsync(q, page, pageSize, ct));
+
+    [HttpPost("tsa-timestamp")]
+    public async Task<IActionResult> IssueTsaTimestamp([FromBody] SignGateTsaRequestDto dto, CancellationToken ct = default)
+    {
+        var (ok, msg, stamp) = await svc.CreateTsaStampAsync(dto, ct);
+        return ok ? Ok(new { ok, msg, stamp }) : BadRequest(new { ok = false, error = msg });
+    }
+
+    [HttpGet("/api/v1/network-gen/provisions")]
+    public async Task<IActionResult> ListNetworkProvisions(CancellationToken ct = default)
+        => Ok(await svc.ListProvisionedNetworksAsync(ct));
+
+    [HttpPost("/api/v1/network-gen/provision")]
+    public async Task<IActionResult> ProvisionTenantNetwork([FromBody] NetworkGenProvisionDto dto, CancellationToken ct = default)
+    {
+        var (ok, msg, provisioned) = await svc.ProvisionTenantNetworkAsync(dto, ct);
+        return ok ? Ok(new { ok, msg, provisioned }) : BadRequest(new { ok = false, error = msg });
+    }
+
     [HttpGet("vaults")]
     public async Task<IActionResult> ListVaults([FromQuery] string? q = null, [FromQuery] string? mode = null, [FromQuery] int page = 1, [FromQuery] int pageSize = 15, CancellationToken ct = default)
         => Ok(await svc.ListVaultsAsync(q, mode, page, pageSize, ct));

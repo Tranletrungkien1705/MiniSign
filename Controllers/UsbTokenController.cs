@@ -10,6 +10,10 @@ namespace MiniSign.Controllers;
 [Produces("application/json")]
 public sealed class UsbTokenController(ISignGateAndUsbTokenService svc) : ControllerBase
 {
+    [HttpGet("bridge-spec")]
+    public async Task<IActionResult> BridgeSpec(CancellationToken ct = default)
+        => Ok(await svc.GetUsbBridgeSpecAsync(ct));
+
     [HttpPost("check-app")]
     [HttpPost("/Signature/CheckApp")]
     public async Task<IActionResult> CheckApp([FromBody] UsbBridgeAppDto? dto = null, CancellationToken ct = default)
@@ -29,6 +33,26 @@ public sealed class UsbTokenController(ISignGateAndUsbTokenService svc) : Contro
     {
         var (ok, msg, session) = await svc.PrepareHashAsync(dto, ct);
         return ok ? Ok(new { ok, msg, session }) : BadRequest(new { ok = false, error = msg });
+    }
+
+    [HttpPost("prepare-digest")]
+    public async Task<IActionResult> PrepareDigest([FromBody] UsbPrepareHashDto dto, CancellationToken ct)
+    {
+        var (ok, msg, session) = await svc.PrepareHashAsync(dto, ct);
+        if (!ok || session == null) return BadRequest(new { ok = false, error = msg });
+        var hashHex = session.GetType().GetProperty("HashHex")?.GetValue(session)?.ToString() ?? "";
+        var digestBase64 = !string.IsNullOrWhiteSpace(hashHex)
+            ? Convert.ToBase64String(Convert.FromHexString(hashHex))
+            : "";
+        return Ok(new
+        {
+            ok = true,
+            msg,
+            digestBase64,
+            digestAlgorithm = "SHA-256",
+            bridgeSignUrl = "http://127.0.0.1:18443/pkcs11/sign",
+            session
+        });
     }
 
     [HttpPost("finalize-signature")]

@@ -290,6 +290,8 @@ export function Sign() {
   const [lightbox, setLightbox] = useState(null)
   const [res, setRes] = useState(null)
   const [err, setErr] = useState(null)
+  const [usbStatus, setUsbStatus] = useState({ state: 'idle', text: 'Sẵn sàng dò PKCS#11 Local Agent tại http://127.0.0.1:18443/pkcs11/sign', sessionCode: '', digestBase64: '' })
+  const [usbBusy, setUsbBusy] = useState(false)
 
   const loadCerts = async () => {
     try {
@@ -310,6 +312,97 @@ export function Sign() {
       setRes({ ...r.data, drawnSignature: drawnSig || activeCert?.sealPreviewUrl || '', certSubject: activeCert?.subject || '' })
       setErr(null)
     } catch (e) { setErr(e.message); setRes(null) }
+  }
+
+  const doUsbTokenSign = async () => {
+    if (!f.certId) return
+    setUsbBusy(true)
+    setErr(null)
+    setUsbStatus({ state: 'probing', text: 'Bước 1/3: Đang băm SHA-256 Digest & dò PKCS#11 Agent tại http://127.0.0.1:18443/pkcs11/sign ...', sessionCode: '', digestBase64: '' })
+    try {
+      const prep = await api.usbPrepareDigest({
+        certificateId: Number(f.certId),
+        docName: f.docName,
+        sourceContent: f.content,
+        xmlOrPdfMode: f.docName.toLowerCase().endsWith('.pdf') ? 'PDF' : 'XML',
+        bridgeTransport: 'HTTP',
+        bridgeEndpoint: 'http://127.0.0.1:18443/pkcs11/sign'
+      })
+      const session = prep.data.session
+      const digestBase64 = prep.data.digestBase64
+      const sessionCode = session.sessionCode || session.SessionCode
+      const hashHex = session.hashHex || session.HashHex
+
+      // Probe local PKCS#11 Agent at 127.0.0.1:18443/pkcs11/sign
+      let agentSignature = null
+      try {
+        const ctrl = new AbortController()
+        const timer = setTimeout(() => ctrl.abort(), 1400)
+        const localRes = await fetch('http://127.0.0.1:18443/pkcs11/sign', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            sessionCode,
+            certSerial: activeCert?.serial,
+            digestBase64,
+            digestInfoBase64: session.digestInfoBase64 || session.DigestInfoBase64,
+            algorithm: 'SHA256withRSA'
+          }),
+          signal: ctrl.signal
+        })
+        clearTimeout(timer)
+        if (localRes.ok) {
+          const agentJson = await localRes.json().catch(() => ({}))
+          agentSignature = agentJson.signatureBase64 || agentJson.pkcs7Base64 || agentJson.signature || null
+        }
+      } catch {
+        agentSignature = null
+      }
+
+      if (agentSignature) {
+        const fin = await api.usbFinalizeSignature({
+          sessionCode,
+          signatureBase64: agentSignature,
+          useServerFallback: false
+        })
+        const s = fin.data.session
+        setUsbStatus({ state: 'connected', text: `Đã ký thành công qua USB Token PKCS#11 Agent (127.0.0.1:18443) · Phiên ${sessionCode}.`, sessionCode, digestBase64 })
+        setRes({
+          serial: s.certSerial || activeCert?.serial,
+          algo: 'PKCS#11 USB Token (SHA256withRSA)',
+          hash: s.hashHex || hashHex,
+          signature: s.clientSignedHashBase64 || agentSignature,
+          drawnSignature: drawnSig || activeCert?.sealPreviewUrl || '',
+          certSubject: activeCert?.subject || ''
+        })
+      } else {
+        // Agent unreachable -> clearly display status and execute instant Server HSM + Signature Pad fallback
+        setUsbStatus({
+          state: 'fallback',
+          text: `Không thấy PKCS#11 Agent tại http://127.0.0.1:18443/pkcs11/sign — Đã tự động chuyển mượt sang Server HSM + Chữ ký tay (Phiên ${sessionCode}).`,
+          sessionCode,
+          digestBase64
+        })
+        const fin = await api.usbFinalizeSignature({
+          sessionCode,
+          useServerFallback: true
+        })
+        const s = fin.data.session
+        setRes({
+          serial: s.certSerial || activeCert?.serial,
+          algo: 'Server HSM Fallback (PKCS#11 Bridge)',
+          hash: s.hashHex || hashHex,
+          signature: s.clientSignedHashBase64,
+          drawnSignature: drawnSig || activeCert?.sealPreviewUrl || '',
+          certSubject: activeCert?.subject || ''
+        })
+      }
+    } catch (e) {
+      setUsbStatus({ state: 'error', text: `Lỗi phiên USB Token: ${e.message}`, sessionCode: '', digestBase64: '' })
+      setErr(e.message)
+    } finally {
+      setUsbBusy(false)
+    }
   }
 
   const saveDrawnToCert = async () => {
@@ -380,15 +473,32 @@ export function Sign() {
             <textarea rows={5} value={f.content} onChange={e => setF({ ...f, content: e.target.value })} placeholder="Dán nội dung XML, JSON hoặc văn bản cần ký số…" />
           </Field>
 
-          <div className="row" style={{ marginTop: 14, justifyContent: 'space-between' }}>
-            <div className="row" style={{ gap: 8 }}>
-              <button type="button" className="btn sm" onClick={doSign} disabled={!f.certId}><Icon name="pen" size={14} /> Ký số ngay</button>
+          <div className="row" style={{ marginTop: 14, justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
+            <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+              <button type="button" className="btn sm" onClick={doSign} disabled={!f.certId}><Icon name="pen" size={14} /> Ký số Server HSM</button>
+              <button type="button" className="btn success sm" onClick={doUsbTokenSign} disabled={!f.certId || usbBusy}>
+                <Icon name="key" size={14} /> {usbBusy ? 'Đang dò USB Token (18443)...' : 'Ký bằng USB Token (PKCS#11 Agent)'}
+              </button>
               <button type="button" className="btn ghost sm" onClick={() => nav('/verify')}><Icon name="shield" size={14} /> Mở Cổng xác thực</button>
             </div>
             {drawnSig && activeCert && (
               <button type="button" className="btn ghost sm" disabled={savingToCert} onClick={saveDrawnToCert}>
                 <Icon name="check" size={14} /> {savingToCert ? 'Đang lưu...' : 'Lưu chữ ký tay vào CTS'}
               </button>
+            )}
+          </div>
+
+          <div style={{ marginTop: 12, padding: '10px 12px', borderRadius: 10, border: '1px solid var(--border)', background: 'var(--surface-subtle)' }}>
+            <div className="row" style={{ justifyContent: 'space-between', marginBottom: 4 }}>
+              <strong style={{ fontSize: 12.5 }}>Cầu nối USB Token PKCS#11 (127.0.0.1:18443) &amp; Dự phòng Server HSM</strong>
+              <Badge
+                text={usbStatus.state === 'connected' ? 'PKCS#11 ONLINE' : usbStatus.state === 'fallback' ? 'SERVER HSM FALLBACK' : usbStatus.state === 'probing' ? 'ĐANG DÒ AGENT' : 'SẴN SÀNG'}
+                css={usbStatus.state === 'connected' ? 'success' : usbStatus.state === 'fallback' ? 'info' : usbStatus.state === 'error' ? 'danger' : 'secondary'}
+              />
+            </div>
+            <div className="muted" style={{ fontSize: 12 }}>{usbStatus.text}</div>
+            {usbStatus.digestBase64 && (
+              <div className="mono muted" style={{ fontSize: 11, marginTop: 4 }}>SHA-256 Digest (Base64): {usbStatus.digestBase64}</div>
             )}
           </div>
         </div>
