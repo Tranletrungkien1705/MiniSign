@@ -1,0 +1,131 @@
+/* ==========================================================================
+   VinaCore UI/UX Pro Max — Commercial Enterprise SaaS Design Layer (Light #00703c)
+   Synced from MiniSSO MASTER.md (Be Vietnam Pro + JetBrains Mono + 2-layer elevation)
+   ========================================================================== */
+:root {
+  --vc-brand: #00703c;
+  --vc-brand-dk: #005a30;
+  --vc-brand-soft: #ecfdf5;
+  --vc-canvas: #f8fafc;
+  --vc-card: #ffffff;
+  --vc-ink: #0f172a;
+  --vc-muted: #64748b;
+  --vc-line: #e2e8f0;
+  --vc-shadow-xs: 0 1px 2px rgba(15, 23, 42, 0.04);
+  --vc-shadow-sm: 0 1px 3px rgba(15, 23, 42, 0.06), 0 1px 2px rgba(15, 23, 42, 0.04);
+  --vc-shadow-md: 0 4px 12px rgba(15, 23, 42, 0.08), 0 2px 4px rgba(15, 23, 42, 0.04);
+  --vc-shadow-modal: 0 20px 50px rgba(15, 23, 42, 0.22), 0 4px 16px rgba(15, 23, 42, 0.08);
+  --vc-radius: 12px;
+  --vc-radius-sm: 8px;
+}
+
+html, body {
+  font-family: 'Be Vietnam Pro', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+}
+
+code, pre, .mono, .tabular-nums {
+  font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Crisp checkbox & radio alignment */
+input[type='checkbox'], input[type='radio'] {
+  width: 16px !important;
+  height: 16px !important;
+  min-height: 16px !important;
+  padding: 0 !important;
+  margin: 0 !important;
+  flex: 0 0 auto;
+  accent-color: var(--vc-brand);
+  cursor: pointer;
+}
+
+/* Accessible focus rings */
+button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px rgba(0, 112, 60, 0.18);
+}
+
+/* Glassmorphic Topbar & Unified Topbar Hub buttons */
+.vc-topbar, .topbar, header.app-header {
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+}
+.vc-tb-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  height: 36px; min-width: 36px; padding: 0 11px;
+  border: 1px solid var(--vc-line); border-radius: 9px;
+  background: #ffffff; color: var(--vc-ink); font-size: 13px; font-weight: 600;
+  cursor: pointer; transition: background .15s, border-color .15s, color .15s;
+}
+.vc-tb-btn:hover, .vc-tb-btn.is-open {
+  background: var(--vc-brand-soft); border-color: #a7f3d0; color: var(--vc-brand);
+}
+.vc-tb-icon { width: 36px; padding: 0; position: relative; }
+.vc-tb-badge {
+  position: absolute; top: -5px; right: -5px; min-width: 18px; height: 18px; padding: 0 5px;
+  border-radius: 999px; background: #dc2626; color: #fff; font-size: 10.5px; font-weight: 700;
+  display: inline-flex; align-items: center; justify-content: center; border: 2px solid #fff;
+}
+.vc-pop {
+  position: absolute; top: calc(100% + 8px); width: 340px; max-width: calc(100vw - 24px);
+  background: #fff; border: 1px solid var(--vc-line); border-radius: 14px;
+  box-shadow: var(--vc-shadow-modal); padding: 12px; z-index: 1200;
+}
+.vc-pop-left { left: 0; }
+.vc-pop-right { right: 0; }
+.vc-pop-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; font-size: 13px; color: var(--vc-ink); }
+.vc-pop-link { display: inline-flex; align-items: center; gap: 3px; border: none; background: none; padding: 4px 0; font: inherit; font-size: 12px; font-weight: 700; color: var(--vc-brand); cursor: pointer; text-decoration: none; }
+.vc-pop-search { position: relative; margin-bottom: 10px; }
+.vc-pop-search svg { position: absolute; left: 10px; top: 50%; transform: translateY(-50%); color: #64748b; pointer-events: none; }
+.vc-pop-search input { width: 100%; padding: 7px 10px 7px 34px; min-height: 36px; font-size: 13px; border: 1px solid var(--vc-line); border-radius: 8px; background: #f8fafc; }
+.vc-pop-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; max-height: 320px; overflow-y: auto; }
+.vc-pop-app { display: flex; flex-direction: column; gap: 2px; padding: 9px 10px; border-radius: 9px; border: 1px solid var(--vc-line); background: #f8fafc; min-width: 0; text-decoration: none; transition: border-color .15s, background .15s, transform .15s; }
+.vc-pop-app:hover { border-color: var(--vc-brand); background: #fff; transform: translateY(-1px); }
+.vc-pop-app-name { font-size: 12.5px; font-weight: 700; color: var(--vc-brand); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.vc-pop-app-cat { font-size: 11px; color: var(--vc-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.vc-pop-list { display: flex; flex-direction: column; gap: 8px; max-height: 320px; overflow-y: auto; }
+.vc-pop-notif { display: block; padding: 9px 11px; border-radius: 9px; border: 1px solid var(--vc-line); background: #fff; color: var(--vc-ink); text-decoration: none; }
+.vc-pop-notif.unread { background: var(--vc-brand-soft); border-color: #a7f3d0; }
+.vc-pop-notif-title { font-size: 12.5px; font-weight: 700; }
+.vc-pop-notif-desc { font-size: 11.5px; color: #475569; margin-top: 2px; }
+.vc-pop-empty { grid-column: 1 / -1; text-align: center; color: var(--vc-muted); font-size: 12.5px; padding: 16px; }
+
+/* Elevated cards & subtle KPI tabular numbers */
+.vc-card, .card {
+  border-radius: var(--vc-radius);
+  box-shadow: var(--vc-shadow-sm);
+}
+
+/* Pro Max table polish (light themes) */
+.vc-table-wrap, .table-wrap {
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  border-radius: 10px;
+}
+.table-wrap table thead th, .vc-table thead th {
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.table-wrap table tbody tr, .vc-table tbody tr {
+  transition: background-color 0.12s ease;
+}
+
+/* Modal blur backdrop */
+.modal-backdrop, .vc-modal-backdrop {
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+}
+
+/* Touch targets >= 44px on mobile */
+@media (max-width: 768px), (pointer: coarse) {
+  .vc-tb-btn, .vc-btn, button.primary, button.btn { min-height: 44px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+}
