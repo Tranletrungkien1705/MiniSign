@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { useVinaI18n } from '../i18n/VinaI18nProvider.jsx';
 
 const ICON_PATHS = {
   SSO: 'M12 2L3 7v6c0 5.55 3.84 10.74 9 12 5.16-1.26 9-6.45 9-12V7l-9-5zm0 6a3 3 0 110 6 3 3 0 010-6zm0 8c-2.67 0-5.33 1.34-6 2.67A8.96 8.96 0 0012 21a8.96 8.96 0 006-2.33C17.33 17.34 14.67 16 12 16z',
@@ -54,6 +55,7 @@ export function VinaAppRail({
   notifications = null,
   onAvatarClick = null,
 }) {
+  const { t } = useVinaI18n();
   const [avatarErr, setAvatarErr] = useState(false);
   const [logoErr, setLogoErr] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
@@ -155,6 +157,7 @@ export function VinaAppRail({
     ? notifications
     : (Array.isArray(liveNotifs) && liveNotifs.length > 0 ? liveNotifs : DEFAULT_NOTIFS);
   const unreadCount = notifList.filter((n) => !readIds.has(n.id)).length;
+  const appCount = Object.keys(dbUrlMap).length || VINACORE_RAIL_APPS.length;
   const effectiveLogo = companyLogoUrl || 'https://minisso-pw2f.onrender.com/api/v1/media/branding';
 
   // Universal fallback: double-clicking ANY data table row on ANY of the 39 apps opens a clean detail modal
@@ -219,7 +222,7 @@ export function VinaAppRail({
         <a
           className="vc-skycs-rail-logo"
           href="https://minisso-pw2f.onrender.com/portal"
-          title={`${companyName} · Cổng 39 Ứng dụng`}
+          title={`${companyName} · ${t('rail.portal', 'Cổng')} ${appCount} ${t('rail.apps', 'Ứng dụng')}`}
           aria-label={companyName}
         >
           {effectiveLogo && !logoErr ? (
@@ -238,18 +241,20 @@ export function VinaAppRail({
           const isCurrent = String(activeKey).toUpperCase() === app.key;
           const dbBase = app.slug ? dbUrlMap[app.slug] : '';
           const liveHref = dbBase ? `${dbBase}${app.suffix || ''}` : app.url;
+          const appLabel = t(`rail.app.${app.key}.label`, app.label);
+          const appShort = t(`rail.app.${app.key}.short`, app.short);
           if (isCurrent) {
             return (
-              <span key={app.key} className="vc-skycs-rail-btn active" title={app.label} aria-current="page">
+              <span key={app.key} className="vc-skycs-rail-btn active" title={appLabel} aria-current="page">
                 <RailIcon name={app.key} size={18} />
-                <span className="vc-skycs-rail-lbl">{app.short}</span>
+                <span className="vc-skycs-rail-lbl">{appShort}</span>
               </span>
             );
           }
           return (
-            <a key={app.key} className="vc-skycs-rail-btn" href={liveHref} title={app.label} aria-label={app.label}>
+            <a key={app.key} className="vc-skycs-rail-btn" href={liveHref} title={appLabel} aria-label={appLabel}>
               <RailIcon name={app.key} size={18} />
-              <span className="vc-skycs-rail-lbl">{app.short}</span>
+              <span className="vc-skycs-rail-lbl">{appShort}</span>
             </a>
           );
         })}
@@ -321,6 +326,11 @@ export function VinaAppRail({
             </button>
           </div>
           <div className="vc-rail-pop-list">
+            {notifList.length === 0 && (
+              <div className="vc-rail-notif-desc" style={{ padding: 16, textAlign: 'center' }}>
+                {t('rail.noNotifs', 'Chưa có thông báo')}
+              </div>
+            )}
             {notifList.map((n) => (
               <a
                 key={n.id}
@@ -365,7 +375,7 @@ export function VinaAppRail({
           <div className="vc-rail-session-actions">
             <a className="vc-btn vc-btn-primary" href="https://minisso-pw2f.onrender.com/users">Đổi ảnh đại diện & Hồ sơ</a>
             <a className="vc-btn" href="https://minisso-pw2f.onrender.com/org-chart">Sơ đồ Tổ chức & Logo</a>
-            <a className="vc-btn" href="https://minisso-pw2f.onrender.com/portal">Mở Cổng 39 Ứng dụng</a>
+            <a className="vc-btn" href="https://minisso-pw2f.onrender.com/portal">{`${t('rail.openPortal', 'Mở Cổng')} ${appCount} ${t('rail.apps', 'Ứng dụng')}`}</a>
           </div>
         </div>
       )}

@@ -134,12 +134,53 @@ export function VinaAppSwitcherButton() {
 }
 
 /**
- * Chuông thông báo gọn trên Topbar, chỉ đọc dữ liệu thật từ /api/v1/notifications/feed.
+ * Mở hộp thoại Xem trước & In PDF chuẩn A4 toàn cục (qua VinaRowDetailHost).
+ * Chấp nhận Blob hoặc URL (blob:/http:/relative). Tự động fallback tải trực tiếp nếu host chưa mount.
+ */
+export function openVinaPdfPreview(blobOrUrl, title = 'Xem trước tài liệu PDF', fileName = 'document.pdf', extra = {}) {
+  if (typeof window === 'undefined' || !blobOrUrl) return false;
+  const isBlob = typeof Blob !== 'undefined' && blobOrUrl instanceof Blob;
+  const url = isBlob ? URL.createObjectURL(blobOrUrl) : String(blobOrUrl);
+  const safeName = fileName || 'document.pdf';
+  const safeTitle = title || safeName;
+  const revokeOnClose = extra.revokeOnClose ?? isBlob;
+
+  if (typeof window.__VINACORE_OPEN_PDF_PREVIEW__ === 'function') {
+    window.__VINACORE_OPEN_PDF_PREVIEW__({
+      url,
+      title: safeTitle,
+      fileName: safeName,
+      onDownload: extra.onDownload,
+      revokeOnClose
+    });
+    return true;
+  }
+
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = safeName;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  if (revokeOnClose) {
+    window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+  }
+  return false;
+}
+
+/**
+ * Chuông thông báo gọn trên Topbar.
+ * Mặc định hiển thị thông báo thuộc riêng hệ thống hiện tại (/api/v1/notifications/feed same-origin);
+ * cho phép chuyển tab sang "Toàn hệ sinh thái" (MiniSSO) theo nhu cầu.
  */
 export function VinaNotifBell() {
   const { t } = useVinaI18n();
   const [open, setOpen] = useState(false);
-  const [items, setItems] = useState([]);
+  const [tab, setTab] = useState('app');
+  const [appItems, setAppItems] = useState([]);
+  const [ecoItems, setEcoItems] = useState([]);
+  const [ecoLoaded, setEcoLoaded] = useState(false);
+  const [ecoLoading, setEcoLoading] = useState(false);
   const [readIds, setReadIds] = useState(() => {
     try {
       const raw = window.localStorage.getItem('vc_rail_read_notifs');
@@ -147,6 +188,7 @@ export function VinaNotifBell() {
     } catch { return new Set(); }
   });
   const wrapRef = useRef(null);
+  const hostScope = typeof window !== 'undefined' ? window.location.host : 'local';
 
   useEffect(() => {
     const onDown = (e) => {
@@ -156,26 +198,53 @@ export function VinaNotifBell() {
     return () => document.removeEventListener('mousedown', onDown);
   }, []);
 
+  // Tải thông báo nội bộ của đúng ứng dụng hiện tại (same-origin, không rò rỉ thông báo MiniSSO)
   useEffect(() => {
     let alive = true;
-    const base = resolveSsoOrigin();
-    fetch(`${base}/api/v1/notifications/feed`, { credentials: 'omit' })
+    fetch('/api/v1/notifications/feed', { credentials: 'include' })
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => {
         if (!alive || !d) return;
         const list = Array.isArray(d) ? d : (Array.isArray(d.items) ? d.items : []);
-        setItems(list);
+        setAppItems(list);
       })
       .catch(() => {});
     return () => { alive = false; };
   }, []);
 
-  const unread = items.filter((n) => !readIds.has(n.id)).length;
+  // Chỉ tải thông báo toàn hệ sinh thái (MiniSSO) khi người dùng chủ động chuyển sang tab Toàn hệ sinh thái
+  useEffect(() => {
+    if (!open || tab !== 'ecosystem' || ecoLoaded) return;
+    let alive = true;
+    setEcoLoading(true);
+    const base = resolveSsoOrigin();
+    fetch(`${base}/api/v1/notifications/feed`, { credentials: base ? 'omit' : 'include' })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (!alive) return;
+        const list = d ? (Array.isArray(d) ? d : (Array.isArray(d.items) ? d.items : [])) : [];
+        setEcoItems(list);
+        setEcoLoaded(true);
+      })
+      .catch(() => {
+        if (alive) setEcoLoaded(true);
+      })
+      .finally(() => {
+        if (alive) setEcoLoading(false);
+      });
+    return () => { alive = false; };
+  }, [open, tab, ecoLoaded]);
+
+  const scopeKey = (scope, id) => (scope === 'app' ? `app:${hostScope}:${id}` : `eco:${id}`);
+  const activeItems = tab === 'app' ? appItems : ecoItems;
+  const appUnread = appItems.filter((n) => !readIds.has(scopeKey('app', n.id)) && !readIds.has(n.id)).length;
+  const activeUnread = activeItems.filter((n) => !readIds.has(scopeKey(tab, n.id)) && !readIds.has(n.id)).length;
+
   const markAllRead = () => {
     const next = new Set(readIds);
-    items.forEach((n) => next.add(n.id));
+    activeItems.forEach((n) => next.add(scopeKey(tab, n.id)));
     setReadIds(next);
-    try { window.localStorage.setItem('vc_rail_read_notifs', JSON.stringify(Array.from(next).slice(-100))); } catch {}
+    try { window.localStorage.setItem('vc_rail_read_notifs', JSON.stringify(Array.from(next).slice(-150))); } catch {}
   };
 
   return (
@@ -188,8 +257,8 @@ export function VinaNotifBell() {
         className={`vc-tb-btn vc-tb-icon${open ? ' is-open' : ''}`}
       >
         <BellIcon />
-        {unread > 0 && (
-          <span className="vc-tb-badge">{unread > 9 ? '9+' : unread}</span>
+        {appUnread > 0 && (
+          <span className="vc-tb-badge">{appUnread > 9 ? '9+' : appUnread}</span>
         )}
       </button>
 
@@ -200,29 +269,56 @@ export function VinaNotifBell() {
           className="vc-pop vc-pop-right"
         >
           <div className="vc-pop-head">
-            <strong>{t('topbar.notifications', 'Thông báo')} ({items.length})</strong>
-            {unread > 0 && (
+            <strong>{t('topbar.notifications', 'Thông báo')} ({activeItems.length})</strong>
+            {activeUnread > 0 && (
               <button type="button" className="vc-pop-link" onClick={markAllRead}>
                 {t('topbar.mark_read', 'Đánh dấu đã đọc')}
               </button>
             )}
           </div>
+          <div className="vc-pop-tabs" role="tablist" aria-label={t('topbar.notifications_title', 'Thông báo hệ thống')}>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === 'app'}
+              onClick={() => setTab('app')}
+              className={`vc-pop-tab${tab === 'app' ? ' is-active' : ''}`}
+            >
+              {t('topbar.notif_this_app', 'Hệ thống này')}
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === 'ecosystem'}
+              onClick={() => setTab('ecosystem')}
+              className={`vc-pop-tab${tab === 'ecosystem' ? ' is-active' : ''}`}
+            >
+              {t('topbar.notif_ecosystem', 'Toàn hệ sinh thái')}
+            </button>
+          </div>
           <div className="vc-pop-list">
-            {items.length === 0 ? (
+            {tab === 'ecosystem' && ecoLoading ? (
+              <div className="vc-pop-empty">Đang tải thông báo...</div>
+            ) : activeItems.length === 0 ? (
               <div className="vc-pop-empty">
-                {t('topbar.no_notifications', 'Chưa có thông báo mới.')}
+                {tab === 'app'
+                  ? t('topbar.no_app_notifications', 'Chưa có thông báo mới trong hệ thống này.')
+                  : t('topbar.no_notifications', 'Chưa có thông báo mới.')}
               </div>
-            ) : items.map((n) => (
-              <a
-                key={n.id}
-                href={n.href || '#'}
-                onClick={() => setOpen(false)}
-                className={`vc-pop-notif${readIds.has(n.id) ? '' : ' unread'}`}
-              >
-                <div className="vc-pop-notif-title">{n.title}</div>
-                {n.desc && <div className="vc-pop-notif-desc">{n.desc}</div>}
-              </a>
-            ))}
+            ) : activeItems.map((n) => {
+              const isRead = readIds.has(scopeKey(tab, n.id)) || readIds.has(n.id);
+              return (
+                <a
+                  key={`${tab}-${n.id}`}
+                  href={n.href || '#'}
+                  onClick={() => setOpen(false)}
+                  className={`vc-pop-notif${isRead ? '' : ' unread'}`}
+                >
+                  <div className="vc-pop-notif-title">{n.title}</div>
+                  {n.desc && <div className="vc-pop-notif-desc">{n.desc}</div>}
+                </a>
+              );
+            })}
           </div>
         </div>
       )}
@@ -231,10 +327,63 @@ export function VinaNotifBell() {
 }
 
 /**
- * Fallback double-click chi tiết dòng bảng toàn cục (không phụ thuộc AppRail).
+ * Fallback double-click chi tiết dòng bảng toàn cục + Universal PDF Print Preview Modal (A4).
  */
 export function VinaRowDetailHost() {
+  const { t } = useVinaI18n();
   const [rowDetail, setRowDetail] = useState(null);
+  const [pdfPreview, setPdfPreview] = useState(null);
+  const iframeRef = useRef(null);
+  const activePdfRef = useRef(null);
+
+  const closePdfPreview = () => {
+    const current = activePdfRef.current;
+    activePdfRef.current = null;
+    setPdfPreview(null);
+    if (current?.revokeOnClose && current?.url && String(current.url).startsWith('blob:')) {
+      window.setTimeout(() => {
+        try { URL.revokeObjectURL(current.url); } catch {}
+      }, 300);
+    }
+  };
+
+  useEffect(() => {
+    const openHandler = (opts) => {
+      if (!opts || !opts.url) return;
+      const prev = activePdfRef.current;
+      if (prev?.revokeOnClose && prev?.url && prev.url !== opts.url && String(prev.url).startsWith('blob:')) {
+        try { URL.revokeObjectURL(prev.url); } catch {}
+      }
+      const next = {
+        url: String(opts.url),
+        title: opts.title || opts.fileName || 'Xem trước tài liệu PDF',
+        fileName: opts.fileName || 'document.pdf',
+        onDownload: typeof opts.onDownload === 'function' ? opts.onDownload : null,
+        revokeOnClose: Boolean(opts.revokeOnClose)
+      };
+      activePdfRef.current = next;
+      setPdfPreview(next);
+    };
+    window.__VINACORE_OPEN_PDF_PREVIEW__ = openHandler;
+    return () => {
+      if (window.__VINACORE_OPEN_PDF_PREVIEW__ === openHandler) {
+        delete window.__VINACORE_OPEN_PDF_PREVIEW__;
+      }
+      const current = activePdfRef.current;
+      if (current?.revokeOnClose && current?.url && String(current.url).startsWith('blob:')) {
+        try { URL.revokeObjectURL(current.url); } catch {}
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!pdfPreview) return undefined;
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') closePdfPreview();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [pdfPreview]);
 
   useEffect(() => {
     const countDialogs = () =>
@@ -267,28 +416,126 @@ export function VinaRowDetailHost() {
     return () => document.removeEventListener('dblclick', onDblClick);
   }, []);
 
-  if (!rowDetail) return null;
+  const handlePrintPdf = () => {
+    if (!pdfPreview) return;
+    try {
+      const win = iframeRef.current?.contentWindow;
+      if (win && typeof win.print === 'function') {
+        win.focus();
+        win.print();
+        return;
+      }
+    } catch {}
+    window.open(pdfPreview.url, '_blank', 'noopener,noreferrer');
+  };
+
+  const handleDownloadPdf = () => {
+    if (!pdfPreview) return;
+    if (pdfPreview.onDownload) {
+      pdfPreview.onDownload();
+      return;
+    }
+    const a = document.createElement('a');
+    a.href = pdfPreview.url;
+    a.download = pdfPreview.fileName || 'document.pdf';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+  };
+
+  if (!rowDetail && !pdfPreview) return null;
+
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      onClick={() => setRowDetail(null)}
-      style={{ position: 'fixed', inset: 0, zIndex: 1400, background: 'rgba(15,23,42,0.45)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}
-    >
-      <div onClick={(e) => e.stopPropagation()} style={{ width: 'min(540px, 100%)', background: '#fff', borderRadius: 12, padding: 18, boxShadow: '0 20px 50px rgba(15,23,42,0.22)' }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
-          <strong style={{ fontSize: 15, color: '#0f172a' }}>{rowDetail.title}</strong>
-          <button type="button" onClick={() => setRowDetail(null)} style={{ border: '1px solid #cbd5e1', background: '#f8fafc', borderRadius: 8, padding: '4px 10px', cursor: 'pointer' }}>Đóng</button>
-        </div>
-        <div style={{ display: 'grid', gap: 8, maxHeight: '60vh', overflowY: 'auto' }}>
-          {rowDetail.fields.map((f, i) => (
-            <div key={i} style={{ display: 'flex', justifyContent: 'space-between', gap: 12, paddingBottom: 6, borderBottom: '1px solid #f1f5f9', fontSize: 13 }}>
-              <span style={{ color: '#64748b', fontWeight: 600 }}>{f.label}</span>
-              <span style={{ color: '#0f172a', textAlign: 'right', wordBreak: 'break-word' }}>{f.value}</span>
+    <>
+      {rowDetail && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          onClick={() => setRowDetail(null)}
+          style={{ position: 'fixed', inset: 0, zIndex: 1400, background: 'rgba(15,23,42,0.45)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}
+        >
+          <div onClick={(e) => e.stopPropagation()} style={{ width: 'min(540px, 100%)', background: '#fff', borderRadius: 12, padding: 18, boxShadow: '0 20px 50px rgba(15,23,42,0.22)' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+              <strong style={{ fontSize: 15, color: '#0f172a' }}>{rowDetail.title}</strong>
+              <button type="button" onClick={() => setRowDetail(null)} style={{ border: '1px solid #cbd5e1', background: '#f8fafc', borderRadius: 8, padding: '4px 10px', cursor: 'pointer' }}>Đóng</button>
             </div>
-          ))}
+            <div style={{ display: 'grid', gap: 8, maxHeight: '60vh', overflowY: 'auto' }}>
+              {rowDetail.fields.map((f, i) => (
+                <div key={i} style={{ display: 'flex', justifyContent: 'space-between', gap: 12, paddingBottom: 6, borderBottom: '1px solid #f1f5f9', fontSize: 13 }}>
+                  <span style={{ color: '#64748b', fontWeight: 600 }}>{f.label}</span>
+                  <span style={{ color: '#0f172a', textAlign: 'right', wordBreak: 'break-word' }}>{f.value}</span>
+                </div>
+              ))}
+            </div>
+          </div>
         </div>
-      </div>
-    </div>
+      )}
+
+      {pdfPreview && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={pdfPreview.title}
+          onClick={closePdfPreview}
+          style={{ position: 'fixed', inset: 0, zIndex: 1450, background: 'rgba(15,23,42,0.6)', backdropFilter: 'blur(3px)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 14 }}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            style={{ width: 'min(1040px, 96vw)', maxHeight: '92vh', background: '#ffffff', borderRadius: 14, overflow: 'hidden', boxShadow: '0 24px 60px rgba(15,23,42,0.35)', display: 'flex', flexDirection: 'column' }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, padding: '12px 16px', borderBottom: '1px solid #e2e8f0', background: '#f8fafc', flexWrap: 'wrap' }}>
+              <div style={{ minWidth: 0, flex: '1 1 220px' }}>
+                <div style={{ fontSize: 14.5, fontWeight: 700, color: '#0f172a', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                  {pdfPreview.title}
+                </div>
+                {pdfPreview.fileName && pdfPreview.fileName !== pdfPreview.title && (
+                  <div style={{ fontSize: 11.5, color: '#64748b', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                    {pdfPreview.fileName}
+                  </div>
+                )}
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  onClick={handlePrintPdf}
+                  style={{ border: '1px solid #047857', background: '#047857', color: '#ffffff', borderRadius: 8, padding: '6px 12px', fontSize: 12.5, fontWeight: 600, cursor: 'pointer' }}
+                >
+                  {t('topbar.pdf_print', 'In ngay')}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => window.open(pdfPreview.url, '_blank', 'noopener,noreferrer')}
+                  style={{ border: '1px solid #cbd5e1', background: '#ffffff', color: '#0f172a', borderRadius: 8, padding: '6px 12px', fontSize: 12.5, fontWeight: 600, cursor: 'pointer' }}
+                >
+                  {t('topbar.pdf_open_tab', 'Mở tab mới')}
+                </button>
+                <button
+                  type="button"
+                  onClick={handleDownloadPdf}
+                  style={{ border: '1px solid #cbd5e1', background: '#ffffff', color: '#0f172a', borderRadius: 8, padding: '6px 12px', fontSize: 12.5, fontWeight: 600, cursor: 'pointer' }}
+                >
+                  {t('topbar.pdf_download', 'Tải .pdf')}
+                </button>
+                <button
+                  type="button"
+                  onClick={closePdfPreview}
+                  style={{ border: '1px solid #cbd5e1', background: '#f1f5f9', color: '#334155', borderRadius: 8, padding: '6px 12px', fontSize: 12.5, fontWeight: 600, cursor: 'pointer' }}
+                >
+                  {t('topbar.pdf_close', 'Đóng')}
+                </button>
+              </div>
+            </div>
+            <div style={{ flex: 1, minHeight: 0, background: '#525659' }}>
+              {React.createElement('iframe', {
+                ref: iframeRef,
+                src: pdfPreview.url,
+                title: pdfPreview.title || 'Xem trước tài liệu PDF',
+                style: { width: '100%', height: '76vh', border: 'none', background: '#525659', display: 'block' }
+              })}
+            </div>
+          </div>
+        </div>
+      )}
+    </>
   );
 }

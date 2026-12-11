@@ -11,8 +11,10 @@ export {
 } from './components/VinaConsentCheckbox.jsx';
 export { VinaCopilotDrawer } from './components/VinaCopilotDrawer.jsx';
 export { VinaAppRail, VINACORE_RAIL_APPS } from './components/VinaAppRail.jsx';
-export { VinaI18nProvider, useVinaI18n, VinaLanguageSwitcher } from './i18n/VinaI18nProvider.jsx';
+export { VinaAppSwitcherButton, VinaNotifBell, VinaRowDetailHost, openVinaPdfPreview } from './components/VinaTopbarHub.jsx';
 export { VinaAvatar, VinaImageUploader } from './components/VinaImageUploader.jsx';
+export { VinaI18nProvider, useVinaI18n, VinaLanguageSwitcher } from './i18n/VinaI18nProvider.jsx';
+export { useDraftState } from './hooks/useDraftState.js';
 export { VinaSecureShadowHost } from './components/VinaSecureShadowHost.jsx';
 export { VinaWorkflowMap } from './components/VinaWorkflowMap.jsx';
 export {
@@ -30,4 +32,3 @@ export {
   extractUpstreamPath,
   isDirectOriginEnvironment
 } from './security/vinaEdgeClient.js';
-export { VinaAppSwitcherButton, VinaNotifBell, VinaRowDetailHost } from './components/VinaTopbarHub.jsx';

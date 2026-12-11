@@ -1,4 +1,3 @@
-@import './vinacore-promax.css';
 :root {
   --vc-navy: #0f172a;
   --vc-navy-soft: #1e293b;
@@ -1498,6 +1497,78 @@ svg.vc-chart {
   flex-shrink: 0;
   padding: 0 2px;
   user-select: none;
+}
+
+/* ── Table Density Toggle & Saved Filter Views ───────────────────────────── */
+.vc-density-group {
+  display: inline-flex;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  overflow: hidden;
+  background: #ffffff;
+}
+.vc-density-btn {
+  padding: 5px 10px;
+  border: none;
+  background: transparent;
+  color: #475569;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.vc-density-btn.active {
+  background: #00703c;
+  color: #ffffff;
+}
+.vc-density-compact td,
+.vc-density-compact th {
+  padding: 5px 10px !important;
+  font-size: 12.5px !important;
+}
+.vc-density-comfortable td,
+.vc-density-comfortable th {
+  padding: 13px 14px !important;
+  font-size: 13.5px !important;
+}
+.vc-saved-views {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+.vc-saved-views-lbl {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #64748b;
+}
+.vc-saved-chip {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 999px;
+  border: 1px solid #cbd5e1;
+  background: #f8fafc;
+  overflow: hidden;
+}
+.vc-saved-chip.active {
+  border-color: #00703c;
+  background: #ecfdf5;
+}
+.vc-saved-chip button {
+  border: none;
+  background: transparent;
+  padding: 3px 8px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #0e223d;
+  cursor: pointer;
+}
+.vc-saved-chip .vc-saved-chip-x {
+  padding: 3px 7px 3px 2px;
+  color: #64748b;
+}
+.vc-saved-chip .vc-saved-chip-x:hover {
+  color: #dc2626;
 }
 @media (max-width: 768px) {
   .vc-skycs-rail { display: none; }

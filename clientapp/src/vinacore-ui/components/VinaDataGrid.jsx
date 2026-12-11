@@ -18,11 +18,41 @@ export function VinaDataGrid({
   toolbarExtra = null,
   onRowDoubleClick = null,
   onRowClick = null,
+  viewKey = 'default',
   emptyText = 'Không có bản ghi phù hợp.'
 }) {
   const [search, setSearch] = useState('');
   const [pageSize, setPageSize] = useState(defaultPageSize);
   const [page, setPage] = useState(1);
+  const [density, setDensity] = useState(() => {
+    try { return window.localStorage.getItem('vc_grid_density') || 'normal'; } catch { return 'normal'; }
+  });
+  const viewsStorageKey = `vc_grid_views_${viewKey}`;
+  const [savedViews, setSavedViews] = useState(() => {
+    try {
+      const raw = window.localStorage.getItem(viewsStorageKey);
+      return raw ? JSON.parse(raw) : [];
+    } catch { return []; }
+  });
+
+  const changeDensity = (d) => {
+    setDensity(d);
+    try { window.localStorage.setItem('vc_grid_density', d); } catch {}
+  };
+
+  const saveCurrentView = () => {
+    const q = search.trim();
+    if (!q) return;
+    const next = [{ id: Date.now(), name: q, q }, ...savedViews.filter((v) => v.q !== q)].slice(0, 6);
+    setSavedViews(next);
+    try { window.localStorage.setItem(viewsStorageKey, JSON.stringify(next)); } catch {}
+  };
+
+  const removeSavedView = (id) => {
+    const next = savedViews.filter((v) => v.id !== id);
+    setSavedViews(next);
+    try { window.localStorage.setItem(viewsStorageKey, JSON.stringify(next)); } catch {}
+  };
 
   const filteredRows = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -59,20 +89,55 @@ export function VinaDataGrid({
             placeholder={searchPlaceholder}
             aria-label="Tìm kiếm bảng dữ liệu"
           />
+          {search.trim() && (
+            <button type="button" className="vc-btn" onClick={saveCurrentView} title="Lưu bộ lọc hiện tại để dùng lại">
+              ★ Lưu lọc
+            </button>
+          )}
           {filterSlot}
         </div>
-        <VinaExportBar
-          onExportExcel={onExportExcel}
-          onExportPdf={onExportPdf}
-          onExportXml={onExportXml}
-          excelUrl={excelUrl}
-          pdfUrl={pdfUrl}
-          xmlUrl={xmlUrl}
-          extraActions={toolbarExtra}
-        />
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+          <div className="vc-density-group" role="group" aria-label="Mật độ dòng bảng">
+            {[
+              { k: 'compact', l: 'Gọn' },
+              { k: 'normal', l: 'Chuẩn' },
+              { k: 'comfortable', l: 'Thoáng' },
+            ].map((opt) => (
+              <button
+                key={opt.k}
+                type="button"
+                className={`vc-density-btn ${density === opt.k ? 'active' : ''}`}
+                onClick={() => changeDensity(opt.k)}
+              >
+                {opt.l}
+              </button>
+            ))}
+          </div>
+          <VinaExportBar
+            onExportExcel={onExportExcel}
+            onExportPdf={onExportPdf}
+            onExportXml={onExportXml}
+            excelUrl={excelUrl}
+            pdfUrl={pdfUrl}
+            xmlUrl={xmlUrl}
+            extraActions={toolbarExtra}
+          />
+        </div>
       </div>
 
-      <div className="vc-table-wrap table-wrap">
+      {savedViews.length > 0 && (
+        <div className="vc-saved-views">
+          <span className="vc-saved-views-lbl">Bộ lọc đã lưu:</span>
+          {savedViews.map((v) => (
+            <span key={v.id} className={`vc-saved-chip ${search === v.q ? 'active' : ''}`}>
+              <button type="button" onClick={() => setSearch(v.q)}>{v.name}</button>
+              <button type="button" className="vc-saved-chip-x" onClick={() => removeSavedView(v.id)} aria-label="Xóa bộ lọc">×</button>
+            </span>
+          ))}
+        </div>
+      )}
+
+      <div className={`vc-table-wrap table-wrap vc-density-${density}`}>
         <table className="vc-table">
           <thead>
             <tr>

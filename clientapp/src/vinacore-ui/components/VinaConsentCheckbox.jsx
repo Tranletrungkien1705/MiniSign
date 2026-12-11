@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 
 export const VINACORE_CONSENT_POLICY_VERSION = '2026.1';
 
@@ -42,6 +42,7 @@ export function VinaConsentCheckbox({
   disabled = false
 }) {
   const [policyModalOpen, setPolicyModalOpen] = useState(false);
+  const downOnBackdrop = useRef(false);
 
   const handleTier1 = (checked) => {
     onChangeTier1?.(checked);
@@ -110,7 +111,11 @@ export function VinaConsentCheckbox({
           role="dialog"
           aria-modal="true"
           aria-label="Chính sách Bảo vệ Dữ liệu Cá nhân NĐ 13/2023"
-          onClick={() => setPolicyModalOpen(false)}
+          onMouseDown={(e) => { downOnBackdrop.current = e.target === e.currentTarget; }}
+          onClick={(e) => {
+            if (downOnBackdrop.current && e.target === e.currentTarget) setPolicyModalOpen(false);
+            downOnBackdrop.current = false;
+          }}
         >
           <div className="vc-modal" onClick={(e) => e.stopPropagation()}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
@@ -120,7 +125,11 @@ export function VinaConsentCheckbox({
               <button
                 type="button"
                 className="vc-btn"
-                onClick={() => setPolicyModalOpen(false)}
+                onMouseDown={(e) => { downOnBackdrop.current = e.target === e.currentTarget; }}
+          onClick={(e) => {
+            if (downOnBackdrop.current && e.target === e.currentTarget) setPolicyModalOpen(false);
+            downOnBackdrop.current = false;
+          }}
                 aria-label="Đóng chính sách"
               >
                 Đóng
