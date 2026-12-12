@@ -69,6 +69,7 @@ export function VinaCopilotDrawer({
   const [authLocked, setAuthLocked] = useState(false);
   const [conversationId, setConversationId] = useState(cachedInit?.conversationId || null);
   const [meta, setMeta] = useState(null);
+  const [dynamicChips, setDynamicChips] = useState(null);
   const [messages, setMessages] = useState(
     cachedInit?.messages || [{ id: 'welcome', role: 'assistant', content: welcomeMessage }]
   );
@@ -122,7 +123,19 @@ export function VinaCopilotDrawer({
           if (unauth) {
             try { localStorage.removeItem(storageKey); } catch {}
             setConversationId(null);
+            setDynamicChips(null);
             setMessages([{ id: 'welcome', role: 'assistant', content: welcomeMessage }]);
+          } else {
+            // Strip any stale "Đăng nhập tài khoản..." nudge from initial welcome message once authenticated
+            setMessages((prev) => {
+              if (prev.length === 1 && prev[0]?.id === 'welcome') {
+                const cleaned = String(prev[0].content || '').replace(/\s*Đăng nhập tài khoản[^.]*\./i, '').trim();
+                if (cleaned && cleaned !== prev[0].content) {
+                  return [{ ...prev[0], content: cleaned }];
+                }
+              }
+              return prev;
+            });
           }
         }
       })
@@ -173,9 +186,10 @@ export function VinaCopilotDrawer({
             ? 'OpenAI'
             : 'Tiếng Việt nội bộ')
     : providerLabel;
-  const chips = suggestedPrompts?.length
+  const baseChips = suggestedPrompts?.length
     ? suggestedPrompts
     : (meta?.persona?.suggestedPrompts?.length ? meta.persona.suggestedPrompts : []);
+  const chips = (Array.isArray(dynamicChips) && dynamicChips.length > 0 ? dynamicChips : baseChips).slice(0, 4);
 
   const dispatchClientAction = (actionData, rawResponse = null, closeDrawer = false) => {
     if (!actionData || typeof actionData !== 'object') return;
@@ -231,6 +245,10 @@ export function VinaCopilotDrawer({
           blockedByRbac: Boolean(data?.blockedByRbac) || res.status === 401 || res.status === 403
         }
       ]);
+
+      if (Array.isArray(data?.suggestedPrompts) && data.suggestedPrompts.length > 0) {
+        setDynamicChips(data.suggestedPrompts);
+      }
 
       if (rawAction?.action === 'openVideoStudio') {
         dispatchClientAction(rawAction, data, false);
@@ -359,6 +377,7 @@ export function VinaCopilotDrawer({
                 style={{ cursor: 'pointer', border: '1px solid rgba(255,255,255,0.35)', background: 'rgba(255,255,255,0.12)', color: '#fff' }}
                 onClick={() => {
                   setConversationId(null);
+                  setDynamicChips(null);
                   setMessages([{ id: 'welcome', role: 'assistant', content: welcomeMessage }]);
                   try { localStorage.removeItem(storageKey); } catch {}
                 }}
@@ -377,21 +396,6 @@ export function VinaCopilotDrawer({
               </button>
             </div>
           </header>
-
-          {!copilotLocked && chips.length > 0 ? (
-            <div className="vc-copilot-prompts">
-              {chips.map((prompt) => (
-                <button
-                  key={prompt}
-                  type="button"
-                  className="vc-prompt-chip"
-                  onClick={() => sendPrompt(prompt)}
-                >
-                  {prompt}
-                </button>
-              ))}
-            </div>
-          ) : null}
 
           <div className="vc-copilot-messages">
             {copilotLocked ? (
@@ -527,6 +531,55 @@ export function VinaCopilotDrawer({
                 ) : null}
               </div>
             ))}
+            {busy && !copilotLocked ? (
+              <div className="vc-msg vc-msg-bot" style={{ opacity: 0.78, fontSize: '12.5px' }}>
+                Đang tra cứu dữ liệu &amp; tạo câu hỏi gợi ý tiếp theo...
+              </div>
+            ) : null}
+
+            {!copilotLocked && !busy && chips.length > 0 ? (
+              <div
+                className="vc-copilot-quick-replies"
+                role="group"
+                aria-label="Gợi ý câu hỏi tiếp theo"
+                style={{
+                  display: 'flex',
+                  flexWrap: 'wrap',
+                  justifyContent: 'flex-end',
+                  gap: '7px',
+                  marginTop: '6px',
+                  padding: '4px 0 2px',
+                  overflowX: 'visible'
+                }}
+              >
+                {chips.map((prompt) => (
+                  <button
+                    key={prompt}
+                    type="button"
+                    onClick={() => sendPrompt(prompt)}
+                    style={{
+                      border: '1.5px solid #00703c',
+                      background: '#ffffff',
+                      color: '#00703c',
+                      borderRadius: '999px',
+                      padding: '6px 12px',
+                      fontSize: '12.5px',
+                      fontWeight: 600,
+                      lineHeight: 1.35,
+                      cursor: 'pointer',
+                      textAlign: 'left',
+                      whiteSpace: 'normal',
+                      boxShadow: '0 1px 3px rgba(0, 112, 60, 0.08)',
+                      transition: 'background 0.15s ease, transform 0.12s ease'
+                    }}
+                    onMouseEnter={(e) => { e.currentTarget.style.background = '#ecfdf5'; }}
+                    onMouseLeave={(e) => { e.currentTarget.style.background = '#ffffff'; }}
+                  >
+                    {prompt}
+                  </button>
+                ))}
+              </div>
+            ) : null}
             <div ref={endRef} />
           </div>
 

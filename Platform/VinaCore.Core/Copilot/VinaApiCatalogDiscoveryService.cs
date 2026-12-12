@@ -341,6 +341,62 @@ public sealed partial class VinaApiCatalogDiscoveryService
         return best;
     }
 
+    private static readonly HashSet<string> SearchStopWords = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "cho", "toi", "co", "bao", "nhieu", "quet", "xem", "lay", "kiem", "tra", "tim",
+        "liet", "ke", "tat", "ca", "hien", "thi", "cua", "trong", "nay", "la", "gi",
+        "cac", "nhung", "mot", "duoc", "khong", "hay", "giup", "voi", "dang", "ve",
+        "tu", "den", "theo", "va", "hoac", "nhu", "nao", "may", "so", "luong", "tong",
+        "active", "hoat", "dong", "he", "thong", "du", "lieu", "danh", "sach", "thong",
+        "how", "many", "list", "get", "show", "all", "the", "for", "me", "are", "is", "of", "in", "by"
+    };
+
+    private static readonly Dictionary<string, string[]> QuerySynonymExpansions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["user"] = ["users", "account", "accounts"],
+        ["users"] = ["user", "account", "accounts"],
+        ["nguoi"] = ["users", "user"],
+        ["taikhoan"] = ["users", "user", "accounts"],
+        ["order"] = ["orders"],
+        ["orders"] = ["order"],
+        ["don"] = ["orders", "order"],
+        ["invoice"] = ["invoices"],
+        ["invoices"] = ["invoice"],
+        ["session"] = ["sessions"],
+        ["sessions"] = ["session"],
+        ["phien"] = ["sessions", "session"],
+        ["license"] = ["licenses"],
+        ["licenses"] = ["license"],
+        ["client"] = ["clients"],
+        ["clients"] = ["client"],
+        ["tenant"] = ["tenants"],
+        ["tenants"] = ["tenant"],
+        ["product"] = ["products"],
+        ["products"] = ["product"],
+        ["stamp"] = ["stamps"],
+        ["stamps"] = ["stamp"],
+        ["tem"] = ["stamps", "stamp"],
+        ["ticket"] = ["tickets", "etickets"],
+        ["tickets"] = ["ticket", "etickets"],
+        ["employee"] = ["employees"],
+        ["employees"] = ["employee"],
+        ["customer"] = ["customers"],
+        ["customers"] = ["customer"],
+        ["notification"] = ["notifications"],
+        ["notifications"] = ["notification"],
+        ["thongbao"] = ["notifications", "notification"],
+        ["audit"] = ["audit", "logs"],
+        ["role"] = ["roles"],
+        ["roles"] = ["role"],
+        ["app"] = ["apps", "portal"],
+        ["apps"] = ["app", "portal"]
+    };
+
+    private static string Singularize(string token) =>
+        token.Length > 3 && token.EndsWith('s') && !token.EndsWith("ss", StringComparison.Ordinal)
+            ? token[..^1]
+            : token;
+
     /// <summary>
     /// Finds the most relevant authorized GET endpoints for a Vietnamese/English natural language prompt.
     /// </summary>
@@ -364,12 +420,85 @@ public sealed partial class VinaApiCatalogDiscoveryService
         }
 
         var normQuery = VinaVietnameseIntentRouter.Normalize(keyword);
-        var queryWords = normQuery.Split(' ', StringSplitOptions.RemoveEmptyEntries)
+        var rawWords = normQuery.Split([' ', '/', '-', '_', '.', ',', '?', '!'], StringSplitOptions.RemoveEmptyEntries)
             .Where(w => w.Length >= 2)
-            .Distinct()
             .ToArray();
 
-        if (queryWords.Length == 0)
+        // Preserve meaningful Vietnamese bigrams before stripping single stop words
+        var expandedTerms = new HashSet<string>(StringComparer.Ordinal);
+        if (normQuery.Contains("tai khoan", StringComparison.Ordinal) || normQuery.Contains("nguoi dung", StringComparison.Ordinal))
+        {
+            expandedTerms.Add("users");
+            expandedTerms.Add("user");
+        }
+        if (normQuery.Contains("thong bao", StringComparison.Ordinal))
+        {
+            expandedTerms.Add("notifications");
+            expandedTerms.Add("notification");
+        }
+        if (normQuery.Contains("hoa don", StringComparison.Ordinal))
+        {
+            expandedTerms.Add("invoices");
+            expandedTerms.Add("invoice");
+        }
+        if (normQuery.Contains("don hang", StringComparison.Ordinal))
+        {
+            expandedTerms.Add("orders");
+            expandedTerms.Add("order");
+        }
+        if (normQuery.Contains("phien dang nhap", StringComparison.Ordinal))
+        {
+            expandedTerms.Add("sessions");
+            expandedTerms.Add("session");
+        }
+        if (normQuery.Contains("ban quyen", StringComparison.Ordinal))
+        {
+            expandedTerms.Add("licenses");
+            expandedTerms.Add("license");
+        }
+        if (normQuery.Contains("to chuc", StringComparison.Ordinal))
+        {
+            expandedTerms.Add("tenants");
+            expandedTerms.Add("org");
+        }
+        if (normQuery.Contains("nhat ky", StringComparison.Ordinal))
+        {
+            expandedTerms.Add("audit");
+            expandedTerms.Add("logs");
+        }
+        if (normQuery.Contains("san pham", StringComparison.Ordinal))
+        {
+            expandedTerms.Add("products");
+            expandedTerms.Add("product");
+        }
+        if (normQuery.Contains("khach hang", StringComparison.Ordinal))
+        {
+            expandedTerms.Add("customers");
+            expandedTerms.Add("customer");
+        }
+        if (normQuery.Contains("nhan su", StringComparison.Ordinal) || normQuery.Contains("nhan vien", StringComparison.Ordinal))
+        {
+            expandedTerms.Add("employees");
+            expandedTerms.Add("employee");
+        }
+
+        var queryWords = rawWords
+            .Where(w => !SearchStopWords.Contains(w))
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+
+        foreach (var w in queryWords)
+        {
+            expandedTerms.Add(w);
+            var sing = Singularize(w);
+            if (sing != w) expandedTerms.Add(sing);
+            if (QuerySynonymExpansions.TryGetValue(w, out var syns))
+            {
+                foreach (var s in syns) expandedTerms.Add(s);
+            }
+        }
+
+        if (expandedTerms.Count == 0)
         {
             return filtered.Take(maxResults).ToList();
         }
@@ -379,27 +508,45 @@ public sealed partial class VinaApiCatalogDiscoveryService
         {
             var score = 0;
             var normRoute = VinaVietnameseIntentRouter.Normalize(ep.RouteTemplate);
-            var normSummary = VinaVietnameseIntentRouter.Normalize(ep.Summary);
+            var routeSegs = normRoute.Split(['/', '-', '_'], StringSplitOptions.RemoveEmptyEntries)
+                .Where(s => s is not ("api" or "v1" or "v2") && !s.StartsWith('{'))
+                .ToArray();
+            var routeSegStems = routeSegs.Select(Singularize).ToHashSet(StringComparer.Ordinal);
+            var summaryTokens = VinaVietnameseIntentRouter.Normalize(ep.Summary)
+                .Split([' ', '.', ',', ':', ';', '[', ']', '(', ')', '{', '}', '·', '/', '-', '_'], StringSplitOptions.RemoveEmptyEntries)
+                .ToHashSet(StringComparer.Ordinal);
+            var paramTokens = ep.Parameters
+                .Select(p => VinaVietnameseIntentRouter.Normalize(p.Name))
+                .ToHashSet(StringComparer.Ordinal);
 
-            if (normRoute.Contains(normQuery, StringComparison.Ordinal) ||
-                normSummary.Contains(normQuery, StringComparison.Ordinal))
+            if (normRoute.Contains(normQuery, StringComparison.Ordinal))
             {
-                score += 12;
+                score += 18;
             }
 
-            foreach (var w in queryWords)
+            foreach (var term in expandedTerms)
             {
-                if (ep.SearchTokens.Any(t => t.Equals(w, StringComparison.Ordinal)))
+                var termStem = Singularize(term);
+                if (routeSegs.Contains(term, StringComparer.Ordinal))
+                {
+                    score += 15;
+                }
+                else if (routeSegStems.Contains(termStem))
+                {
+                    score += 12;
+                }
+                else if (summaryTokens.Contains(term) || summaryTokens.Contains(termStem))
                 {
                     score += 5;
                 }
-                else if (normRoute.Contains(w, StringComparison.Ordinal) || normSummary.Contains(w, StringComparison.Ordinal))
+                else if (paramTokens.Contains(term))
                 {
-                    score += 2;
+                    // Generic query params (e.g. active, status, page) must never outweigh resource route matches
+                    score += 1;
                 }
             }
 
-            if (score > 0)
+            if (score >= 5)
             {
                 scored.Add((ep, score));
             }

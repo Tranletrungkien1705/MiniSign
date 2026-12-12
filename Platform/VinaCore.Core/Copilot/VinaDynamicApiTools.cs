@@ -43,15 +43,17 @@ public sealed class VinaListAvailableApisTool : IVinaCopilotTool
         var keyword = arguments.TryGetValue("keyword", out var kwObj) ? kwObj?.ToString()?.Trim() : null;
         if (string.IsNullOrWhiteSpace(keyword) && arguments.TryGetValue("query", out var qObj))
         {
-            var rawQ = qObj?.ToString()?.Trim();
-            // Avoid treating generic "liệt kê api" prompt as a restrictive filter
-            var norm = VinaVietnameseIntentRouter.Normalize(rawQ ?? string.Empty);
-            if (!string.IsNullOrWhiteSpace(norm) &&
-                !norm.Contains("danh sach api") && !norm.Contains("liet ke api") &&
-                !norm.Contains("tat ca api") && !norm.Contains("all api") &&
-                !norm.Contains("quyen api") && !norm.Contains("api nao"))
+            keyword = qObj?.ToString()?.Trim();
+        }
+        if (!string.IsNullOrWhiteSpace(keyword))
+        {
+            // Avoid treating generic "liệt kê danh sách api ..." prompt as a restrictive filter
+            var norm = VinaVietnameseIntentRouter.Normalize(keyword);
+            if (norm.Contains("danh sach api") || norm.Contains("liet ke api") ||
+                norm.Contains("tat ca api") || norm.Contains("all api") ||
+                norm.Contains("quyen api") || norm.Contains("api nao"))
             {
-                keyword = rawQ;
+                keyword = null;
             }
         }
 
