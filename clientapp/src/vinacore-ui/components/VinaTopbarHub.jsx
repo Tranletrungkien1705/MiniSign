@@ -40,16 +40,279 @@ function resolveSsoOrigin() {
   return (typeof import.meta !== 'undefined' && import.meta.env?.VITE_SSO_ORIGIN) || 'https://minisso-pw2f.onrender.com';
 }
 
+function resolveMiniGateOrigin() {
+  if (typeof window === 'undefined') return '';
+  if (window.__VINACORE_CONFIG__?.miniGateBaseUrl) {
+    return String(window.__VINACORE_CONFIG__.miniGateBaseUrl).replace(/\/+$/, '');
+  }
+  const h = window.location.hostname.toLowerCase();
+  if (h.includes('minigate')) return '';
+  const envOrigin = typeof import.meta !== 'undefined' ? import.meta.env?.VITE_MINIGATE_ORIGIN : '';
+  return String(envOrigin || 'https://minigate-iskv.onrender.com').replace(/\/+$/, '');
+}
+
+function resolveCurrentAppSlug() {
+  if (typeof window === 'undefined') return '';
+  const cfgSlug = window.__VINACORE_CONFIG__?.appSlug || window.__VINACORE_CONFIG__?.appCode;
+  if (cfgSlug) return String(cfgSlug).trim().toLowerCase();
+  const host = window.location.hostname.toLowerCase();
+  if (host.endsWith('.onrender.com')) {
+    const sub = host.slice(0, -'.onrender.com'.length);
+    return sub.split('-')[0].toLowerCase();
+  }
+  return '';
+}
+
+function extractSessionRoles(session) {
+  const raw = [];
+  const pushVal = (v) => {
+    if (!v) return;
+    if (Array.isArray(v)) {
+      v.forEach(pushVal);
+    } else if (typeof v === 'string') {
+      v.split(/[,;]/).forEach((s) => {
+        const clean = s.trim();
+        if (clean) raw.push(clean);
+      });
+    }
+  };
+  pushVal(session?.roles);
+  pushVal(session?.role);
+  pushVal(session?.user?.roles);
+  pushVal(session?.user?.role);
+  return Array.from(new Set(raw));
+}
+
+function extractSessionEmail(session) {
+  return String(
+    session?.user?.email ||
+    session?.email ||
+    session?.user?.username ||
+    session?.user?.userName ||
+    ''
+  ).trim();
+}
+
+function isPrivilegedFallbackRole(roles) {
+  return roles.some((r) => /^(admin|superadmin)$/i.test(String(r).trim()));
+}
+
+const TOPBAR_HUB_CSS = `
+.vc-tb-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  height: 36px; min-width: 36px; padding: 0 11px;
+  border: 1px solid var(--vc-line, #e2e8f0); border-radius: 9px;
+  background: #ffffff; color: var(--vc-ink, #0f172a);
+  font-family: inherit; font-size: 13px; font-weight: 600; line-height: 1;
+  cursor: pointer; text-decoration: none; box-sizing: border-box;
+  transition: background .15s, border-color .15s, color .15s;
+}
+.vc-tb-btn:hover, .vc-tb-btn.is-open {
+  background: var(--vc-brand-soft, #ecfdf5);
+  border-color: #a7f3d0;
+  color: var(--vc-brand, #00703c);
+}
+.vc-tb-btn-label { white-space: nowrap; }
+.vc-tb-icon { width: 36px; padding: 0; position: relative; }
+.vc-tb-badge {
+  position: absolute; top: -5px; right: -5px; min-width: 18px; height: 18px; padding: 0 5px;
+  border-radius: 999px; background: #dc2626; color: #ffffff;
+  font-size: 10.5px; font-weight: 700; box-sizing: border-box;
+  display: inline-flex; align-items: center; justify-content: center; border: 2px solid #ffffff;
+}
+.vc-pop {
+  position: absolute; top: calc(100% + 8px); z-index: 1350;
+  width: min(460px, 92vw); max-width: calc(100vw - 24px);
+  background: #ffffff; border: 1px solid #e2e8f0; border-radius: 14px;
+  box-shadow: 0 20px 50px rgba(15, 23, 42, 0.18);
+  padding: 12px; box-sizing: border-box; color: #0f172a; text-align: left;
+}
+.vc-pop-left { left: 0; }
+.vc-pop-right { right: 0; width: min(380px, 92vw); }
+.vc-pop-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  margin-bottom: 10px; font-size: 13px; color: #0f172a;
+}
+.vc-pop-head strong { font-weight: 700; color: #0f172a; }
+.vc-pop-tabs {
+  display: flex; gap: 4px; padding: 3px; margin-bottom: 10px;
+  border-radius: 9px; background: #f1f5f9; border: 1px solid #e2e8f0;
+}
+.vc-pop-tab {
+  flex: 1; border: none; background: transparent; border-radius: 7px; padding: 5px 8px;
+  font: inherit; font-size: 11.5px; font-weight: 600; color: #475569; cursor: pointer;
+  transition: background .15s, color .15s, box-shadow .15s;
+}
+.vc-pop-tab:hover { color: #0f172a; }
+.vc-pop-tab.is-active {
+  background: #ffffff; color: var(--vc-brand, #00703c);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
+}
+.vc-pop-link {
+  display: inline-flex; align-items: center; gap: 3px; border: none; background: none;
+  padding: 4px 0; font: inherit; font-size: 12px; font-weight: 700;
+  color: var(--vc-brand, #00703c); cursor: pointer; text-decoration: none; white-space: nowrap;
+}
+.vc-pop-link:hover { text-decoration: underline; }
+.vc-pop-search { position: relative; margin-bottom: 10px; }
+.vc-pop-search svg {
+  position: absolute; left: 10px; top: 50%; transform: translateY(-50%);
+  color: #64748b; pointer-events: none;
+}
+.vc-pop-search input {
+  width: 100%; box-sizing: border-box; padding: 7px 10px 7px 34px; min-height: 36px;
+  font-family: inherit; font-size: 13px; color: #0f172a;
+  border: 1px solid #e2e8f0; border-radius: 8px; background: #f8fafc; outline: none;
+}
+.vc-pop-search input:focus {
+  border-color: var(--vc-brand, #00703c); background: #ffffff;
+  box-shadow: 0 0 0 3px rgba(0, 112, 60, 0.14);
+}
+.vc-pop-grid {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px;
+  max-height: 340px; overflow-y: auto; padding: 1px;
+}
+.vc-pop-app {
+  display: flex; flex-direction: column; gap: 2px; padding: 9px 10px;
+  border-radius: 9px; border: 1px solid #e2e8f0; background: #f8fafc;
+  min-width: 0; text-decoration: none; box-sizing: border-box;
+  transition: border-color .15s, background .15s, transform .15s, box-shadow .15s;
+}
+.vc-pop-app:hover {
+  border-color: var(--vc-brand, #00703c); background: #ffffff;
+  transform: translateY(-1px); box-shadow: 0 4px 12px rgba(15, 23, 42, 0.08);
+}
+.vc-pop-app-name {
+  font-size: 12.5px; font-weight: 700; color: var(--vc-brand, #00703c);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 1.35;
+}
+.vc-pop-app-cat {
+  font-size: 11px; color: #64748b;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 1.3;
+}
+.vc-pop-list { display: flex; flex-direction: column; gap: 8px; max-height: 320px; overflow-y: auto; }
+.vc-pop-notif {
+  display: block; padding: 9px 11px; border-radius: 9px;
+  border: 1px solid #e2e8f0; background: #ffffff; color: #0f172a; text-decoration: none;
+}
+.vc-pop-notif.unread { background: var(--vc-brand-soft, #ecfdf5); border-color: #a7f3d0; }
+.vc-pop-notif-title { font-size: 12.5px; font-weight: 700; color: #0f172a; }
+.vc-pop-notif-desc { font-size: 11.5px; color: #475569; margin-top: 2px; }
+.vc-pop-empty {
+  grid-column: 1 / -1; text-align: center; color: #64748b; font-size: 12.5px; padding: 16px;
+}
+@media (max-width: 480px) {
+  .vc-pop-grid { grid-template-columns: 1fr; }
+}
+`;
+
+function installTopbarHubCssOnce() {
+  if (typeof document === 'undefined') return;
+  if (document.getElementById('vc-topbar-hub-css')) return;
+  const style = document.createElement('style');
+  style.id = 'vc-topbar-hub-css';
+  style.textContent = TOPBAR_HUB_CSS;
+  document.head.appendChild(style);
+}
+
 /**
- * Nút chuyển ứng dụng dạng lưới (⊞ Ứng dụng) đặt trên Topbar — thay thế thanh dọc thứ 2 bên trái.
- * Đọc động danh sách ứng dụng từ DB MiniSSO (/api/v1/portal/apps).
+ * Nút chuyển ứng dụng dạng lưới (⊞ Ứng dụng) đặt trên Topbar — kiểm soát tập trung bởi MiniGate App-Access RBAC.
+ * - Tài khoản công khai / chưa đăng nhập (/api/auth/session -> !authenticated): ẨN HOÀN TOÀN (return null).
+ * - Đã đăng nhập: hỏi MiniGate (/api/v1/app-access/allowed-apps) với timeout 4s; fail-closed cho role thường,
+ *   chỉ fallback khi user có role Admin/SuperAdmin; lọc chặt danh sách MiniSSO theo allowedAppSlugs.
  */
 export function VinaAppSwitcherButton() {
   const { t } = useVinaI18n();
   const [open, setOpen] = useState(false);
+  const [access, setAccess] = useState({
+    ready: false,
+    allowSwitcher: false,
+    allowedAll: false,
+    allowedAppSlugs: []
+  });
   const [apps, setApps] = useState([]);
+  const [appsLoaded, setAppsLoaded] = useState(false);
   const [q, setQ] = useState('');
   const wrapRef = useRef(null);
+
+  useEffect(() => {
+    installTopbarHubCssOnce();
+  }, []);
+
+  useEffect(() => {
+    let alive = true;
+    const hideAll = () => {
+      if (alive) {
+        setAccess({ ready: true, allowSwitcher: false, allowedAll: false, allowedAppSlugs: [] });
+      }
+    };
+
+    const resolveAccess = async () => {
+      let session = null;
+      try {
+        const sRes = await fetch('/api/auth/session', { credentials: 'include' });
+        if (!sRes.ok) {
+          hideAll();
+          return;
+        }
+        session = await sRes.json();
+      } catch {
+        hideAll();
+        return;
+      }
+
+      // CRITICAL PUBLIC GATE: công khai / chưa đăng nhập tuyệt đối không render nút ⊞ Ứng dụng
+      if (!session?.authenticated) {
+        hideAll();
+        return;
+      }
+
+      const email = extractSessionEmail(session);
+      const roles = extractSessionRoles(session);
+      const currentApp = resolveCurrentAppSlug();
+      const miniGateOrigin = resolveMiniGateOrigin();
+      const params = new URLSearchParams();
+      if (email) params.set('email', email);
+      if (roles.length > 0) params.set('roles', roles.join(','));
+      if (currentApp) params.set('currentApp', currentApp);
+
+      const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      const timer = ctrl ? window.setTimeout(() => ctrl.abort(), 4000) : null;
+      try {
+        const res = await fetch(`${miniGateOrigin}/api/v1/app-access/allowed-apps?${params.toString()}`, {
+          credentials: miniGateOrigin ? 'omit' : 'include',
+          signal: ctrl?.signal
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data = await res.json();
+        if (!alive) return;
+        const allowedAll = Boolean(data?.allowedAll);
+        const slugs = Array.isArray(data?.allowedAppSlugs)
+          ? data.allowedAppSlugs.map((s) => String(s || '').trim().toLowerCase()).filter(Boolean)
+          : [];
+        const hasMultipleApps = allowedAll || slugs.filter((s) => s !== '*').length > 1;
+        setAccess({
+          ready: true,
+          allowSwitcher: Boolean(data?.allowSwitcher) && hasMultipleApps,
+          allowedAll,
+          allowedAppSlugs: slugs
+        });
+      } catch {
+        if (!alive) return;
+        // Fail-closed cho mọi role không phải Admin / SuperAdmin khi MiniGate không phản hồi
+        if (isPrivilegedFallbackRole(roles)) {
+          setAccess({ ready: true, allowSwitcher: true, allowedAll: true, allowedAppSlugs: ['*'] });
+        } else {
+          hideAll();
+        }
+      } finally {
+        if (timer) window.clearTimeout(timer);
+      }
+    };
+
+    resolveAccess();
+    return () => { alive = false; };
+  }, []);
 
   useEffect(() => {
     const onDown = (e) => {
@@ -60,13 +323,29 @@ export function VinaAppSwitcherButton() {
   }, []);
 
   useEffect(() => {
-    if (!open || apps.length > 0) return;
+    if (!open || !access.allowSwitcher || appsLoaded) return;
+    let alive = true;
     const base = resolveSsoOrigin();
     fetch(`${base}/api/v1/portal/apps`, { credentials: 'omit' })
       .then((r) => (r.ok ? r.json() : []))
-      .then((list) => { if (Array.isArray(list)) setApps(list); })
-      .catch(() => {});
-  }, [open, apps.length]);
+      .then((list) => {
+        if (!alive) return;
+        const rawList = Array.isArray(list) ? list : [];
+        const allowedSet = new Set(access.allowedAppSlugs);
+        const permitted = access.allowedAll
+          ? rawList
+          : rawList.filter((a) => allowedSet.has(String(a?.slug || '').trim().toLowerCase()));
+        setApps(permitted);
+        setAppsLoaded(true);
+      })
+      .catch(() => {
+        if (alive) setAppsLoaded(true);
+      });
+    return () => { alive = false; };
+  }, [open, access.allowSwitcher, access.allowedAll, access.allowedAppSlugs, appsLoaded]);
+
+  if (!access.ready || !access.allowSwitcher) return null;
+  if (appsLoaded && apps.length <= 1) return null;
 
   const filtered = q.trim()
     ? apps.filter((a) => `${a.name} ${a.catLabel} ${a.slug}`.toLowerCase().includes(q.trim().toLowerCase()))
@@ -93,9 +372,11 @@ export function VinaAppSwitcherButton() {
         >
           <div className="vc-pop-head">
             <strong>{t('topbar.ecosystem', 'Hệ sinh thái VinaCore')} ({apps.length})</strong>
-            <a className="vc-pop-link" href={`${resolveSsoOrigin()}/portal`} onClick={() => setOpen(false)}>
-              {t('topbar.view_all', 'Xem tất cả')} <ArrowUpRightIcon />
-            </a>
+            {access.allowedAll && (
+              <a className="vc-pop-link" href={`${resolveSsoOrigin()}/portal`} onClick={() => setOpen(false)}>
+                {t('topbar.view_all', 'Xem tất cả')} <ArrowUpRightIcon />
+              </a>
+            )}
           </div>
           <div className="vc-pop-search">
             <SearchIcon />
@@ -123,7 +404,9 @@ export function VinaAppSwitcherButton() {
             ))}
             {filtered.length === 0 && (
               <div className="vc-pop-empty">
-                {t('portal.no_match', 'Không tìm thấy ứng dụng phù hợp.')}
+                {appsLoaded
+                  ? t('portal.no_match', 'Không tìm thấy ứng dụng phù hợp.')
+                  : t('common.loading', 'Đang tải danh sách ứng dụng...')}
               </div>
             )}
           </div>
@@ -189,6 +472,10 @@ export function VinaNotifBell() {
   });
   const wrapRef = useRef(null);
   const hostScope = typeof window !== 'undefined' ? window.location.host : 'local';
+
+  useEffect(() => {
+    installTopbarHubCssOnce();
+  }, []);
 
   useEffect(() => {
     const onDown = (e) => {
