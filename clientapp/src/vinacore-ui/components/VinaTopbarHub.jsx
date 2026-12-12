@@ -901,7 +901,7 @@ export function VinaRowDetailHost() {
       if (!target || typeof target.closest !== 'function') return;
       if (target.closest('button, a, input, select, textarea, [role="dialog"], .modal, .drawer')) return;
       const tr = target.closest('tbody tr');
-      if (!tr) return;
+      if (!tr || tr.hasAttribute('data-no-row-detail') || tr.closest('[data-no-row-detail="true"]')) return;
       const tds = Array.from(tr.querySelectorAll('td'));
       if (tds.length === 0 || (tds.length === 1 && tds[0].hasAttribute('colspan'))) return;
       const beforeDialogs = countDialogs();
@@ -916,7 +916,7 @@ export function VinaRowDetailHost() {
       }).filter(Boolean);
       if (fields.length === 0) return;
       window.setTimeout(() => {
-        if (window.location.href !== beforeUrl || countDialogs() > beforeDialogs) return;
+        if (!tr.isConnected || window.location.href !== beforeUrl || countDialogs() > beforeDialogs) return;
         setRowDetail({ title: fields[0]?.value || 'Chi tiết bản ghi', fields });
       }, 120);
     };

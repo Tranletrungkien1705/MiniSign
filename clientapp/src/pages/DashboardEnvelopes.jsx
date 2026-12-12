@@ -218,11 +218,11 @@ export function Dashboard() {
           </div>
         </div>
         <div className="table-wrap">
-          <table>
+          <table data-no-row-detail="true">
             <thead><tr><th>Mã hồ sơ</th><th>Tên tài liệu</th><th>Giai đoạn luồng</th><th>Tiến độ</th><th>Trạng thái</th><th>Ngày tạo</th><th></th></tr></thead>
             <tbody>
               {envs.slice(0, 6).map(e => (
-                <tr key={e.id} className="clickable" onClick={() => setOpenEnvId(e.id)}>
+                <tr key={e.id} className="clickable" data-no-row-detail="true" onClick={() => nav(`/envelopes/${e.id}`)}>
                   <td className="mono" style={{ fontWeight: 600 }}>{e.code}</td>
                   <td><div className="cell-ellipsis"><strong>{e.docName}</strong></div></td>
                   <td><Badge text={e.workflowStageText} css={e.workflowStageCss} /></td>
@@ -450,7 +450,7 @@ export function Envelopes() {
               <h1 className="card-title">Cấu hình &amp; Giám sát Luồng Ký Tuần tự / Song song (B3)</h1>
               <div className="muted">So sánh hồ sơ định tuyến Sequential (theo thứ tự #1 → #2 → #3) vs Parallel (đồng thời) và điều chỉnh bước ký</div>
             </div>
-            <button type="button" className="btn sm" onClick={() => { setEditEnv(null); setShowCreate(true) }}>
+            <button type="button" className="btn sm" onClick={() => nav('/envelopes/new')}>
               <Icon name="plus" size={14} /> Thiết lập Hồ sơ &amp; Luồng mới
             </button>
           </div>
@@ -460,11 +460,11 @@ export function Envelopes() {
             <div className="kpi"><div className="kpi-label">Hồ sơ đang chạy (Pending)</div><div className="kpi-val" style={{ color: 'var(--brand)' }}>{allEnvs.filter(e => e.status === 1).length}</div><div className="kpi-sub"><span>Nháp sẵn sàng phát hành: {allEnvs.filter(e => e.status === 0).length}</span></div></div>
           </div>
           <div className="table-wrap">
-            <table>
+            <table data-no-row-detail="true">
               <thead><tr><th>Mã HS</th><th>Tài liệu</th><th>Chế độ định tuyến</th><th>Chuỗi người ký</th><th>Trạng thái</th><th className="right">Điều chỉnh</th></tr></thead>
               <tbody>
                 {allEnvs.slice(0, 12).map(e => (
-                  <tr key={e.id} className="clickable" onClick={() => setOpenId(e.id)}>
+                  <tr key={e.id} className="clickable" data-no-row-detail="true" onClick={() => nav(`/envelopes/${e.id}`)}>
                     <td className="mono"><strong>{e.code}</strong></td>
                     <td>{e.docName}</td>
                     <td><Badge text={e.routingMode || 'Sequential'} css={e.routingMode === 'Parallel' ? 'info' : 'primary'} /></td>
@@ -482,7 +482,7 @@ export function Envelopes() {
                       {e.status === 0 ? (
                         <button type="button" className="btn success xs" onClick={ev => doPublish(e.id, ev)}>Phát hành</button>
                       ) : (
-                        <button type="button" className="btn ghost xs" onClick={() => setOpenId(e.id)}>Xem bước ký</button>
+                        <button type="button" className="btn ghost xs" onClick={() => nav(`/envelopes/${e.id}`)}>Xem bước ký</button>
                       )}
                     </td>
                   </tr>
@@ -506,22 +506,22 @@ export function Envelopes() {
             </div>
           </div>
           <div className="table-wrap" style={{ marginBottom: 14 }}>
-            <table>
+            <table data-no-row-detail="true">
               <thead><tr><th>Mã HS</th><th>Tài liệu</th><th>Trạng thái</th><th>Người ký / Lý do</th><th className="right">Xử lý Ủy quyền / Trả sửa</th></tr></thead>
               <tbody>
                 {govEnvs.slice(0, 10).map(e => (
-                  <tr key={e.id}>
+                  <tr key={e.id} className="clickable" data-no-row-detail="true" onClick={() => nav(`/envelopes/${e.id}`)}>
                     <td className="mono"><strong>{e.code}</strong></td>
                     <td>{e.docName}</td>
                     <td><Badge text={e.statusText} css={e.statusCss} /></td>
                     <td className="muted">{e.declineReason || `${e.signers.filter(s => s.status === 2).length}/${e.signers.length} đã ký`}</td>
-                    <td className="right">
+                    <td className="right" onClick={ev => ev.stopPropagation()}>
                       <div className="row" style={{ justifyContent: 'flex-end', gap: 5 }}>
                         <button type="button" className="btn ghost xs" onClick={ev => doRemind(e.id, ev)}>Gửi nhắc ký</button>
                         {(e.status === 0 || (e.status === 1 && !e.signers.some(s => s.status === 2))) && (
-                          <button type="button" className="btn xs" onClick={() => { setEditEnv(e); setShowCreate(true) }}>Ủy quyền / Đổi người ký</button>
+                          <button type="button" className="btn xs" onClick={() => nav(`/envelopes/${e.id}?edit=1`)}>Ủy quyền / Đổi người ký</button>
                         )}
-                        <button type="button" className="btn ghost xs" onClick={() => setOpenId(e.id)}>Chi tiết</button>
+                        <button type="button" className="btn ghost xs" onClick={() => nav(`/envelopes/${e.id}`)}>Chi tiết</button>
                       </div>
                     </td>
                   </tr>
@@ -564,7 +564,7 @@ export function Envelopes() {
               </button>
             )}
             <button type="button" className="btn ghost sm" onClick={doExpireCheck}>Kiểm tra quá hạn SLA</button>
-            <button type="button" className="btn sm" onClick={() => { setEditEnv(null); setShowCreate(true) }}><Icon name="plus" size={14} /> Tạo hồ sơ mới</button>
+            <button type="button" className="btn sm" onClick={() => nav('/envelopes/new')}><Icon name="plus" size={14} /> Tạo hồ sơ mới</button>
           </div>
         </div>
 
@@ -602,7 +602,7 @@ export function Envelopes() {
         </div>
 
         <div className="table-wrap">
-          <table>
+          <table data-no-row-detail="true">
             <thead>
               <tr>
                 <th style={{ width: 34 }}><input type="checkbox" aria-label="Chọn tất cả hồ sơ chờ ký" checked={allPendingSelected} onChange={toggleSelectAll} /></th>
@@ -617,7 +617,7 @@ export function Envelopes() {
             </thead>
             <tbody>
               {paged.items.map(e => (
-                <tr key={e.id} className="clickable" onClick={() => setOpenId(e.id)}>
+                <tr key={e.id} className="clickable" data-no-row-detail="true" onClick={() => nav(`/envelopes/${e.id}`)}>
                   <td onClick={ev => ev.stopPropagation()}>
                     {e.status === 1 ? (
                       <input type="checkbox" aria-label={`Chọn ${e.code}`} checked={selectedIds.includes(e.id)} onChange={ev => toggleSelect(e.id, ev)} />
@@ -638,7 +638,7 @@ export function Envelopes() {
                         <button type="button" className="btn success xs" onClick={ev => doPublish(e.id, ev)}>Phát hành</button>
                       )}
                       {(e.status === 0 || (e.status === 1 && !e.signers.some(s => s.status === 2))) && (
-                        <button type="button" className="btn ghost xs" title="Chỉnh sửa" onClick={() => { setEditEnv(e); setShowCreate(true) }}><Icon name="edit" size={12} /></button>
+                        <button type="button" className="btn ghost xs" title="Chỉnh sửa" onClick={() => nav(`/envelopes/${e.id}?edit=1`)}><Icon name="edit" size={12} /></button>
                       )}
                       <button type="button" className="btn ghost xs" title="Chứng nhận PDF" onClick={() => api.exportEnvelopeCertificatePdf(e.id)}><Icon name="printer" size={12} /></button>
                       {e.status !== 2 && (

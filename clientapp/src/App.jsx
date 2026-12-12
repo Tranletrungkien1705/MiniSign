@@ -3,6 +3,7 @@ import { Routes, Route, NavLink, Outlet, useLocation, useNavigate } from 'react-
 import { api } from './api'
 import { Flash, Icon, Modal } from './components/Ui'
 import { Dashboard, Envelopes } from './pages/DashboardEnvelopes'
+import { EnvelopeDetailPage } from './pages/EnvelopeDetailPage'
 import { Certs, Contacts } from './pages/CertsContacts'
 import { Verify, Sign, Logs } from './pages/VerifySignLogs'
 import { ReportsBi, OrgsMaster } from './pages/ReportsOrgs'
@@ -467,7 +468,7 @@ function Layout({ orgState, reloadOrgs }) {
               <button type="button" className="btn ghost sm" onClick={() => nav('/verify')}>
                 <Icon name="shield" size={14} /> Xác thực chữ ký
               </button>
-              <button type="button" className="btn sm" onClick={() => nav('/envelopes')}>
+              <button type="button" className="btn sm" onClick={() => nav('/envelopes/new')}>
                 <Icon name="plus" size={14} /> Trình ký mới
               </button>
             </div>
@@ -631,6 +632,8 @@ export default function App() {
         <Route path="/" element={<Layout orgState={orgState} reloadOrgs={loadOrgs} />}>
           <Route index element={<Dashboard />} />
           <Route path="envelopes" element={<Envelopes />} />
+          <Route path="envelopes/new" element={<EnvelopeDetailPage />} />
+          <Route path="envelopes/:id" element={<EnvelopeDetailPage />} />
           <Route path="certs" element={<Certs />} />
           <Route path="contacts" element={<Contacts />} />
           <Route path="masters/contacts" element={<Contacts />} />
