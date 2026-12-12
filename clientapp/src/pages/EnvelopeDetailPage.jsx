@@ -286,7 +286,7 @@ export function EnvelopeDetailPage() {
           </div>
         </div>
 
-        <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1.05fr) minmax(0, 1.25fr)', gap: 16, alignItems: 'start' }}>
+        <div className="env-create-grid">
           {/* Live Document Sheet Preview */}
           <div className="card" style={{ position: 'sticky', top: 72 }}>
             <div className="card-header">
@@ -435,9 +435,9 @@ export function EnvelopeDetailPage() {
       </div>
 
       {/* Split Workspace: Left Document Preview + Right 4 Tabs */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 0.88fr) minmax(0, 1.42fr)', gap: 16, alignItems: 'start' }}>
+      <div className="env-split-grid">
         {/* LEFT PANE: A4 Document Preview + Digital Signature Stamps + QR */}
-        <div className="card" style={{ position: 'sticky', top: 72 }}>
+        <div className="card env-preview-card">
           <div className="card-header">
             <div>
               <h2 className="card-title">Bản xem trước Tài liệu Ký số</h2>
@@ -448,13 +448,13 @@ export function EnvelopeDetailPage() {
             </button>
           </div>
 
-          <div style={{ background: '#fff', border: '1px solid var(--border-strong)', borderRadius: 10, padding: 20, boxShadow: 'var(--shadow-xs)' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12, borderBottom: '2px solid var(--brand)', paddingBottom: 12, marginBottom: 14 }}>
-              <div>
+          <div style={{ background: '#fff', border: '1px solid var(--border-strong)', borderRadius: 10, padding: 16, boxShadow: 'var(--shadow-xs)', overflow: 'hidden' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: 12, borderBottom: '2px solid var(--brand)', paddingBottom: 12, marginBottom: 14 }}>
+              <div style={{ minWidth: 0, flex: '1 1 180px' }}>
                 <div style={{ fontSize: 11, fontWeight: 700, textTransform: 'uppercase', color: 'var(--brand)', letterSpacing: '0.04em' }}>
                   {e.category} · {e.code}
                 </div>
-                <div style={{ fontSize: 16, fontWeight: 800, color: '#0f172a', marginTop: 2 }}>{e.docName}</div>
+                <div style={{ fontSize: 16, fontWeight: 800, color: '#0f172a', marginTop: 2, overflowWrap: 'anywhere' }}>{e.docName}</div>
                 <div className="muted" style={{ fontSize: 11.5, marginTop: 3 }}>
                   Hoàn tất: {e.completedAt ? fmtDateTime(e.completedAt) : 'Đang trong quy trình ký số'}
                 </div>
