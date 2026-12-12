@@ -327,15 +327,233 @@ export function VinaNotifBell() {
 }
 
 /**
- * Fallback double-click chi tiết dòng bảng toàn cục + Universal PDF Print Preview Modal (A4).
+ * Mở hộp thoại Phóng to ảnh / QR / Barcode / Con dấu / Sơ đồ SVG toàn cục (qua VinaRowDetailHost).
+ */
+export function openVinaMediaZoom(opts) {
+  if (typeof window === 'undefined' || !opts) return false;
+  const payload = typeof opts === 'string' ? { src: opts } : opts;
+  if (!payload.src) return false;
+  if (typeof window.__VINACORE_OPEN_MEDIA_ZOOM__ === 'function') {
+    window.__VINACORE_OPEN_MEDIA_ZOOM__(payload);
+    return true;
+  }
+  return false;
+}
+
+function installSilentRefreshFetchOnce() {
+  if (typeof window === 'undefined' || typeof window.fetch !== 'function') return;
+  if (window.__VINACORE_SILENT_REFRESH_FETCH__) return;
+  const nativeFetch = window.fetch.bind(window);
+  let inFlightRefresh = null;
+
+  const isSameOriginApi = (input) => {
+    try {
+      const rawUrl = typeof input === 'string' ? input : (input && typeof input.url === 'string' ? input.url : '');
+      if (!rawUrl) return false;
+      const u = new URL(rawUrl, window.location.origin);
+      if (u.origin !== window.location.origin) return false;
+      if (!u.pathname.startsWith('/api/')) return false;
+      if (u.pathname.startsWith('/api/auth/')) return false;
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  window.fetch = async (input, init) => {
+    const resp = await nativeFetch(input, init);
+    if (resp.status !== 401 || !isSameOriginApi(input)) return resp;
+    if (init && init._vcRefreshRetried) return resp;
+    if (typeof Request !== 'undefined' && input instanceof Request && input.bodyUsed) return resp;
+
+    try {
+      if (!inFlightRefresh) {
+        inFlightRefresh = nativeFetch('/api/auth/refresh', {
+          method: 'POST',
+          credentials: 'include'
+        })
+          .then((r) => (r.ok ? r.json().catch(() => ({ refreshed: true })) : { refreshed: false }))
+          .catch(() => ({ refreshed: false }))
+          .finally(() => { inFlightRefresh = null; });
+      }
+      const refreshResult = await inFlightRefresh;
+      if (!refreshResult || !refreshResult.refreshed) return resp;
+
+      const retryInit = init ? { ...init, _vcRefreshRetried: true } : { _vcRefreshRetried: true };
+      return await nativeFetch(input, retryInit);
+    } catch {
+      return resp;
+    }
+  };
+  window.__VINACORE_SILENT_REFRESH_FETCH__ = true;
+}
+
+function serializeSvgToDataUrl(svgEl) {
+  try {
+    const clone = svgEl.cloneNode(true);
+    if (!clone.getAttribute('xmlns')) clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+    const rect = svgEl.getBoundingClientRect();
+    if (!clone.getAttribute('viewBox') && rect.width > 0 && rect.height > 0) {
+      clone.setAttribute('viewBox', `0 0 ${Math.round(rect.width)} ${Math.round(rect.height)}`);
+    }
+    if (!clone.getAttribute('width') && rect.width > 0) clone.setAttribute('width', String(Math.round(rect.width)));
+    if (!clone.getAttribute('height') && rect.height > 0) clone.setAttribute('height', String(Math.round(rect.height)));
+    const markup = new XMLSerializer().serializeToString(clone);
+    return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(markup)}`;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Fallback double-click chi tiết dòng bảng toàn cục + Universal PDF Print Preview Modal (A4)
+ * + Universal Click-to-Zoom Lightbox (QR / Barcode / Ảnh / Con dấu / Sơ đồ SVG)
+ * + Silent Refresh Token 401 Interceptor.
  */
 export function VinaRowDetailHost() {
   const { t } = useVinaI18n();
   const [rowDetail, setRowDetail] = useState(null);
   const [pdfPreview, setPdfPreview] = useState(null);
   const [pdfReady, setPdfReady] = useState(false);
+  const [mediaZoom, setMediaZoom] = useState(null);
+  const [zoomScale, setZoomScale] = useState(1);
+  const [zoomRotate, setZoomRotate] = useState(0);
   const iframeRef = useRef(null);
   const activePdfRef = useRef(null);
+
+  useEffect(() => {
+    installSilentRefreshFetchOnce();
+    if (typeof document !== 'undefined' && !document.getElementById('vc-universal-zoom-css')) {
+      const style = document.createElement('style');
+      style.id = 'vc-universal-zoom-css';
+      style.textContent = [
+        '[data-zoomable="1"], [data-zoomable="true"], [data-zoomable],',
+        'img[src*="qr" i]:not([data-no-zoom="1"]), img[alt*="qr" i]:not([data-no-zoom="1"]),',
+        'img[alt*="barcode" i]:not([data-no-zoom="1"]), img[alt*="mã vạch" i]:not([data-no-zoom="1"]),',
+        'img.qr-thumb:not([data-no-zoom="1"]), .qr-svg-box svg:not([data-no-zoom="1"]),',
+        'table img:not([data-no-zoom="1"]):not(.vc-no-zoom) { cursor: zoom-in; }'
+      ].join('\n');
+      document.head.appendChild(style);
+    }
+  }, []);
+
+  const closeMediaZoom = () => {
+    setMediaZoom(null);
+    setZoomScale(1);
+    setZoomRotate(0);
+  };
+
+  useEffect(() => {
+    const openZoomHandler = (opts) => {
+      if (!opts || !opts.src) return;
+      setZoomScale(1);
+      setZoomRotate(0);
+      setMediaZoom({
+        src: String(opts.src),
+        title: opts.title || 'Xem phóng to',
+        subtitle: opts.subtitle || '',
+        kind: opts.kind || 'image', // 'qr' | 'barcode' | 'diagram' | 'seal' | 'image'
+        downloadName: opts.downloadName || (opts.kind === 'diagram' ? 'diagram.svg' : 'vinacore-media.png')
+      });
+    };
+    window.__VINACORE_OPEN_MEDIA_ZOOM__ = openZoomHandler;
+    return () => {
+      if (window.__VINACORE_OPEN_MEDIA_ZOOM__ === openZoomHandler) {
+        delete window.__VINACORE_OPEN_MEDIA_ZOOM__;
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!mediaZoom) return undefined;
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') closeMediaZoom();
+      else if (e.key === '+' || e.key === '=') setZoomScale((s) => Math.min(2.5, Number((s + 0.25).toFixed(2))));
+      else if (e.key === '-') setZoomScale((s) => Math.max(0.5, Number((s - 0.25).toFixed(2))));
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [mediaZoom]);
+
+  useEffect(() => {
+    const countDialogs = () =>
+      document.querySelectorAll('[role="dialog"], .modal, .modal-backdrop, .vc-lightbox, .qr-zoom-backdrop').length;
+    const openIfNoCustomModal = (beforeDialogs, payload) => {
+      window.setTimeout(() => {
+        if (countDialogs() > beforeDialogs) return;
+        setZoomScale(1);
+        setZoomRotate(0);
+        setMediaZoom(payload);
+      }, 45);
+    };
+
+    const onGlobalClick = (e) => {
+      if (e.defaultPrevented || e.button !== 0) return;
+      const target = e.target;
+      if (!target || typeof target.closest !== 'function') return;
+      if (target.closest('[data-no-zoom="1"], [data-custom-zoom="1"], [data-vc-lightbox="1"], .qr-zoom-trigger')) return;
+
+      const beforeDialogs = countDialogs();
+      const img = target.closest('img');
+      if (img) {
+        if (img.classList.contains('vc-no-zoom') || img.closest('.vc-tb-avatar, .vc-brand-logo, .vc-sidebar-logo')) return;
+        const src = img.currentSrc || img.getAttribute('src') || '';
+        if (!src) return;
+        const rect = img.getBoundingClientRect();
+        const explicitZoom = img.hasAttribute('data-zoomable') || Boolean(img.closest('[data-zoomable]'));
+        const metaText = `${src} ${img.alt || ''} ${img.title || ''} ${img.className || ''}`;
+        const isQr = /\b(qr|qrcode|vietqr|totp)\b|\/qr\b|qr[_-]|tem qr|mã qr/i.test(metaText) || Boolean(img.closest('.qr-box, .qr-card, .qr-thumb-wrap, .qr-svg-box'));
+        const isBarcode = /\b(barcode|code128|ean13)\b|mã vạch/i.test(metaText);
+        const isSeal = /\b(seal|cert|signature|stamp)\b|con dấu|chữ ký|chứng thư/i.test(metaText);
+        const insideInteractive = Boolean(img.closest('button, a'));
+        if (insideInteractive && !explicitZoom && !isQr && !isBarcode) return;
+        const maxDim = Math.max(rect.width, rect.height, img.naturalWidth || 0, img.naturalHeight || 0);
+        if (!explicitZoom && !isQr && !isBarcode && maxDim < 40) return;
+
+        const kind = isQr ? 'qr' : (isBarcode ? 'barcode' : (isSeal ? 'seal' : 'image'));
+        const title = img.getAttribute('data-zoom-title') || img.title || img.alt || (
+          kind === 'qr' ? 'Mã QR (Phóng to sẵn sàng quét)' :
+          kind === 'barcode' ? 'Mã vạch (Phóng to sẵn sàng quét)' :
+          kind === 'seal' ? 'Con dấu / Chữ ký số' : 'Ảnh phóng to'
+        );
+        const subtitle = img.getAttribute('data-zoom-subtitle') || '';
+        openIfNoCustomModal(beforeDialogs, {
+          src,
+          title,
+          subtitle,
+          kind,
+          downloadName: `${kind}-${Date.now()}.png`
+        });
+        return;
+      }
+
+      const svg = target.closest('svg');
+      if (svg) {
+        if (svg.closest('.recharts-wrapper') && !svg.hasAttribute('data-zoomable')) return;
+        const explicitZoom = svg.hasAttribute('data-zoomable') || Boolean(svg.closest('[data-zoomable]'));
+        const isQrBox = Boolean(svg.closest('.qr-svg-box, .qr-code, .qr-box, .barcode-box'));
+        const isRoleImg = svg.getAttribute('role') === 'img';
+        const rect = svg.getBoundingClientRect();
+        const isLargeContentSvg = rect.width >= 88 && rect.height >= 88;
+        if (!explicitZoom && !isQrBox && !(isRoleImg && isLargeContentSvg)) return;
+        if (svg.closest('button, a') && !explicitZoom && !isQrBox) return;
+
+        const dataUrl = serializeSvgToDataUrl(svg);
+        if (!dataUrl) return;
+        const kind = isQrBox ? 'qr' : 'diagram';
+        const title = svg.getAttribute('data-zoom-title') || svg.getAttribute('aria-label') || (kind === 'qr' ? 'Mã QR (Phóng to)' : 'Sơ đồ / Biểu đồ phóng to');
+        openIfNoCustomModal(beforeDialogs, {
+          src: dataUrl,
+          title,
+          subtitle: svg.getAttribute('data-zoom-subtitle') || '',
+          kind,
+          downloadName: `${kind}-${Date.now()}.svg`
+        });
+      }
+    };
+    document.addEventListener('click', onGlobalClick);
+    return () => document.removeEventListener('click', onGlobalClick);
+  }, []);
 
   const closePdfPreview = () => {
     const current = activePdfRef.current;
@@ -446,10 +664,168 @@ export function VinaRowDetailHost() {
     a.remove();
   };
 
-  if (!rowDetail && !pdfPreview) return null;
+  const handleDownloadMedia = () => {
+    if (!mediaZoom?.src) return;
+    const a = document.createElement('a');
+    a.href = mediaZoom.src;
+    a.download = mediaZoom.downloadName || 'vinacore-media.png';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+  };
+
+  if (!rowDetail && !pdfPreview && !mediaZoom) return null;
 
   return (
     <>
+      {mediaZoom && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={mediaZoom.title}
+          data-vc-lightbox="1"
+          onClick={closeMediaZoom}
+          style={{
+            position: 'fixed',
+            inset: 0,
+            zIndex: 1500,
+            background: 'rgba(15, 23, 42, 0.84)',
+            backdropFilter: 'blur(4px)',
+            display: 'flex',
+            flexDirection: 'column',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: 16
+          }}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              width: 'min(960px, 95vw)',
+              maxHeight: '92vh',
+              background: '#ffffff',
+              borderRadius: 16,
+              overflow: 'hidden',
+              boxShadow: '0 24px 64px rgba(0, 0, 0, 0.45)',
+              display: 'flex',
+              flexDirection: 'column'
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, padding: '12px 16px', borderBottom: '1px solid #e2e8f0', background: '#f8fafc', flexWrap: 'wrap' }}>
+              <div style={{ minWidth: 0, flex: '1 1 200px' }}>
+                <div style={{ fontSize: 15, fontWeight: 700, color: '#0f172a', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                  {mediaZoom.title}
+                </div>
+                <div style={{ fontSize: 12, color: '#64748b', marginTop: 2 }}>
+                  {mediaZoom.subtitle || (
+                    mediaZoom.kind === 'qr' ? 'Khung tương phản cao — Sẵn sàng quét bằng camera điện thoại' :
+                    mediaZoom.kind === 'barcode' ? 'Mã vạch sắc nét — Sẵn sàng đọc bằng máy quét hoặc điện thoại' :
+                    mediaZoom.kind === 'diagram' ? 'Sơ đồ / Biểu đồ độ nét cao — Dùng +/- để phóng to chi tiết' :
+                    'Chế độ xem phóng to toàn màn hình (ESC để đóng)'
+                  )}
+                </div>
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  onClick={() => setZoomScale((s) => Math.max(0.5, Number((s - 0.25).toFixed(2))))}
+                  style={{ border: '1px solid #cbd5e1', background: '#fff', color: '#0f172a', borderRadius: 8, padding: '5px 10px', fontSize: 12.5, fontWeight: 700, cursor: 'pointer' }}
+                >
+                  −
+                </button>
+                <span style={{ minWidth: 48, textAlign: 'center', fontSize: 12.5, fontWeight: 700, color: '#00703c' }}>
+                  {Math.round(zoomScale * 100)}%
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setZoomScale((s) => Math.min(2.5, Number((s + 0.25).toFixed(2))))}
+                  style={{ border: '1px solid #cbd5e1', background: '#fff', color: '#0f172a', borderRadius: 8, padding: '5px 10px', fontSize: 12.5, fontWeight: 700, cursor: 'pointer' }}
+                >
+                  +
+                </button>
+                <button
+                  type="button"
+                  onClick={() => { setZoomScale(1); setZoomRotate(0); }}
+                  style={{ border: '1px solid #cbd5e1', background: '#fff', color: '#334155', borderRadius: 8, padding: '5px 10px', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}
+                >
+                  100%
+                </button>
+                {mediaZoom.kind !== 'qr' && (
+                  <button
+                    type="button"
+                    onClick={() => setZoomRotate((r) => (r + 90) % 360)}
+                    style={{ border: '1px solid #cbd5e1', background: '#fff', color: '#334155', borderRadius: 8, padding: '5px 10px', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}
+                  >
+                    Xoay 90°
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={handleDownloadMedia}
+                  style={{ border: '1px solid #00703c', background: '#ecfdf5', color: '#00703c', borderRadius: 8, padding: '5px 12px', fontSize: 12.5, fontWeight: 700, cursor: 'pointer' }}
+                >
+                  Tải xuống
+                </button>
+                <button
+                  type="button"
+                  onClick={closeMediaZoom}
+                  style={{ border: '1px solid #cbd5e1', background: '#f1f5f9', color: '#0f172a', borderRadius: 8, padding: '5px 12px', fontSize: 12.5, fontWeight: 600, cursor: 'pointer' }}
+                >
+                  Đóng (ESC)
+                </button>
+              </div>
+            </div>
+            <div
+              style={{
+                flex: 1,
+                minHeight: 360,
+                maxHeight: '76vh',
+                overflow: 'auto',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                padding: 24,
+                background: (mediaZoom.kind === 'qr' || mediaZoom.kind === 'barcode' || mediaZoom.kind === 'seal' || mediaZoom.kind === 'diagram')
+                  ? '#f1f5f9'
+                  : '#0f172a'
+              }}
+            >
+              <div
+                style={{
+                  background: (mediaZoom.kind === 'qr' || mediaZoom.kind === 'barcode' || mediaZoom.kind === 'seal' || mediaZoom.kind === 'diagram')
+                    ? '#ffffff'
+                    : 'transparent',
+                  padding: mediaZoom.kind === 'qr' ? 22 : (mediaZoom.kind === 'barcode' ? '20px 28px' : (mediaZoom.kind === 'seal' || mediaZoom.kind === 'diagram' ? 16 : 0)),
+                  borderRadius: 14,
+                  border: mediaZoom.kind === 'qr' ? '2px solid #00703c' : (mediaZoom.kind === 'barcode' ? '1.5px solid #cbd5e1' : 'none'),
+                  boxShadow: (mediaZoom.kind === 'qr' || mediaZoom.kind === 'barcode') ? '0 10px 30px rgba(15,23,42,0.12)' : 'none',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center'
+                }}
+              >
+                <img
+                  src={mediaZoom.src}
+                  alt={mediaZoom.title}
+                  data-no-zoom="1"
+                  style={{
+                    display: 'block',
+                    width: mediaZoom.kind === 'qr' ? Math.round(340 * zoomScale) : 'auto',
+                    height: mediaZoom.kind === 'qr' ? Math.round(340 * zoomScale) : 'auto',
+                    maxWidth: mediaZoom.kind === 'qr' ? 'none' : `${Math.round(860 * zoomScale)}px`,
+                    maxHeight: mediaZoom.kind === 'qr' ? 'none' : `${Math.round(620 * zoomScale)}px`,
+                    minWidth: mediaZoom.kind === 'barcode' ? `${Math.round(420 * zoomScale)}px` : undefined,
+                    transform: zoomRotate ? `rotate(${zoomRotate}deg)` : undefined,
+                    transition: 'transform 0.16s ease, width 0.16s ease',
+                    imageRendering: (mediaZoom.kind === 'qr' || mediaZoom.kind === 'barcode') ? 'pixelated' : 'auto',
+                    objectFit: 'contain'
+                  }}
+                />
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
       {rowDetail && (
         <div
           role="dialog"
