@@ -120,16 +120,54 @@ public static class VinaSsoAuthEndpoints
         configure?.Invoke(opts);
         var authority = opts.Authority.TrimEnd('/');
 
-        // 1. Centralized MiniSSO Sign-In (Safe-Browsing-Clean Same-Origin by default; set SSO_BROWSER_REDIRECT=true for classic 302 OAuth PKCE redirect)
-        //    Ưu tiên tái sử dụng token còn hạn hoặc tự động đổi refresh_token -> vào thẳng giao diện, KHÔNG bắt đăng nhập lại!
+        // 1. Centralized MiniSSO Sign-In (Safe-Browsing-Clean Edge Broker + 60s Handoff Ticket + Same-Origin Login)
+        //    - Đã có cookie app này -> vào thẳng (0 click).
+        //    - Đã login ở BẤT KỲ app nào khác -> Edge SSO Broker cấp Handoff Ticket 60s dùng 1 lần -> vào thẳng (0 click, 0 báo đỏ!).
+        //    - Chưa login ở đâu cả -> hiện form đăng nhập same-origin -> tự đồng bộ phiên lên Edge Broker cho 39 app còn lại.
         var useBrowserRedirect = string.Equals(
             Environment.GetEnvironmentVariable("SSO_BROWSER_REDIRECT"),
             "true",
             StringComparison.OrdinalIgnoreCase);
 
+        var edgeBrokerUrl = ResolveEdgeBrokerUrl(authority);
+
+        async Task<string?> TryBuildEdgeEstablishUrlAsync(HttpContext ctx, string? refreshToken, string safeReturn)
+        {
+            if (useBrowserRedirect || string.IsNullOrWhiteSpace(edgeBrokerUrl) || string.IsNullOrWhiteSpace(refreshToken))
+                return null;
+            try
+            {
+                var httpFactory = ctx.RequestServices.GetService<IHttpClientFactory>();
+                var mintPayload = JsonSerializer.Serialize(new
+                {
+                    refreshToken,
+                    targetOrigin = edgeBrokerUrl
+                });
+                var (mintResp, mintBody) = await PostJsonWithRetryAsync(
+                    httpFactory, opts.HttpClientName, $"{authority}/api/auth/handoff/mint", mintPayload, ctx.RequestAborted);
+                if (mintResp is not null && mintResp.IsSuccessStatusCode && !string.IsNullOrWhiteSpace(mintBody))
+                {
+                    using var mDoc = JsonDocument.Parse(mintBody);
+                    if (mDoc.RootElement.TryGetProperty("ticket", out var tkEl) && tkEl.GetString() is { Length: > 0 } brokerTicket)
+                    {
+                        var isHttps = IsEffectivelyHttps(ctx);
+                        var origin = $"{(isHttps ? "https" : ctx.Request.Scheme)}://{ctx.Request.Host}";
+                        var fullReturn = $"{origin}{safeReturn}";
+                        return $"{edgeBrokerUrl}/edge/sso/establish" +
+                               $"?ticket={Uri.EscapeDataString(brokerTicket)}" +
+                               $"&returnTo={Uri.EscapeDataString(fullReturn)}";
+                    }
+                }
+            }
+            catch { }
+            return null;
+        }
+
         async Task<IResult> HandleSsoSignInAsync(HttpContext ctx, string? returnTo, bool? force)
         {
             var safeReturn = SanitizeLocalReturnTo(returnTo);
+            var isHttps = IsEffectivelyHttps(ctx);
+            var origin = $"{(isHttps ? "https" : ctx.Request.Scheme)}://{ctx.Request.Host}";
 
             if (force != true)
             {
@@ -156,6 +194,16 @@ public static class VinaSsoAuthEndpoints
 
             if (!useBrowserRedirect)
             {
+                var alreadyChecked = string.Equals(ctx.Request.Query["checked"].FirstOrDefault(), "1", StringComparison.Ordinal);
+                if (!alreadyChecked && force != true && !string.IsNullOrWhiteSpace(edgeBrokerUrl))
+                {
+                    var checkUrl =
+                        $"{edgeBrokerUrl}/edge/sso/check" +
+                        $"?target={Uri.EscapeDataString(origin)}" +
+                        $"&returnTo={Uri.EscapeDataString(safeReturn)}";
+                    return Results.Redirect(checkUrl);
+                }
+
                 ctx.Response.Headers.CacheControl = "no-store, no-cache, must-revalidate";
                 return Results.Content(RenderSameOriginSsoHtml(safeReturn, ctx.Request.Host.Host), "text/html; charset=utf-8");
             }
@@ -167,7 +215,6 @@ public static class VinaSsoAuthEndpoints
             var tx = new SsoTxPayload(state, verifier, safeReturn, DateTimeOffset.UtcNow.AddMinutes(10).ToUnixTimeSeconds());
             var txEncoded = Base64Url(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(tx)));
 
-            var isHttps = IsEffectivelyHttps(ctx);
             ctx.Response.Cookies.Append(TxCookieName, txEncoded, new CookieOptions
             {
                 HttpOnly = true,
@@ -177,7 +224,6 @@ public static class VinaSsoAuthEndpoints
                 Path = "/"
             });
 
-            var origin = $"{(isHttps ? "https" : ctx.Request.Scheme)}://{ctx.Request.Host}";
             var redirectUri = $"{origin}{opts.CallbackPath}";
             var authorizeUrl =
                 $"{authority}/oauth/authorize" +
@@ -194,6 +240,43 @@ public static class VinaSsoAuthEndpoints
 
         app.MapGet("/sso-signin", (HttpContext ctx, string? returnTo, bool? force) => HandleSsoSignInAsync(ctx, returnTo, force)).AllowAnonymous();
         app.MapGet("/api/auth/sso/login", (HttpContext ctx, string? returnTo, bool? force) => HandleSsoSignInAsync(ctx, returnTo, force)).AllowAnonymous();
+
+        // 1a. Single-Use 60s Handoff Ticket Exchange (called via silent Edge SSO Broker -> 0-click cross-app login!)
+        app.MapGet("/sso-handoff", async (HttpContext ctx, string? ticket, string? returnTo) =>
+        {
+            var safeReturn = SanitizeLocalReturnTo(returnTo);
+            var fallback = $"/sso-signin?checked=1&returnTo={Uri.EscapeDataString(safeReturn)}";
+            if (string.IsNullOrWhiteSpace(ticket))
+                return Results.Redirect(fallback);
+
+            var isHttps = IsEffectivelyHttps(ctx);
+            var origin = $"{(isHttps ? "https" : ctx.Request.Scheme)}://{ctx.Request.Host}";
+            var httpFactory = ctx.RequestServices.GetService<IHttpClientFactory>();
+            var exPayload = JsonSerializer.Serialize(new { ticket = ticket.Trim(), targetOrigin = origin });
+            var (exResp, exBody) = await PostJsonWithRetryAsync(
+                httpFactory, opts.HttpClientName, $"{authority}/api/auth/handoff/exchange", exPayload, ctx.RequestAborted);
+
+            if (exResp is null || !exResp.IsSuccessStatusCode || string.IsNullOrWhiteSpace(exBody))
+                return Results.Redirect(fallback);
+
+            try
+            {
+                using var doc = JsonDocument.Parse(exBody);
+                var root = doc.RootElement;
+                var at = root.TryGetProperty("accessToken", out var atEl) ? atEl.GetString() : null;
+                var rt = root.TryGetProperty("refreshToken", out var rtEl) ? rtEl.GetString() : null;
+                var exp = root.TryGetProperty("expiresIn", out var expEl) && expEl.TryGetInt32(out var expVal) ? expVal : 7200;
+                if (string.IsNullOrWhiteSpace(at))
+                    return Results.Redirect(fallback);
+
+                WriteAuthCookies(ctx, opts, at, rt, exp);
+                return Results.Redirect(safeReturn);
+            }
+            catch
+            {
+                return Results.Redirect(fallback);
+            }
+        }).AllowAnonymous();
 
         // 1b. Same-Origin Server-to-Server MiniSSO Login & MFA Verify (Zero cross-domain browser redirect -> Zero Chrome Safe Browsing red warning!)
         app.MapPost("/api/auth/sso/direct-login", async (VinaSsoDirectLoginReq dto, HttpContext ctx) =>
@@ -244,7 +327,9 @@ public static class VinaSsoAuthEndpoints
                     return Results.Json(new { error = "MiniSSO không trả về phiên đăng nhập hợp lệ." }, statusCode: 502);
 
                 WriteAuthCookies(ctx, opts, at, rt, exp);
-                return Results.Ok(new { ok = true, returnTo = SanitizeLocalReturnTo(dto?.ReturnTo) });
+                var safeReturn = SanitizeLocalReturnTo(dto?.ReturnTo);
+                var establishUrl = await TryBuildEdgeEstablishUrlAsync(ctx, rt, safeReturn);
+                return Results.Ok(new { ok = true, returnTo = establishUrl ?? safeReturn });
             }
             catch
             {
@@ -280,7 +365,9 @@ public static class VinaSsoAuthEndpoints
                     return Results.Json(new { error = "MiniSSO không trả về phiên hợp lệ sau MFA." }, statusCode: 502);
 
                 WriteAuthCookies(ctx, opts, at, rt, exp);
-                return Results.Ok(new { ok = true, returnTo = SanitizeLocalReturnTo(dto.ReturnTo) });
+                var safeReturn = SanitizeLocalReturnTo(dto.ReturnTo);
+                var establishUrl = await TryBuildEdgeEstablishUrlAsync(ctx, rt, safeReturn);
+                return Results.Ok(new { ok = true, returnTo = establishUrl ?? safeReturn });
             }
             catch
             {
@@ -441,7 +528,9 @@ public static class VinaSsoAuthEndpoints
             var origin = $"{(isHttps ? "https" : ctx.Request.Scheme)}://{ctx.Request.Host}";
             var ssoLogoutUrl = useBrowserRedirect
                 ? $"{authority}/oauth/logout?post_logout_redirect_uri={Uri.EscapeDataString(origin + "/")}"
-                : "/sso-signin?returnTo=%2F";
+                : (!string.IsNullOrWhiteSpace(edgeBrokerUrl)
+                    ? $"{edgeBrokerUrl}/edge/sso/logout?returnTo={Uri.EscapeDataString(origin + "/sso-signin?checked=1")}"
+                    : "/sso-signin?checked=1&returnTo=%2F");
             return Results.Ok(new { ok = true, ssoLogoutUrl });
         }).AllowAnonymous();
 
@@ -694,6 +783,26 @@ public static class VinaSsoAuthEndpoints
             return new ParsedJwtSession(sub, name, email, tenant, roleList.Distinct(StringComparer.OrdinalIgnoreCase).ToArray());
         }
         catch { return null; }
+    }
+
+    private static string ResolveEdgeBrokerUrl(string authority)
+    {
+        var configured = Environment.GetEnvironmentVariable("SSO_EDGE_BROKER_URL");
+        if (configured is not null)
+        {
+            var trimmed = configured.Trim().TrimEnd('/');
+            if (string.IsNullOrEmpty(trimmed) ||
+                string.Equals(trimmed, "off", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(trimmed, "none", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(trimmed, "false", StringComparison.OrdinalIgnoreCase))
+            {
+                return "";
+            }
+            return trimmed;
+        }
+        return authority.StartsWith("https://", StringComparison.OrdinalIgnoreCase)
+            ? "https://vinacore-edge-gateway.kientlt59.workers.dev"
+            : "";
     }
 
     private static string SanitizeLocalReturnTo(string? returnTo)
