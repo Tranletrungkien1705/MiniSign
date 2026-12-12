@@ -442,7 +442,7 @@ export function VinaImageUploader({
   ownerId = '',
   removable = true,
   disabled = false,
-  useEdgeR2 = false,
+  useEdgeR2 = true,
   previewSubtitle = '',
 }) {
   const { t } = useVinaI18n();
@@ -471,7 +471,7 @@ export function VinaImageUploader({
       const dataUrl = await compressImageFile(file, maxWidth, 0.82);
       const r2Base = (typeof window !== 'undefined' && window.__VINACORE_MEDIA_EDGE_URL__)
         ? String(window.__VINACORE_MEDIA_EDGE_URL__).replace(/\/+$/, '')
-        : '';
+        : 'https://vinacore-edge-gateway.kientlt59.workers.dev';
 
       if (r2Base && (useEdgeR2 || !uploadEndpoint)) {
         try {
