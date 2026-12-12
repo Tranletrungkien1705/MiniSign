@@ -1,5 +1,12 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { VinaAppSwitcherButton } from './VinaTopbarHub.jsx';
+import { VinaCrossAppIntegrationsButton } from './VinaCrossAppIntegrations.jsx';
+import {
+  VinaScreenAccessOverlay,
+  VinaScreenRbacButton,
+  canUserAccessScreen,
+  useVinaScreenRbac,
+} from './VinaScreenRbac.jsx';
 import './vina-sky-topbar.css';
 
 const MenuIcon = () => (
@@ -76,6 +83,7 @@ export function VinaSkyTopbar({
   const [visibleCount, setVisibleCount] = useState(groups.length || 8);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [mobileExpanded, setMobileExpanded] = useState({});
+  const { perms: rbacPerms } = useVinaScreenRbac();
 
   const topbarRef = useRef(null);
   const brandClusterRef = useRef(null);
@@ -89,7 +97,7 @@ export function VinaSkyTopbar({
     setPinnedKey(val);
   };
 
-  const normalizedGroups = useMemo(() => {
+  const allNormalizedGroups = useMemo(() => {
     return (groups || [])
       .filter((g) => g && (g.items?.length > 0 || g.to || g.onClick))
       .map((g, idx) => {
@@ -101,6 +109,19 @@ export function VinaSkyTopbar({
         return { ...g, id, items, isDirectSingle };
       });
   }, [groups]);
+
+  // Tự động lọc Nhóm màn hình & Màn hình theo Ma trận Phân quyền RBAC hiệu lực của user hiện tại
+  const normalizedGroups = useMemo(() => {
+    if (!rbacPerms || !rbacPerms.authenticated || rbacPerms.isAdmin || rbacPerms.allowAll) {
+      return allNormalizedGroups;
+    }
+    return allNormalizedGroups
+      .map((g) => {
+        const allowedItems = (g.items || []).filter((it) => canUserAccessScreen(rbacPerms, g, it));
+        return { ...g, items: allowedItems };
+      })
+      .filter((g) => g.items.length > 0);
+  }, [allNormalizedGroups, rbacPerms]);
 
   // Priority+ ResizeObserver watching topbar, brandCluster (after AppSwitcher mounts), and rightControls
   useEffect(() => {
@@ -461,9 +482,22 @@ export function VinaSkyTopbar({
         </div>
 
         <div className="vsky-topbar-right" ref={rightControlsRef}>
+          <VinaCrossAppIntegrationsButton brandName={brandName} />
+          <VinaScreenRbacButton perms={rbacPerms} brandName={brandName} allGroups={allNormalizedGroups} />
           {rightSlot}
         </div>
       </header>
+
+      <VinaScreenAccessOverlay
+        perms={rbacPerms}
+        allGroups={allNormalizedGroups}
+        activePath={activePath}
+        onGoHome={() => {
+          if (typeof onBrandClick === 'function') onBrandClick();
+          else if (typeof onNavigate === 'function') onNavigate({ to: '/' });
+          else if (typeof window !== 'undefined') window.location.assign('/');
+        }}
+      />
 
       {mobileOpen && (
         <div

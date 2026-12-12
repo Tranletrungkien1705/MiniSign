@@ -176,6 +176,22 @@ public static class VinaSsoAuthEndpoints
                         }
                     }
                 }
+                // 3. Hard API-layer Screen RBAC 403 Enforcement (chặn user thường gọi thẳng API Báo cáo / Quản trị khi không có quyền)
+                var effectiveJwtForRbac = ctx.Request.Headers.Authorization.FirstOrDefault() is { } ah && ah.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase)
+                    ? ah["Bearer ".Length..].Trim()
+                    : activeJwt;
+                var (rbacAllowed, rbacReason) = VinaCore.Core.Security.VinaScreenRbacEndpoints.CheckApiRequestAllowed(ctx, effectiveJwtForRbac);
+                if (!rbacAllowed)
+                {
+                    ctx.Response.StatusCode = StatusCodes.Status403Forbidden;
+                    ctx.Response.ContentType = "application/json; charset=utf-8";
+                    await ctx.Response.WriteAsync(JsonSerializer.Serialize(new
+                    {
+                        error = "FORBIDDEN_BY_RBAC",
+                        message = rbacReason ?? "Bạn không có quyền truy cập chức năng này."
+                    }));
+                    return;
+                }
             }
 
             await next();
@@ -686,6 +702,10 @@ public static class VinaSsoAuthEndpoints
                 return Results.Ok(new { access_token = accessToken, token_type = "Bearer", email });
             }).AllowAnonymous();
         }
+
+        // Auto-wire Shared Cross-App Integration Facade & Screen RBAC Matrix across all apps
+        VinaCore.Core.Integrations.VinaSharedServicesEndpoints.MapVinaSharedServicesEndpoints(app);
+        VinaCore.Core.Security.VinaScreenRbacEndpoints.MapVinaScreenRbacEndpoints(app);
 
         return app;
     }

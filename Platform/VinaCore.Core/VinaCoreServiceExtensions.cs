@@ -75,6 +75,16 @@ public static class VinaCoreServiceExtensions
             client.Timeout = TimeSpan.FromSeconds(25);
         });
 
+        // Stateless cookieless HttpClient for server-to-server MiniSSO calls (never share minisso.sid cookies across different users!)
+        services.AddHttpClient("VinaSsoAuth", client =>
+        {
+            client.Timeout = TimeSpan.FromSeconds(30);
+        }).ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler
+        {
+            UseCookies = false,
+            AllowAutoRedirect = false
+        });
+
         // Token-bound loopback HTTP client for Universal All-API Copilot (no auto-redirect, raw Cookie/Auth header forwarding)
         services.AddHttpClient(VinaDynamicApiExecutor.LoopbackClientName, client =>
         {
