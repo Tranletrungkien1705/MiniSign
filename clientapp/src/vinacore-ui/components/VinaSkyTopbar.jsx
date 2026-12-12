@@ -82,6 +82,12 @@ export function VinaSkyTopbar({
   const rightControlsRef = useRef(null);
   const navRef = useRef(null);
   const hoverTimer = useRef(null);
+  const pinnedKeyRef = useRef(null);
+
+  const setPinned = (val) => {
+    pinnedKeyRef.current = val;
+    setPinnedKey(val);
+  };
 
   const normalizedGroups = useMemo(() => {
     return (groups || [])
@@ -145,6 +151,11 @@ export function VinaSkyTopbar({
   useEffect(() => {
     const onDocDown = (e) => {
       if (navRef.current && !navRef.current.contains(e.target)) {
+        if (hoverTimer.current) {
+          window.clearTimeout(hoverTimer.current);
+          hoverTimer.current = null;
+        }
+        pinnedKeyRef.current = null;
         setOpenKey(null);
         setPinnedKey(null);
         setGroupFilter('');
@@ -152,6 +163,11 @@ export function VinaSkyTopbar({
     };
     const onKey = (e) => {
       if (e.key === 'Escape') {
+        if (hoverTimer.current) {
+          window.clearTimeout(hoverTimer.current);
+          hoverTimer.current = null;
+        }
+        pinnedKeyRef.current = null;
         setOpenKey(null);
         setPinnedKey(null);
         setGroupFilter('');
@@ -175,23 +191,27 @@ export function VinaSkyTopbar({
 
   const closeMenus = () => {
     clearTimer();
+    setPinned(null);
     setOpenKey(null);
-    setPinnedKey(null);
     setGroupFilter('');
   };
 
   const handleEnter = (key) => {
     clearTimer();
+    if (pinnedKeyRef.current && pinnedKeyRef.current !== key) {
+      setPinned(null);
+    }
     if (openKey !== key) setGroupFilter('');
     setOpenKey(key);
   };
 
   const handleLeave = (key) => {
     clearTimer();
-    if (pinnedKey === key) return;
+    if (pinnedKeyRef.current === key) return;
     hoverTimer.current = window.setTimeout(() => {
-      setOpenKey((cur) => (cur === key && pinnedKey !== key ? null : cur));
-    }, 170);
+      if (pinnedKeyRef.current === key) return;
+      setOpenKey((cur) => (cur === key ? null : cur));
+    }, 240);
   };
 
   const handleGroupClick = (g) => {
@@ -202,11 +222,11 @@ export function VinaSkyTopbar({
       return;
     }
     // Quy tắc chuẩn SkyCS: click tiêu đề nhóm KHÔNG rời màn đang mở — chỉ mở/ghim hoặc đóng dropdown
-    if (pinnedKey === g.id) {
-      setPinnedKey(null);
+    if (pinnedKeyRef.current === g.id) {
+      setPinned(null);
       setOpenKey(null);
     } else {
-      setPinnedKey(g.id);
+      setPinned(g.id);
       setOpenKey(g.id);
     }
   };
@@ -291,6 +311,7 @@ export function VinaSkyTopbar({
                     type="button"
                     className={`vsky-nav-tab${active ? ' active' : ''}${isOpen ? ' is-open' : ''}`}
                     aria-expanded={g.isDirectSingle ? undefined : isOpen}
+                    onMouseEnter={() => !g.isDirectSingle && handleEnter(g.id)}
                     onClick={() => handleGroupClick(g)}
                   >
                     <span>{g.label}</span>
@@ -301,7 +322,6 @@ export function VinaSkyTopbar({
                     <div
                       className={`vsky-dropdown${alignRight ? ' align-right' : ''}${twoCol ? ' is-wide' : ''}`}
                       onMouseEnter={() => handleEnter(g.id)}
-                      onMouseLeave={() => handleLeave(g.id)}
                     >
                       <div className="vsky-dd-title">
                         {g.label} ({g.items.length} màn hình)
@@ -363,11 +383,11 @@ export function VinaSkyTopbar({
                   aria-expanded={openKey === '__overflow__'}
                   onClick={() => {
                     clearTimer();
-                    if (pinnedKey === '__overflow__') {
-                      setPinnedKey(null);
+                    if (pinnedKeyRef.current === '__overflow__') {
+                      setPinned(null);
                       setOpenKey(null);
                     } else {
-                      setPinnedKey('__overflow__');
+                      setPinned('__overflow__');
                       setOpenKey('__overflow__');
                     }
                   }}
@@ -379,7 +399,6 @@ export function VinaSkyTopbar({
                   <div
                     className="vsky-dropdown vsky-dropdown-overflow"
                     onMouseEnter={() => handleEnter('__overflow__')}
-                    onMouseLeave={() => handleLeave('__overflow__')}
                   >
                     <div className="vsky-overflow-col">
                       <div className="vsky-dd-title">Nhóm khác ({overflowGroups.length})</div>
