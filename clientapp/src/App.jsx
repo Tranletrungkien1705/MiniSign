@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Routes, Route, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
+import { Routes, Route, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { api } from './api'
 import { Flash, Icon, Modal } from './components/Ui'
 import { Dashboard, Envelopes } from './pages/DashboardEnvelopes'
@@ -11,7 +11,6 @@ import { SignGateConsolePage } from './pages/SignGateConsolePage'
 import { UsbTokenStudioPage } from './pages/UsbTokenStudioPage'
 import './vinacore-ui/styles/vinacore-responsive.css'
 import {
-  VinaAppSwitcherButton,
   VinaNotifBell,
   VinaRowDetailHost,
   VinaLanguageSwitcher,
@@ -21,6 +20,7 @@ import {
   submitVinaConsent,
   useVinaPageExportContext
 } from './vinacore-ui'
+import { VinaSkyTopbar } from './vinacore-ui/components/VinaSkyTopbar.jsx'
 
 const MODULES = [
   {
@@ -62,13 +62,6 @@ const MODULES = [
   }
 ]
 
-const SIDEBAR_TIERS = [
-  ...MODULES[1].subs,
-  ...MODULES[2].subs,
-  ...MODULES[3].subs,
-  ...MODULES[0].subs
-]
-
 const ALL_SUBS = MODULES.flatMap(m => m.subs)
 
 function Layout({ orgState, reloadOrgs }) {
@@ -76,13 +69,9 @@ function Layout({ orgState, reloadOrgs }) {
   const nav = useNavigate()
   const { exportConfig } = useVinaPageExportContext()
   const isPublicRoute = loc.pathname.toLowerCase().startsWith('/verify')
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
   const [ssoError, setSsoError] = useState(() => {
     try { return new URLSearchParams(window.location.search).get('sso_error') || '' } catch { return '' }
   })
-  const [openGroups, setOpenGroups] = useState({})
-  const [mobileNavOpen, setMobileNavOpen] = useState(false)
-  const [subFilter, setSubFilter] = useState('')
   const [cmdOpen, setCmdOpen] = useState(false)
   const [cmdQ, setCmdQ] = useState('')
   const [signRole, setSignRole] = useState('Lãnh đạo ký')
@@ -172,8 +161,6 @@ function Layout({ orgState, reloadOrgs }) {
     }
   }, [])
 
-  useEffect(() => { setMobileNavOpen(false) }, [loc.pathname, loc.search])
-
   const activeMod = useMemo(() => MODULES.find(m => m.match(loc.pathname, loc.search)) || MODULES[0], [loc.pathname, loc.search])
   const activeSub = useMemo(() => ALL_SUBS.find(s => {
     const [sp, sq] = s.to.split('?')
@@ -181,11 +168,27 @@ function Layout({ orgState, reloadOrgs }) {
     return loc.pathname.toLowerCase() === sp.toLowerCase() || (sp !== '/' && loc.pathname.toLowerCase().startsWith(sp.toLowerCase()))
   }) || activeMod.subs[0], [activeMod, loc.pathname, loc.search])
 
-  useEffect(() => {
-    if (activeSub?.group) {
-      setOpenGroups(prev => (prev[activeSub.group] ? prev : { ...prev, [activeSub.group]: true }))
-    }
-  }, [activeSub?.group])
+  const skyGroups = useMemo(() => {
+    return MODULES.map(mod => ({
+      id: mod.key,
+      label: mod.label,
+      items: mod.subs.map(s => {
+        const [spPath, spQuery] = s.to.split('?')
+        const isItemActive = spQuery
+          ? loc.pathname.toLowerCase() === spPath.toLowerCase() && loc.search.includes(spQuery)
+          : (s.end
+              ? loc.pathname.toLowerCase() === spPath.toLowerCase() && !loc.search.includes('tab=')
+              : loc.pathname.toLowerCase() === spPath.toLowerCase() || (spPath !== '/' && loc.pathname.toLowerCase().startsWith(spPath.toLowerCase()) && !loc.search.includes('tab=governance')))
+        return {
+          id: `${mod.key}-${s.to}`,
+          label: s.label,
+          to: s.to,
+          end: s.end,
+          active: isItemActive,
+        }
+      })
+    }))
+  }, [loc.pathname, loc.search])
 
   const ssoRetrying = Boolean(
     ssoError &&
@@ -219,7 +222,6 @@ function Layout({ orgState, reloadOrgs }) {
     } catch {}
   }, [isPublicRoute, session.checked, session.authenticated, ssoError, startSsoLogin])
 
-
   useEffect(() => {
     const h = (e) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
@@ -228,7 +230,6 @@ function Layout({ orgState, reloadOrgs }) {
         setCmdOpen(false)
         setSessionModalOpen(false)
         setConsentOpen(false)
-        setMobileNavOpen(false)
       }
     }
     window.addEventListener('keydown', h)
@@ -253,15 +254,6 @@ function Layout({ orgState, reloadOrgs }) {
     return q ? all.filter(x => x.label.toLowerCase().includes(q) || x.cat.toLowerCase().includes(q)) : all
   }, [cmdQ])
 
-  const filteredSubs = SIDEBAR_TIERS.filter(s => !subFilter || `${s.label} ${s.group}`.toLowerCase().includes(subFilter.toLowerCase()))
-  const groupedSubs = filteredSubs.reduce((acc, s) => {
-    const last = acc[acc.length - 1]
-    if (last && last.group === s.group) last.items.push(s)
-    else acc.push({ group: s.group, items: [s] })
-    return acc
-  }, [])
-  const toggleGroup = (g) => setOpenGroups(prev => ({ ...prev, [g]: !prev[g] }))
-
   const handleOrgSwitch = async (id) => {
     await api.switchOrg(id)
     window.location.reload()
@@ -283,7 +275,6 @@ function Layout({ orgState, reloadOrgs }) {
   }
 
   const ssoRegisterUrl = session?.ssoRegisterUrl || 'https://minisso-pw2f.onrender.com/register'
-  const ssoPortalUrl = session?.ssoPortalUrl || 'https://minisso-pw2f.onrender.com/portal'
   const ssoAuthority = session?.ssoAuthority || 'https://minisso-pw2f.onrender.com'
 
   if (!isPublicRoute) {
@@ -313,172 +304,101 @@ function Layout({ orgState, reloadOrgs }) {
   const canExportPdf = !!exportConfig?.onExportPdf
 
   return (
-    <div className={`vc-shell ${sidebarCollapsed ? 'sidebar-collapsed' : ''}`}>
+    <div className="vsky-shell">
       <VinaRowDetailHost />
-      <header className="vc-topbar">
-        <div className="vc-topbar-left">
-          <button type="button" className="vc-mobile-toggle" onClick={() => setMobileNavOpen(o => !o)} aria-label="Mở menu" aria-expanded={mobileNavOpen}>
-            <Icon name="menu" size={18} />
-          </button>
-          <button
-            type="button"
-            className="vc-tb-btn vc-tb-icon vc-sidebar-toggle"
-            onClick={() => setSidebarCollapsed(c => !c)}
-            title={sidebarCollapsed ? 'Mở rộng menu trái' : 'Thu gọn menu trái'}
-            aria-label={sidebarCollapsed ? 'Mở rộng menu trái' : 'Thu gọn menu trái'}
-            aria-pressed={sidebarCollapsed}
-          >
-            <Icon name={sidebarCollapsed ? 'panel-left-open' : 'panel-left-close'} size={18} />
-          </button>
-          <VinaAppSwitcherButton />
-          <div className="vc-brand" onClick={() => nav('/')}>
-            <div className="vc-brand-mark"><Icon name="brand" size={18} /></div>
-            <div style={{ minWidth: 0 }}>
-              <div className="vc-brand-name">MiniSign</div>
-              <div className="vc-brand-sub">Cổng Ký số &amp; PKI</div>
-            </div>
-          </div>
-        </div>
-
-        <div className="vc-top-context">
-          <span className="vc-top-crumb-group">{activeMod.label}</span>
-          <span className="vc-top-crumb-sep">/</span>
-          <strong className="vc-top-crumb-title">{activeSub?.label}</strong>
-        </div>
-
-        <div className="vc-top-right">
-          <VinaNotifBell />
-          <VinaLanguageSwitcher />
-          {orgState.items?.length > 0 && (
-            <select aria-label="Chuyển tổ chức" className="vc-org-select" value={orgState.currentOrgId || ''} onChange={e => handleOrgSwitch(e.target.value)}>
-              {orgState.items.filter(o => o.isActive).map(o => <option key={o.id} value={o.id}>{o.name}</option>)}
-            </select>
-          )}
-          <button type="button" className="vc-top-btn cmd-btn" onClick={() => { setCmdOpen(true); setCmdQ('') }} title="Tìm nhanh (Ctrl+K)">
-            <Icon name="search" size={14} /> <span className="vc-kbd">Ctrl+K</span>
-          </button>
-          <button
-            type="button"
-            className="vc-top-btn sso-btn"
-            onClick={() => (session?.authenticated ? setSessionModalOpen(true) : startSsoLogin())}
-          >
-            <Icon name="shield" size={14} />{' '}
-            <span className="vc-user-label">
-              {session?.authenticated
-                ? `${session.tenant ? `[${session.tenant}] ` : ''}${session.name || session.email || 'Tài khoản'}`
-                : 'Đăng nhập MiniSSO'}
-            </span>
-          </button>
-          {session?.authenticated ? (
-            <button type="button" className="vc-top-btn sso-btn" onClick={handleLogout}>
-              <Icon name="logout" size={14} />
-              <span>Đăng xuất</span>
-            </button>
-          ) : (
-            <a href={ssoRegisterUrl} target="_blank" rel="noreferrer" className="vc-top-btn sso-btn" style={{ textDecoration: 'none' }}>
-              <span>Đăng ký</span>
-            </a>
-          )}
-        </div>
-      </header>
-
-      <div className="vc-body">
-        {mobileNavOpen && <div className="mobile-nav-backdrop" onClick={() => setMobileNavOpen(false)} />}
-        <aside className={`vc-sidebar ${sidebarCollapsed ? 'collapsed' : ''} ${mobileNavOpen ? 'mobile-open' : ''}`}>
-          <div className="vc-sidebar-head">
-            <span className="vc-sidebar-title">Danh mục &amp; Nghiệp vụ</span>
-            <div className="row" style={{ gap: 5, flexWrap: 'nowrap' }}>
-              <button type="button" className="vc-sidebar-close" onClick={() => setMobileNavOpen(false)} aria-label="Đóng menu">
-                <Icon name="close" size={14} />
-              </button>
-            </div>
-          </div>
-          <div className="vc-sidebar-search">
-            <input placeholder="Lọc chức năng..." value={subFilter} onChange={e => setSubFilter(e.target.value)} />
-          </div>
-          <nav className="vc-subnav" aria-label="Menu chức năng">
-            {groupedSubs.map(({ group, items }) => {
-              const isOpen = !!subFilter.trim() || !!openGroups[group]
-              return (
-                <React.Fragment key={group}>
-                  <button type="button" className="vc-nav-group vc-nav-group-btn" aria-expanded={isOpen} onClick={() => toggleGroup(group)}>
-                    <span>{group}</span>
-                    <span className="vc-nav-group-chev" aria-hidden="true">
-                      <Icon name={isOpen ? 'chevron-down' : 'chevron-right'} size={15} />
-                    </span>
-                  </button>
-                  {isOpen && items.map(s => {
-                    const [spPath, spQuery] = s.to.split('?')
-                    const isItemActive = spQuery
-                      ? loc.pathname.toLowerCase() === spPath.toLowerCase() && loc.search.includes(spQuery)
-                      : (s.end
-                          ? loc.pathname.toLowerCase() === spPath.toLowerCase() && !loc.search.includes('tab=')
-                          : loc.pathname.toLowerCase() === spPath.toLowerCase() || (spPath !== '/' && loc.pathname.toLowerCase().startsWith(spPath.toLowerCase()) && !loc.search.includes('tab=governance')))
-                    return (
-                      <NavLink key={s.to} to={s.to} end={s.end} onClick={() => setMobileNavOpen(false)} className={`vc-sublink ${isItemActive ? 'active' : ''}`}>
-                        <Icon name={s.icon} size={15} />
-                        <span>{s.label}</span>
-                      </NavLink>
-                    )
-                  })}
-                </React.Fragment>
-              )
-            })}
-          </nav>
-          <div className="vc-sidebar-foot">
-            <a href={ssoPortalUrl} target="_blank" rel="noreferrer" style={{ color: 'var(--brand)', fontWeight: 600, textDecoration: 'none' }}>
-              ← Cổng 39 App
-            </a>
-            <span className="badge primary">Bảo mật cao</span>
-          </div>
-        </aside>
-
-        <main className="vc-main">
-          <div className="vc-subbar">
-            <div className="breadcrumb">
-              <span>{activeMod.label}</span>
-              <span>/</span>
-              <strong>{activeSub?.label}</strong>
-            </div>
-            <div className="row" style={{ gap: 8 }}>
-              {canExportXlsx && (
-                <button type="button" className="btn ghost sm" disabled={!!exportBusy} onClick={() => handleScreenExport('xlsx')} title={`Xuất Excel (.xlsx) · ${exportConfig?.title || activeSub?.label || 'MiniSign'}`}>
-                  <Icon name="file" size={14} /> {exportBusy === 'xlsx' ? 'Đang xuất...' : 'Xuất Excel (.xlsx)'}
-                </button>
-              )}
-              {canExportPdf && (
-                <button type="button" className="btn ghost sm" disabled={!!exportBusy} onClick={() => handleScreenExport('pdf')} title={`In / Tải PDF · ${exportConfig?.title || activeSub?.label || 'MiniSign'}`}>
-                  <Icon name="printer" size={14} /> {exportBusy === 'pdf' ? 'Đang tạo...' : 'In / Tải PDF'}
-                </button>
-              )}
-              <select
-                aria-label="Vai trò phiên làm việc"
-                value={signRole}
-                onChange={e => syncWorkspaceRole(e.target.value)}
-                style={{ width: 'auto', padding: '4px 8px', fontSize: 12, fontWeight: 600 }}
-              >
-                <option value="Lãnh đạo ký">Vai trò: Lãnh đạo ký</option>
-                <option value="Văn thư">Vai trò: Văn thư</option>
-                <option value="Pháp chế">Vai trò: Pháp chế</option>
-                <option value="Admin">Vai trò: Admin</option>
+      <VinaSkyTopbar
+        brandName="MiniSign"
+        brandSub="PKI"
+        brandMark="MS"
+        brandIcon={<Icon name="brand" size={16} />}
+        onBrandClick={() => nav('/')}
+        groups={skyGroups}
+        activePath={loc.pathname}
+        onNavigate={(item) => { if (item?.to) nav(item.to) }}
+        showAppSwitcher={true}
+        rightSlot={
+          <>
+            <VinaNotifBell />
+            <VinaLanguageSwitcher />
+            {orgState.items?.length > 0 && (
+              <select aria-label="Chuyển tổ chức" className="vc-org-select" value={orgState.currentOrgId || ''} onChange={e => handleOrgSwitch(e.target.value)}>
+                {orgState.items.filter(o => o.isActive).map(o => <option key={o.id} value={o.id}>{o.name}</option>)}
               </select>
-              <button type="button" className="btn ghost sm" onClick={() => { setConsentMsg(''); setConsentOpen(true) }}>
-                <Icon name="shield" size={14} /> Riêng tư NĐ 13
+            )}
+            <button type="button" className="vc-top-btn cmd-btn" onClick={() => { setCmdOpen(true); setCmdQ('') }} title="Tìm nhanh (Ctrl+K)">
+              <Icon name="search" size={14} /> <span className="vc-kbd">Ctrl+K</span>
+            </button>
+            <button
+              type="button"
+              className="vc-top-btn sso-btn"
+              onClick={() => (session?.authenticated ? setSessionModalOpen(true) : startSsoLogin())}
+            >
+              <Icon name="shield" size={14} />{' '}
+              <span className="vc-user-label">
+                {session?.authenticated
+                  ? `${session.tenant ? `[${session.tenant}] ` : ''}${session.name || session.email || 'Tài khoản'}`
+                  : 'Đăng nhập MiniSSO'}
+              </span>
+            </button>
+            {session?.authenticated ? (
+              <button type="button" className="vc-top-btn sso-btn" onClick={handleLogout}>
+                <Icon name="logout" size={14} />
+                <span>Đăng xuất</span>
               </button>
-              <button type="button" className="btn ghost sm" onClick={() => nav('/verify')}>
-                <Icon name="shield" size={14} /> Xác thực chữ ký
-              </button>
-              <button type="button" className="btn sm" onClick={() => nav('/envelopes/new')}>
-                <Icon name="plus" size={14} /> Trình ký mới
-              </button>
-            </div>
+            ) : (
+              <a href={ssoRegisterUrl} target="_blank" rel="noreferrer" className="vc-top-btn sso-btn" style={{ textDecoration: 'none' }}>
+                <span>Đăng ký</span>
+              </a>
+            )}
+          </>
+        }
+      />
+
+      <main className="vsky-main is-flush">
+        <div className="vc-subbar">
+          <div className="breadcrumb">
+            <span>{activeMod.label}</span>
+            <span>/</span>
+            <strong>{activeSub?.label}</strong>
           </div>
-          <div className="content-body">
-            {flashMsg && <Flash msg={flashMsg} />}
-            <Outlet />
+          <div className="row" style={{ gap: 8 }}>
+            {canExportXlsx && (
+              <button type="button" className="btn ghost sm" disabled={!!exportBusy} onClick={() => handleScreenExport('xlsx')} title={`Xuất Excel (.xlsx) · ${exportConfig?.title || activeSub?.label || 'MiniSign'}`}>
+                <Icon name="file" size={14} /> {exportBusy === 'xlsx' ? 'Đang xuất...' : 'Xuất Excel (.xlsx)'}
+              </button>
+            )}
+            {canExportPdf && (
+              <button type="button" className="btn ghost sm" disabled={!!exportBusy} onClick={() => handleScreenExport('pdf')} title={`In / Tải PDF · ${exportConfig?.title || activeSub?.label || 'MiniSign'}`}>
+                <Icon name="printer" size={14} /> {exportBusy === 'pdf' ? 'Đang tạo...' : 'In / Tải PDF'}
+              </button>
+            )}
+            <select
+              aria-label="Vai trò phiên làm việc"
+              value={signRole}
+              onChange={e => syncWorkspaceRole(e.target.value)}
+              style={{ width: 'auto', padding: '4px 8px', fontSize: 12, fontWeight: 600 }}
+            >
+              <option value="Lãnh đạo ký">Vai trò: Lãnh đạo ký</option>
+              <option value="Văn thư">Vai trò: Văn thư</option>
+              <option value="Pháp chế">Vai trò: Pháp chế</option>
+              <option value="Admin">Vai trò: Admin</option>
+            </select>
+            <button type="button" className="btn ghost sm" onClick={() => { setConsentMsg(''); setConsentOpen(true) }}>
+              <Icon name="shield" size={14} /> Riêng tư NĐ 13
+            </button>
+            <button type="button" className="btn ghost sm" onClick={() => nav('/verify')}>
+              <Icon name="shield" size={14} /> Xác thực chữ ký
+            </button>
+            <button type="button" className="btn sm" onClick={() => nav('/envelopes/new')}>
+              <Icon name="plus" size={14} /> Trình ký mới
+            </button>
           </div>
-        </main>
-      </div>
+        </div>
+        <div className="content-body">
+          {flashMsg && <Flash msg={flashMsg} />}
+          <Outlet />
+        </div>
+      </main>
 
       {sessionModalOpen && (
         <Modal

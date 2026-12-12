@@ -271,13 +271,31 @@ export function VinaAppSwitcherButton() {
       const roles = extractSessionRoles(session);
       const currentApp = resolveCurrentAppSlug();
       const miniGateOrigin = resolveMiniGateOrigin();
+
+      const cacheKey = `vc_app_access_v1:${email.toLowerCase()}:${roles.join(',').toLowerCase()}:${currentApp}`;
+      try {
+        const cachedRaw = sessionStorage.getItem(cacheKey);
+        if (cachedRaw) {
+          const cached = JSON.parse(cachedRaw);
+          if (cached && Number(cached.exp || 0) > Date.now() && alive) {
+            setAccess({
+              ready: true,
+              allowSwitcher: Boolean(cached.allowSwitcher),
+              allowedAll: Boolean(cached.allowedAll),
+              allowedAppSlugs: Array.isArray(cached.allowedAppSlugs) ? cached.allowedAppSlugs : []
+            });
+            return;
+          }
+        }
+      } catch {}
+
       const params = new URLSearchParams();
       if (email) params.set('email', email);
       if (roles.length > 0) params.set('roles', roles.join(','));
       if (currentApp) params.set('currentApp', currentApp);
 
       const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
-      const timer = ctrl ? window.setTimeout(() => ctrl.abort(), 4000) : null;
+      const timer = ctrl ? window.setTimeout(() => ctrl.abort(), 10000) : null;
       try {
         const res = await fetch(`${miniGateOrigin}/api/v1/app-access/allowed-apps?${params.toString()}`, {
           credentials: miniGateOrigin ? 'omit' : 'include',
@@ -291,12 +309,16 @@ export function VinaAppSwitcherButton() {
           ? data.allowedAppSlugs.map((s) => String(s || '').trim().toLowerCase()).filter(Boolean)
           : [];
         const hasMultipleApps = allowedAll || slugs.filter((s) => s !== '*').length > 1;
-        setAccess({
+        const nextAccess = {
           ready: true,
           allowSwitcher: Boolean(data?.allowSwitcher) && hasMultipleApps,
           allowedAll,
           allowedAppSlugs: slugs
-        });
+        };
+        setAccess(nextAccess);
+        try {
+          sessionStorage.setItem(cacheKey, JSON.stringify({ ...nextAccess, exp: Date.now() + 5 * 60 * 1000 }));
+        } catch {}
       } catch {
         if (!alive) return;
         // Fail-closed cho mọi role không phải Admin / SuperAdmin khi MiniGate không phản hồi
@@ -901,7 +923,7 @@ export function VinaRowDetailHost() {
       if (!target || typeof target.closest !== 'function') return;
       if (target.closest('button, a, input, select, textarea, [role="dialog"], .modal, .drawer')) return;
       const tr = target.closest('tbody tr');
-      if (!tr || tr.hasAttribute('data-no-row-detail') || tr.closest('[data-no-row-detail="true"]')) return;
+      if (!tr || !tr.isConnected || tr.closest('[data-no-row-detail="true"]')) return;
       const tds = Array.from(tr.querySelectorAll('td'));
       if (tds.length === 0 || (tds.length === 1 && tds[0].hasAttribute('colspan'))) return;
       const beforeDialogs = countDialogs();
@@ -916,7 +938,7 @@ export function VinaRowDetailHost() {
       }).filter(Boolean);
       if (fields.length === 0) return;
       window.setTimeout(() => {
-        if (!tr.isConnected || window.location.href !== beforeUrl || countDialogs() > beforeDialogs) return;
+        if (!tr.isConnected || tr.closest('[data-no-row-detail="true"]') || window.location.href !== beforeUrl || countDialogs() > beforeDialogs) return;
         setRowDetail({ title: fields[0]?.value || 'Chi tiết bản ghi', fields });
       }, 120);
     };
