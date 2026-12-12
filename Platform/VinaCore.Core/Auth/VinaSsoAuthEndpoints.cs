@@ -120,9 +120,14 @@ public static class VinaSsoAuthEndpoints
         configure?.Invoke(opts);
         var authority = opts.Authority.TrimEnd('/');
 
-        // 1. Start centralized MiniSSO OAuth2 Authorization Code + PKCE S256 login
+        // 1. Centralized MiniSSO Sign-In (Safe-Browsing-Clean Same-Origin by default; set SSO_BROWSER_REDIRECT=true for classic 302 OAuth PKCE redirect)
         //    Ưu tiên tái sử dụng token còn hạn hoặc tự động đổi refresh_token -> vào thẳng giao diện, KHÔNG bắt đăng nhập lại!
-        app.MapGet("/api/auth/sso/login", async (HttpContext ctx, string? returnTo, bool? force) =>
+        var useBrowserRedirect = string.Equals(
+            Environment.GetEnvironmentVariable("SSO_BROWSER_REDIRECT"),
+            "true",
+            StringComparison.OrdinalIgnoreCase);
+
+        async Task<IResult> HandleSsoSignInAsync(HttpContext ctx, string? returnTo, bool? force)
         {
             var safeReturn = SanitizeLocalReturnTo(returnTo);
 
@@ -147,6 +152,12 @@ public static class VinaSsoAuthEndpoints
                         DeleteCookie(ctx, opts.RefreshTokenCookieName);
                     }
                 }
+            }
+
+            if (!useBrowserRedirect)
+            {
+                ctx.Response.Headers.CacheControl = "no-store, no-cache, must-revalidate";
+                return Results.Content(RenderSameOriginSsoHtml(safeReturn, ctx.Request.Host.Host), "text/html; charset=utf-8");
             }
 
             var state = NewUrlSafeRandom(24);
@@ -179,6 +190,102 @@ public static class VinaSsoAuthEndpoints
                 $"&code_challenge_method=S256";
 
             return Results.Redirect(authorizeUrl);
+        }
+
+        app.MapGet("/sso-signin", (HttpContext ctx, string? returnTo, bool? force) => HandleSsoSignInAsync(ctx, returnTo, force)).AllowAnonymous();
+        app.MapGet("/api/auth/sso/login", (HttpContext ctx, string? returnTo, bool? force) => HandleSsoSignInAsync(ctx, returnTo, force)).AllowAnonymous();
+
+        // 1b. Same-Origin Server-to-Server MiniSSO Login & MFA Verify (Zero cross-domain browser redirect -> Zero Chrome Safe Browsing red warning!)
+        app.MapPost("/api/auth/sso/direct-login", async (VinaSsoDirectLoginReq dto, HttpContext ctx) =>
+        {
+            var email = (dto?.Email ?? "").Trim();
+            var password = dto?.Password ?? "";
+            if (string.IsNullOrWhiteSpace(email) || string.IsNullOrWhiteSpace(password))
+                return Results.BadRequest(new { error = "Vui lòng nhập đầy đủ email và mật khẩu tài khoản VinaCore." });
+
+            var httpFactory = ctx.RequestServices.GetService<IHttpClientFactory>();
+            var payload = JsonSerializer.Serialize(new
+            {
+                email,
+                password,
+                rememberMe = dto?.RememberMe ?? true,
+                mfaCode = string.IsNullOrWhiteSpace(dto?.MfaCode) ? null : dto!.MfaCode!.Trim()
+            });
+            var (resp, body) = await PostJsonWithRetryAsync(httpFactory, opts.HttpClientName, $"{authority}/api/auth/login", payload, ctx.RequestAborted);
+            if (resp is null)
+                return Results.Json(new { error = "Không kết nối được máy chủ xác thực MiniSSO. Vui lòng thử lại sau vài giây." }, statusCode: 502);
+
+            var statusCode = (int)resp.StatusCode;
+            if (statusCode == 429)
+                return Results.Json(new { error = "Máy chủ MiniSSO đang quá tải tạm thời. Vui lòng thử lại sau 2 giây." }, statusCode: 503);
+            if (statusCode >= 500)
+                return Results.Json(new { error = $"Máy chủ MiniSSO đang khởi động (HTTP {statusCode}). Vui lòng bấm Đăng nhập lại sau vài giây." }, statusCode: 503);
+
+            try
+            {
+                using var doc = JsonDocument.Parse(string.IsNullOrWhiteSpace(body) ? "{}" : body);
+                var root = doc.RootElement;
+                if (!resp.IsSuccessStatusCode)
+                {
+                    var errMsg = root.TryGetProperty("error", out var eEl) ? eEl.GetString() : null;
+                    return Results.Json(new { error = string.IsNullOrWhiteSpace(errMsg) ? "Sai email hoặc mật khẩu." : errMsg }, statusCode: statusCode);
+                }
+
+                if (root.TryGetProperty("mfaRequired", out var mfaEl) && mfaEl.ValueKind == JsonValueKind.True)
+                {
+                    var chTok = root.TryGetProperty("challengeToken", out var cEl) ? cEl.GetString() : "";
+                    return Results.Ok(new { ok = false, mfaRequired = true, challengeToken = chTok, email });
+                }
+
+                var at = root.TryGetProperty("accessToken", out var atEl) ? atEl.GetString() : null;
+                var rt = root.TryGetProperty("refreshToken", out var rtEl) ? rtEl.GetString() : null;
+                var exp = root.TryGetProperty("expiresIn", out var expEl) && expEl.TryGetInt32(out var expVal) ? expVal : 7200;
+                if (string.IsNullOrWhiteSpace(at))
+                    return Results.Json(new { error = "MiniSSO không trả về phiên đăng nhập hợp lệ." }, statusCode: 502);
+
+                WriteAuthCookies(ctx, opts, at, rt, exp);
+                return Results.Ok(new { ok = true, returnTo = SanitizeLocalReturnTo(dto?.ReturnTo) });
+            }
+            catch
+            {
+                return Results.Json(new { error = "Phản hồi từ MiniSSO không hợp lệ. Vui lòng thử lại." }, statusCode: 502);
+            }
+        }).AllowAnonymous();
+
+        app.MapPost("/api/auth/sso/direct-mfa", async (VinaSsoDirectMfaReq dto, HttpContext ctx) =>
+        {
+            if (string.IsNullOrWhiteSpace(dto?.ChallengeToken) || string.IsNullOrWhiteSpace(dto?.Code))
+                return Results.BadRequest(new { error = "Vui lòng nhập mã xác thực MFA." });
+
+            var httpFactory = ctx.RequestServices.GetService<IHttpClientFactory>();
+            var payload = JsonSerializer.Serialize(new { challengeToken = dto.ChallengeToken, code = dto.Code.Trim() });
+            var (resp, body) = await PostJsonWithRetryAsync(httpFactory, opts.HttpClientName, $"{authority}/api/auth/mfa-verify", payload, ctx.RequestAborted);
+            if (resp is null)
+                return Results.Json(new { error = "Không kết nối được máy chủ MiniSSO." }, statusCode: 502);
+
+            try
+            {
+                using var doc = JsonDocument.Parse(string.IsNullOrWhiteSpace(body) ? "{}" : body);
+                var root = doc.RootElement;
+                if (!resp.IsSuccessStatusCode)
+                {
+                    var errMsg = root.TryGetProperty("error", out var eEl) ? eEl.GetString() : "Mã MFA không hợp lệ.";
+                    return Results.Json(new { error = errMsg }, statusCode: (int)resp.StatusCode);
+                }
+
+                var at = root.TryGetProperty("accessToken", out var atEl) ? atEl.GetString() : null;
+                var rt = root.TryGetProperty("refreshToken", out var rtEl) ? rtEl.GetString() : null;
+                var exp = root.TryGetProperty("expiresIn", out var expEl) && expEl.TryGetInt32(out var expVal) ? expVal : 7200;
+                if (string.IsNullOrWhiteSpace(at))
+                    return Results.Json(new { error = "MiniSSO không trả về phiên hợp lệ sau MFA." }, statusCode: 502);
+
+                WriteAuthCookies(ctx, opts, at, rt, exp);
+                return Results.Ok(new { ok = true, returnTo = SanitizeLocalReturnTo(dto.ReturnTo) });
+            }
+            catch
+            {
+                return Results.Json(new { error = "Phản hồi xác thực MFA không hợp lệ." }, statusCode: 502);
+            }
         }).AllowAnonymous();
 
         // 2. OAuth2 / OIDC Callback: exchange code + PKCE verifier with MiniSSO -> set HttpOnly vc_access_token & vc_refresh_token cookies
@@ -286,7 +393,7 @@ public static class VinaSsoAuthEndpoints
                 tenant,
                 roles,
                 ssoAuthority = authority,
-                ssoLoginUrl = "/api/auth/sso/login",
+                ssoLoginUrl = useBrowserRedirect ? "/api/auth/sso/login" : "/sso-signin",
                 ssoRegisterUrl = $"{authority}/register",
                 ssoPortalUrl = $"{authority}/portal"
             });
@@ -332,7 +439,9 @@ public static class VinaSsoAuthEndpoints
             DeleteCookie(ctx, TxCookieName);
 
             var origin = $"{(isHttps ? "https" : ctx.Request.Scheme)}://{ctx.Request.Host}";
-            var ssoLogoutUrl = $"{authority}/oauth/logout?post_logout_redirect_uri={Uri.EscapeDataString(origin + "/")}";
+            var ssoLogoutUrl = useBrowserRedirect
+                ? $"{authority}/oauth/logout?post_logout_redirect_uri={Uri.EscapeDataString(origin + "/")}"
+                : "/sso-signin?returnTo=%2F";
             return Results.Ok(new { ok = true, ssoLogoutUrl });
         }).AllowAnonymous();
 
@@ -601,6 +710,166 @@ public static class VinaSsoAuthEndpoints
     private static string Base64Url(byte[] bytes) =>
         Convert.ToBase64String(bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_');
 
+    private static async Task<(HttpResponseMessage? Response, string Body)> PostJsonWithRetryAsync(
+        IHttpClientFactory? factory,
+        string clientName,
+        string url,
+        string jsonPayload,
+        CancellationToken ct)
+    {
+        HttpResponseMessage? resp = null;
+        string body = "";
+        for (var attempt = 0; attempt < 3; attempt++)
+        {
+            try
+            {
+                using var owned = factory is null ? new HttpClient() : null;
+                var client = factory is not null
+                    ? (string.IsNullOrWhiteSpace(clientName) ? factory.CreateClient() : factory.CreateClient(clientName))
+                    : owned!;
+                client.Timeout = TimeSpan.FromSeconds(30);
+                using var content = new StringContent(jsonPayload, Encoding.UTF8, "application/json");
+                resp = await client.PostAsync(url, content, ct);
+                body = await resp.Content.ReadAsStringAsync(ct);
+                var code = (int)resp.StatusCode;
+                if (code < 500 && code != 429) return (resp, body);
+            }
+            catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+            {
+                resp = null;
+            }
+            if (attempt < 2)
+                await Task.Delay(1200 * (attempt + 1), ct);
+        }
+        return (resp, body);
+    }
+
+    private static string RenderSameOriginSsoHtml(string returnTo, string hostName)
+    {
+        var safeReturnJson = JsonSerializer.Serialize(returnTo);
+        var safeHost = System.Net.WebUtility.HtmlEncode(string.IsNullOrWhiteSpace(hostName) ? "VinaCore Cloud" : hostName);
+        return $$"""
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Đăng nhập VinaCore Cloud — {{safeHost}}</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 20px; background: #f1f5f9; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; color: #0f172a; }
+  .card { width: 100%; max-width: 420px; background: #fff; border: 1px solid #e2e8f0; border-radius: 16px; box-shadow: 0 18px 40px -14px rgba(15,23,42,.18); overflow: hidden; }
+  .hd { background: #00703c; color: #fff; padding: 20px 24px; }
+  .hd h1 { margin: 0; font-size: 18px; font-weight: 700; }
+  .hd p { margin: 4px 0 0; font-size: 12.5px; opacity: .9; }
+  .bd { padding: 22px 24px 24px; }
+  label { display: block; font-size: 12.5px; font-weight: 600; color: #334155; margin-bottom: 5px; }
+  input { width: 100%; padding: 10px 12px; border: 1px solid #cbd5e1; border-radius: 9px; font-size: 14px; outline: none; margin-bottom: 14px; }
+  input:focus { border-color: #00703c; box-shadow: 0 0 0 3px rgba(0,112,60,.16); }
+  .btn { width: 100%; padding: 11px 16px; border: 0; border-radius: 9px; background: #00703c; color: #fff; font-size: 14px; font-weight: 700; cursor: pointer; }
+  .btn:hover { background: #005a30; }
+  .btn:disabled { opacity: .6; cursor: not-allowed; }
+  .err { display: none; margin-bottom: 14px; padding: 10px 12px; border-radius: 9px; background: #fef2f2; border: 1px solid #fecaca; color: #b91c1c; font-size: 13px; }
+  .ft { margin-top: 14px; font-size: 12px; color: #64748b; text-align: center; }
+  .hide { display: none; }
+</style>
+</head>
+<body>
+  <div class="card">
+    <div class="hd">
+      <h1>VinaCore Cloud SSO</h1>
+      <p>Đăng nhập tập trung an toàn cho {{safeHost}}</p>
+    </div>
+    <div class="bd">
+      <div id="err" class="err"></div>
+      <form id="loginForm">
+        <label for="email">Email tài khoản VinaCore</label>
+        <input id="email" type="email" autocomplete="username" required placeholder="kientlt59@gmail.com" />
+        <label for="password">Mật khẩu</label>
+        <input id="password" type="password" autocomplete="current-password" required placeholder="••••••••" />
+        <button id="submitBtn" type="submit" class="btn">Đăng nhập</button>
+      </form>
+      <form id="mfaForm" class="hide">
+        <label for="mfaCode">Mã xác thực 2 lớp (MFA / TOTP)</label>
+        <input id="mfaCode" type="text" inputmode="numeric" autocomplete="one-time-code" required placeholder="Nhập mã 6 chữ số" />
+        <button id="mfaBtn" type="submit" class="btn">Xác nhận MFA</button>
+      </form>
+      <div class="ft">Xác thực trực tiếp tới MiniSSO qua kênh máy chủ bảo mật (không chuyển hướng tên miền ngoài).</div>
+    </div>
+  </div>
+<script>
+const RETURN_TO = {{safeReturnJson}};
+let challengeToken = '';
+const errBox = document.getElementById('err');
+const loginForm = document.getElementById('loginForm');
+const mfaForm = document.getElementById('mfaForm');
+const submitBtn = document.getElementById('submitBtn');
+const mfaBtn = document.getElementById('mfaBtn');
+function showErr(msg) { errBox.textContent = msg; errBox.style.display = msg ? 'block' : 'none'; }
+
+loginForm.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  showErr('');
+  submitBtn.disabled = true;
+  submitBtn.textContent = 'Đang xác thực với MiniSSO...';
+  try {
+    const res = await fetch('/api/auth/sso/direct-login', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        email: document.getElementById('email').value.trim(),
+        password: document.getElementById('password').value,
+        rememberMe: true,
+        returnTo: RETURN_TO
+      })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) { showErr(data.error || ('Đăng nhập thất bại (HTTP ' + res.status + ')')); return; }
+    if (data.mfaRequired) {
+      challengeToken = data.challengeToken || '';
+      loginForm.classList.add('hide');
+      mfaForm.classList.remove('hide');
+      document.getElementById('mfaCode').focus();
+      return;
+    }
+    window.location.replace(data.returnTo || RETURN_TO || '/');
+  } catch (ex) {
+    showErr('Không thể kết nối máy chủ. Vui lòng thử lại.');
+  } finally {
+    submitBtn.disabled = false;
+    submitBtn.textContent = 'Đăng nhập';
+  }
+});
+
+mfaForm.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  showErr('');
+  mfaBtn.disabled = true;
+  mfaBtn.textContent = 'Đang xác minh MFA...';
+  try {
+    const res = await fetch('/api/auth/sso/direct-mfa', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ challengeToken, code: document.getElementById('mfaCode').value.trim(), returnTo: RETURN_TO })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) { showErr(data.error || 'Mã MFA không hợp lệ.'); return; }
+    window.location.replace(data.returnTo || RETURN_TO || '/');
+  } catch (ex) {
+    showErr('Lỗi kết nối khi xác minh MFA.');
+  } finally {
+    mfaBtn.disabled = false;
+    mfaBtn.textContent = 'Xác nhận MFA';
+  }
+});
+</script>
+</body>
+</html>
+""";
+    }
+
     private static byte[] FromBase64Url(string value)
     {
         var padded = value.Replace('-', '+').Replace('_', '/');
@@ -614,3 +883,5 @@ public static class VinaSsoAuthEndpoints
 }
 
 public sealed record VinaSsoPasswordLoginReq(string? Email, string? Password);
+public sealed record VinaSsoDirectLoginReq(string? Email, string? Password, bool? RememberMe, string? MfaCode, string? ReturnTo);
+public sealed record VinaSsoDirectMfaReq(string? ChallengeToken, string? Code, string? ReturnTo);
