@@ -1,8 +1,10 @@
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using VinaCore.Core.Auth;
 using VinaCore.Core.Consent;
 using VinaCore.Core.Copilot;
 using VinaCore.Core.Data;
@@ -42,6 +44,10 @@ public static class VinaCoreServiceExtensions
         VinaUnicodeFontResolver.EnsureRegistered();
 
         services.AddSingleton(options);
+        if (!string.Equals(options.SystemCode, "MiniSSO", StringComparison.OrdinalIgnoreCase))
+        {
+            services.AddTransient<IStartupFilter, VinaSsoGlobalRevocationStartupFilter>();
+        }
         services.AddSingleton(options.EdgeShield);
         services.AddSingleton(sp => new VinaPayloadShield(options.EdgeShield));
         services.AddSingleton(new VinaCopilotEthicalGuard(options.CopilotRateLimitMaxRequests, options.CopilotRateLimitWindowSeconds));
@@ -106,4 +112,13 @@ public static class VinaCoreServiceExtensions
         app.MapVinaCopilotEndpoints(copilotPrefix, options?.ResolveActor);
         return app;
     }
+}
+
+internal sealed class VinaSsoGlobalRevocationStartupFilter : IStartupFilter
+{
+    public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next) => app =>
+    {
+        app.UseVinaSsoSilentRefresh();
+        next(app);
+    };
 }

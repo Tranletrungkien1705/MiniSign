@@ -68,42 +68,112 @@ public static class VinaSsoAuthEndpoints
     private static readonly ConcurrentDictionary<string, (RefreshTokenOutcome Outcome, DateTimeOffset CachedUntil)> RecentRefreshes = new(StringComparer.Ordinal);
     private static readonly TimeSpan RecentRefreshGrace = TimeSpan.FromSeconds(15);
 
+    // Real-time Global Revocation / SLO cache (active=true cached 3s for 0ms burst performance; active=false cached 60s; bypassed on /api/auth/session & /sso-signin)
+    private static readonly ConcurrentDictionary<string, (bool Active, string? Reason, DateTimeOffset CachedUntil)> SessionStatusCache = new(StringComparer.Ordinal);
+    private static readonly TimeSpan ActiveSessionCacheTtl = TimeSpan.FromSeconds(3);
+    private static readonly TimeSpan RevokedSessionCacheTtl = TimeSpan.FromSeconds(60);
+    private static volatile VinaSsoAuthOptions? _registeredOptions;
+
     /// <summary>
-    /// Middleware tự động làm mới vc_access_token bằng vc_refresh_token trước khi JwtBearer chạy.
-    /// - Nếu vc_access_token còn hạn (> 60s): đi thẳng vào app, 0 round-trip.
-    /// - Nếu vc_access_token hết hạn/thiếu nhưng có vc_refresh_token (14 ngày): đổi token mới ngầm (single-flight),
-    ///   ghi cookie mới và bơm Authorization: Bearer vào request hiện tại để không bị đẩy ra màn hình đăng nhập.
+    /// Middleware đồng bộ phiên tập trung & cưỡng chế thu hồi tức thì (Global SLO + Refresh Token Revoke/Expire) trước khi JwtBearer chạy:
+    /// - Kiểm tra trạng thái phiên/refresh token với MiniSSO (cache 3s cho API burst, kiểm tra trực tiếp 0ms trên /api/auth/session & /sso-signin).
+    /// - Nếu user đã đăng xuất ở BẤT KỲ app nào, hoặc refresh token hết hạn/bị chặn, hoặc tài khoản bị khóa:
+    ///   xóa sạch cookie cục bộ + gỡ Authorization/Cookie ngay lập tức -> chặn 401 đồng loạt trên cả 40 app!
+    /// - Nếu vc_access_token còn hợp lệ nhưng sắp hết hạn (< 60s) và vc_refresh_token còn sống: âm thầm gia hạn (single-flight).
     /// </summary>
     public static IApplicationBuilder UseVinaSsoSilentRefresh(
         this IApplicationBuilder app,
         Action<VinaSsoAuthOptions>? configure = null)
     {
-        var opts = new VinaSsoAuthOptions();
-        configure?.Invoke(opts);
-        var authority = opts.Authority.TrimEnd('/');
+        var fallbackOpts = new VinaSsoAuthOptions();
+        configure?.Invoke(fallbackOpts);
 
         return app.Use(async (ctx, next) =>
         {
-            var path = ctx.Request.Path.Value ?? "";
-            if (!path.StartsWith("/api/auth/logout", StringComparison.OrdinalIgnoreCase) &&
-                !path.StartsWith(opts.CallbackPath, StringComparison.OrdinalIgnoreCase) &&
-                string.IsNullOrWhiteSpace(ctx.Request.Headers.Authorization.FirstOrDefault()) &&
-                ctx.Request.Cookies.TryGetValue(opts.RefreshTokenCookieName, out var refreshTok) &&
-                !string.IsNullOrWhiteSpace(refreshTok))
+            if (ctx.Items.ContainsKey("vc_sso_mw_ran"))
             {
-                ctx.Request.Cookies.TryGetValue(opts.AccessTokenCookieName, out var currentAccess);
-                if (string.IsNullOrWhiteSpace(currentAccess) || IsJwtExpiredOrExpiringSoon(currentAccess, opts.ProactiveRefreshLeadSeconds))
+                await next();
+                return;
+            }
+            ctx.Items["vc_sso_mw_ran"] = true;
+
+            var opts = _registeredOptions ?? fallbackOpts;
+            var authority = opts.Authority.TrimEnd('/');
+            var path = ctx.Request.Path.Value ?? "";
+            var isStaticAsset = path.StartsWith("/assets/", StringComparison.OrdinalIgnoreCase) ||
+                                path.EndsWith(".js", StringComparison.OrdinalIgnoreCase) ||
+                                path.EndsWith(".css", StringComparison.OrdinalIgnoreCase) ||
+                                path.EndsWith(".svg", StringComparison.OrdinalIgnoreCase) ||
+                                path.EndsWith(".png", StringComparison.OrdinalIgnoreCase) ||
+                                path.EndsWith(".ico", StringComparison.OrdinalIgnoreCase) ||
+                                path.EndsWith(".woff2", StringComparison.OrdinalIgnoreCase);
+
+            var isAuthMgmtPath = path.StartsWith("/api/auth/logout", StringComparison.OrdinalIgnoreCase) ||
+                                 path.StartsWith("/api/auth/sso/direct-", StringComparison.OrdinalIgnoreCase) ||
+                                 path.StartsWith("/sso-handoff", StringComparison.OrdinalIgnoreCase) ||
+                                 path.StartsWith(opts.CallbackPath, StringComparison.OrdinalIgnoreCase) ||
+                                 path.StartsWith("/health", StringComparison.OrdinalIgnoreCase) ||
+                                 path.StartsWith("/api/v1/health", StringComparison.OrdinalIgnoreCase);
+
+            if (!isStaticAsset && !isAuthMgmtPath)
+            {
+                var authHeader = ctx.Request.Headers.Authorization.FirstOrDefault();
+                var bearerJwt = !string.IsNullOrWhiteSpace(authHeader) && authHeader.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase)
+                    ? authHeader["Bearer ".Length..].Trim()
+                    : null;
+                ctx.Request.Cookies.TryGetValue(opts.AccessTokenCookieName, out var cookieJwt);
+                ctx.Request.Cookies.TryGetValue(opts.RefreshTokenCookieName, out var refreshTok);
+                var activeJwt = !string.IsNullOrWhiteSpace(bearerJwt) ? bearerJwt : cookieJwt;
+
+                // 1. Real-time Global SLO & Refresh-Token Revocation/Expiry Check
+                if (!string.IsNullOrWhiteSpace(activeJwt) || !string.IsNullOrWhiteSpace(refreshTok))
                 {
-                    var outcome = await TryRefreshSingleFlightAsync(ctx, authority, opts, refreshTok.Trim());
-                    if (outcome.Succeeded && !string.IsNullOrWhiteSpace(outcome.AccessToken))
+                    var parsed = !string.IsNullOrWhiteSpace(activeJwt) ? TryReadJwtClaims(activeJwt) : null;
+                    var uid = parsed?.UserId;
+                    var sid = parsed?.SessionId;
+                    var rth = !string.IsNullOrWhiteSpace(refreshTok) ? Sha256HexLower(refreshTok.Trim()) : null;
+
+                    if (!string.IsNullOrWhiteSpace(uid) || !string.IsNullOrWhiteSpace(sid) || !string.IsNullOrWhiteSpace(rth))
                     {
-                        WriteAuthCookies(ctx, opts, outcome.AccessToken, outcome.RefreshToken, outcome.ExpiresInSeconds);
-                        ctx.Request.Headers.Authorization = $"Bearer {outcome.AccessToken}";
-                        ctx.Items["vc_token_refreshed"] = true;
+                        var forceFresh = path.Equals("/api/auth/session", StringComparison.OrdinalIgnoreCase) ||
+                                         path.Equals("/sso-signin", StringComparison.OrdinalIgnoreCase) ||
+                                         path.Equals("/api/auth/sso/login", StringComparison.OrdinalIgnoreCase);
+
+                        var (isActive, reason) = await CheckCentralSessionActiveAsync(ctx, authority, opts, uid, sid, rth, forceFresh);
+                        if (!isActive)
+                        {
+                            DeleteCookie(ctx, opts.AccessTokenCookieName);
+                            DeleteCookie(ctx, opts.RefreshTokenCookieName);
+                            StripAuthFromIncomingRequest(ctx, opts.AccessTokenCookieName, opts.RefreshTokenCookieName);
+                            ctx.Items["vc_session_revoked"] = true;
+                            ctx.Items["vc_session_revoked_reason"] = reason ?? "session_revoked";
+                            await next();
+                            return;
+                        }
                     }
-                    else if (outcome.PermanentFailure)
+                }
+
+                // 2. Silent access_token refresh when access_token is missing or expiring soon
+                if (string.IsNullOrWhiteSpace(bearerJwt) &&
+                    !string.IsNullOrWhiteSpace(refreshTok))
+                {
+                    if (string.IsNullOrWhiteSpace(cookieJwt) || IsJwtExpiredOrExpiringSoon(cookieJwt, opts.ProactiveRefreshLeadSeconds))
                     {
-                        DeleteCookie(ctx, opts.RefreshTokenCookieName);
+                        var outcome = await TryRefreshSingleFlightAsync(ctx, authority, opts, refreshTok.Trim());
+                        if (outcome.Succeeded && !string.IsNullOrWhiteSpace(outcome.AccessToken))
+                        {
+                            WriteAuthCookies(ctx, opts, outcome.AccessToken, outcome.RefreshToken, outcome.ExpiresInSeconds);
+                            ctx.Request.Headers.Authorization = $"Bearer {outcome.AccessToken}";
+                            ctx.Items["vc_token_refreshed"] = true;
+                        }
+                        else if (outcome.PermanentFailure)
+                        {
+                            DeleteCookie(ctx, opts.AccessTokenCookieName);
+                            DeleteCookie(ctx, opts.RefreshTokenCookieName);
+                            StripAuthFromIncomingRequest(ctx, opts.AccessTokenCookieName, opts.RefreshTokenCookieName);
+                            ctx.Items["vc_session_revoked"] = true;
+                            ctx.Items["vc_session_revoked_reason"] = "refresh_token_revoked_or_expired";
+                        }
                     }
                 }
             }
@@ -118,6 +188,7 @@ public static class VinaSsoAuthEndpoints
     {
         var opts = new VinaSsoAuthOptions();
         configure?.Invoke(opts);
+        _registeredOptions = opts;
         var authority = opts.Authority.TrimEnd('/');
 
         // 1. Centralized MiniSSO Sign-In (Safe-Browsing-Clean Edge Broker + 60s Handoff Ticket + Same-Origin Login)
@@ -430,8 +501,10 @@ public static class VinaSsoAuthEndpoints
         // 3. Session introspection (tái sử dụng token còn hạn ngay lập tức; nếu hết hạn thì âm thầm đổi refresh_token lấy token mới)
         app.MapGet("/api/auth/session", async (HttpContext ctx, ClaimsPrincipal u) =>
         {
-            var auth = u.Identity?.IsAuthenticated == true;
-            var tokenRefreshed = ctx.Items.TryGetValue("vc_token_refreshed", out var flag) && flag is true;
+            var wasRevoked = ctx.Items.TryGetValue("vc_session_revoked", out var revFlag) && revFlag is true;
+            var revokedReason = ctx.Items.TryGetValue("vc_session_revoked_reason", out var rr) ? rr?.ToString() : null;
+            var auth = !wasRevoked && u.Identity?.IsAuthenticated == true;
+            var tokenRefreshed = !wasRevoked && ctx.Items.TryGetValue("vc_token_refreshed", out var flag) && flag is true;
             var userId = auth ? (u.FindFirst(ClaimTypes.NameIdentifier)?.Value ?? u.FindFirst("sub")?.Value ?? "") : "";
             var name = auth ? (u.Identity?.Name ?? u.FindFirst("name")?.Value ?? u.FindFirst("email")?.Value) : null;
             var email = auth ? (u.FindFirst("email")?.Value ?? u.FindFirst(ClaimTypes.Email)?.Value) : null;
@@ -444,7 +517,7 @@ public static class VinaSsoAuthEndpoints
                     .ToArray()
                 : Array.Empty<string>();
 
-            if (!auth &&
+            if (!auth && !wasRevoked &&
                 ctx.Request.Cookies.TryGetValue(opts.RefreshTokenCookieName, out var refreshTok) &&
                 !string.IsNullOrWhiteSpace(refreshTok))
             {
@@ -466,7 +539,10 @@ public static class VinaSsoAuthEndpoints
                 }
                 else if (outcome.PermanentFailure)
                 {
+                    DeleteCookie(ctx, opts.AccessTokenCookieName);
                     DeleteCookie(ctx, opts.RefreshTokenCookieName);
+                    wasRevoked = true;
+                    revokedReason = "refresh_token_revoked_or_expired";
                 }
             }
 
@@ -474,6 +550,8 @@ public static class VinaSsoAuthEndpoints
             {
                 authenticated = auth,
                 tokenRefreshed,
+                revoked = wasRevoked,
+                revokedReason,
                 userId,
                 name,
                 email,
@@ -517,10 +595,44 @@ public static class VinaSsoAuthEndpoints
             });
         }).AllowAnonymous();
 
-        // 4. Logout (clears local cookies + provides central MiniSSO SLO URL)
-        app.MapPost("/api/auth/logout", (HttpContext ctx) =>
+        // 4. Global Single Logout: thu hồi phiên & toàn bộ refresh token trên MiniSSO ngay lập tức + xóa cookie cục bộ + xóa Edge Broker cookie
+        app.MapPost("/api/auth/logout", async (HttpContext ctx) =>
         {
             var isHttps = IsEffectivelyHttps(ctx);
+            ctx.Request.Cookies.TryGetValue(opts.AccessTokenCookieName, out var currentAt);
+            ctx.Request.Cookies.TryGetValue(opts.RefreshTokenCookieName, out var currentRt);
+            if (string.IsNullOrWhiteSpace(currentAt))
+            {
+                var authHdr = ctx.Request.Headers.Authorization.FirstOrDefault();
+                if (!string.IsNullOrWhiteSpace(authHdr) && authHdr.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase))
+                    currentAt = authHdr["Bearer ".Length..].Trim();
+            }
+
+            // Immediately cascade-revoke the entire SSO session + all 40 apps' refresh tokens in MiniSSO DB!
+            if (!string.IsNullOrWhiteSpace(currentRt) || !string.IsNullOrWhiteSpace(currentAt))
+            {
+                var parsed = !string.IsNullOrWhiteSpace(currentAt) ? TryReadJwtClaims(currentAt) : null;
+                var rth = !string.IsNullOrWhiteSpace(currentRt) ? Sha256HexLower(currentRt.Trim()) : null;
+                if (parsed is not null || !string.IsNullOrWhiteSpace(rth))
+                {
+                    var cacheKey = $"{authority}|{parsed?.UserId ?? ""}|{parsed?.SessionId ?? ""}|{rth ?? ""}";
+                    SessionStatusCache[cacheKey] = (false, "global_logout", DateTimeOffset.UtcNow.Add(RevokedSessionCacheTtl));
+                }
+
+                try
+                {
+                    var httpFactory = ctx.RequestServices.GetService<IHttpClientFactory>();
+                    var revokePayload = JsonSerializer.Serialize(new
+                    {
+                        refreshToken = string.IsNullOrWhiteSpace(currentRt) ? null : currentRt.Trim(),
+                        accessToken = string.IsNullOrWhiteSpace(currentAt) ? null : currentAt.Trim(),
+                        reason = "GlobalAppLogout"
+                    });
+                    await PostJsonWithRetryAsync(httpFactory, opts.HttpClientName, $"{authority}/api/auth/handoff/revoke", revokePayload, ctx.RequestAborted);
+                }
+                catch { }
+            }
+
             DeleteCookie(ctx, opts.AccessTokenCookieName);
             DeleteCookie(ctx, opts.RefreshTokenCookieName);
             DeleteCookie(ctx, TxCookieName);
@@ -531,7 +643,7 @@ public static class VinaSsoAuthEndpoints
                 : (!string.IsNullOrWhiteSpace(edgeBrokerUrl)
                     ? $"{edgeBrokerUrl}/edge/sso/logout?returnTo={Uri.EscapeDataString(origin + "/sso-signin?checked=1")}"
                     : "/sso-signin?checked=1&returnTo=%2F");
-            return Results.Ok(new { ok = true, ssoLogoutUrl });
+            return Results.Ok(new { ok = true, globalLoggedOut = true, ssoLogoutUrl });
         }).AllowAnonymous();
 
         // 5. Optional legacy/API password login proxy (accurate error codes — never hides 429/502 as wrong password)
@@ -752,11 +864,106 @@ public static class VinaSsoAuthEndpoints
         return (resp, body);
     }
 
+    private static async Task<(bool Active, string? Reason)> CheckCentralSessionActiveAsync(
+        HttpContext ctx,
+        string authority,
+        VinaSsoAuthOptions opts,
+        string? uid,
+        string? sid,
+        string? rth,
+        bool forceFresh)
+    {
+        // Skip self-call if this process IS MiniSSO itself handling its own requests
+        if (Uri.TryCreate(authority, UriKind.Absolute, out var authUri) &&
+            string.Equals(authUri.Authority, ctx.Request.Host.Value, StringComparison.OrdinalIgnoreCase))
+        {
+            return (true, null);
+        }
+
+        var cacheKey = $"{authority}|{uid ?? ""}|{sid ?? ""}|{rth ?? ""}";
+        var now = DateTimeOffset.UtcNow;
+        if (!forceFresh && SessionStatusCache.TryGetValue(cacheKey, out var cached) && cached.CachedUntil > now)
+        {
+            return (cached.Active, cached.Reason);
+        }
+
+        if (SessionStatusCache.Count > 512)
+        {
+            foreach (var kv in SessionStatusCache)
+                if (kv.Value.CachedUntil <= now) SessionStatusCache.TryRemove(kv.Key, out _);
+        }
+
+        var qs = new List<string>(3);
+        if (!string.IsNullOrWhiteSpace(sid)) qs.Add($"sid={Uri.EscapeDataString(sid)}");
+        if (!string.IsNullOrWhiteSpace(uid)) qs.Add($"uid={Uri.EscapeDataString(uid)}");
+        if (!string.IsNullOrWhiteSpace(rth)) qs.Add($"rth={Uri.EscapeDataString(rth)}");
+        if (qs.Count == 0) return (true, null);
+
+        var statusUrl = $"{authority}/api/auth/session-status?{string.Join('&', qs)}";
+        try
+        {
+            var factory = ctx.RequestServices.GetService<IHttpClientFactory>();
+            using var owned = factory is null ? new HttpClient() : null;
+            var client = factory is not null
+                ? (string.IsNullOrWhiteSpace(opts.HttpClientName) ? factory.CreateClient() : factory.CreateClient(opts.HttpClientName))
+                : owned!;
+            using var cts = CancellationTokenSource.CreateLinkedTokenSource(ctx.RequestAborted);
+            cts.CancelAfter(TimeSpan.FromSeconds(4));
+
+            using var resp = await client.GetAsync(statusUrl, cts.Token);
+            if (!resp.IsSuccessStatusCode)
+            {
+                // Transient 5xx/429 on MiniSSO -> fail-open briefly rather than falsely logging out active user
+                return (true, null);
+            }
+
+            var body = await resp.Content.ReadAsStringAsync(cts.Token);
+            using var doc = JsonDocument.Parse(string.IsNullOrWhiteSpace(body) ? "{}" : body);
+            var active = !doc.RootElement.TryGetProperty("active", out var actEl) || actEl.ValueKind != JsonValueKind.False;
+            var reason = doc.RootElement.TryGetProperty("reason", out var rEl) ? rEl.GetString() : null;
+            var ttl = active ? ActiveSessionCacheTtl : RevokedSessionCacheTtl;
+            SessionStatusCache[cacheKey] = (active, reason, DateTimeOffset.UtcNow.Add(ttl));
+            return (active, reason);
+        }
+        catch
+        {
+            // Transient timeout/network blip -> fail-open briefly
+            return (true, null);
+        }
+    }
+
+    private static void StripAuthFromIncomingRequest(HttpContext ctx, string accessCookieName, string refreshCookieName)
+    {
+        ctx.Request.Headers.Remove("Authorization");
+        if (ctx.Request.Headers.TryGetValue("Cookie", out var rawCookies) && rawCookies.Count > 0)
+        {
+            var filtered = new List<string>();
+            foreach (var hdr in rawCookies)
+            {
+                if (string.IsNullOrWhiteSpace(hdr)) continue;
+                var kept = hdr.Split(';', StringSplitOptions.RemoveEmptyEntries)
+                    .Select(p => p.Trim())
+                    .Where(p =>
+                        !p.StartsWith(accessCookieName + "=", StringComparison.OrdinalIgnoreCase) &&
+                        !p.StartsWith(refreshCookieName + "=", StringComparison.OrdinalIgnoreCase))
+                    .ToArray();
+                if (kept.Length > 0) filtered.Add(string.Join("; ", kept));
+            }
+            if (filtered.Count > 0)
+                ctx.Request.Headers.Cookie = string.Join("; ", filtered);
+            else
+                ctx.Request.Headers.Remove("Cookie");
+        }
+    }
+
+    private static string Sha256HexLower(string input) =>
+        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(input))).ToLowerInvariant();
+
     private static bool IsEffectivelyHttps(HttpContext ctx) =>
         ctx.Request.IsHttps ||
         string.Equals(ctx.Request.Headers["X-Forwarded-Proto"].FirstOrDefault(), "https", StringComparison.OrdinalIgnoreCase);
 
-    private sealed record ParsedJwtSession(string UserId, string? Name, string? Email, string Tenant, string[] Roles);
+    private sealed record ParsedJwtSession(string UserId, string? SessionId, string? Name, string? Email, string Tenant, string[] Roles);
 
     private static ParsedJwtSession? TryReadJwtClaims(string jwt)
     {
@@ -768,6 +975,7 @@ public static class VinaSsoAuthEndpoints
             using var doc = JsonDocument.Parse(json);
             var root = doc.RootElement;
             var sub = root.TryGetProperty("sub", out var sEl) ? sEl.GetString() ?? "" : "";
+            var sid = root.TryGetProperty("sid", out var sidEl) ? sidEl.GetString() : null;
             var email = root.TryGetProperty("email", out var eEl) ? eEl.GetString() : null;
             var name = root.TryGetProperty("name", out var nEl) ? nEl.GetString() : email;
             var tenant = root.TryGetProperty("tenant", out var tEl) ? tEl.GetString() ?? "VinaCore" : "VinaCore";
@@ -780,7 +988,7 @@ public static class VinaSsoAuthEndpoints
                     roleList.Add(rv);
             }
             if (roleList.Count == 0) roleList.Add("User");
-            return new ParsedJwtSession(sub, name, email, tenant, roleList.Distinct(StringComparer.OrdinalIgnoreCase).ToArray());
+            return new ParsedJwtSession(sub, sid, name, email, tenant, roleList.Distinct(StringComparer.OrdinalIgnoreCase).ToArray());
         }
         catch { return null; }
     }

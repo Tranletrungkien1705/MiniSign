@@ -135,9 +135,10 @@ app.UseFleetObs();
 FleetObs.ReportLicense(ssoAuthority, "minisign");
 
 app.UseCors();
+app.UseVinaSsoSilentRefresh();
 app.UseAuthentication();
 
-// Xác thực X-Api-Key / cookie tenant TRƯỚC UseAuthorization để FallbackPolicy nhìn thấy.
+// XĂ¡c thá»±c X-Api-Key / cookie tenant TRÆ¯á»C UseAuthorization Ä‘á»ƒ FallbackPolicy nhĂ¬n tháº¥y.
 app.Use(async (ctx, next) =>
 {
     var key = ctx.Request.Headers["X-Api-Key"].FirstOrDefault();
@@ -191,7 +192,7 @@ app.MapGet("/api/summary", async (ISignService svc) =>
     return Results.Ok(new { certs = d.Certs, active = d.Active, signs = d.Signs });
 });
 
-// API ký: cần X-Api-Key (tenant) — chọn chứng thư theo id.
+// API kĂ½: cáº§n X-Api-Key (tenant) â€” chá»n chá»©ng thÆ° theo id.
 app.MapPost("/api/sign", async (SignDto dto, ISignService svc) =>
 {
     var r = await svc.SignAsync(dto.CertId, dto.DocName ?? "document", dto.Content ?? "");
@@ -199,7 +200,7 @@ app.MapPost("/api/sign", async (SignDto dto, ISignService svc) =>
                 : Results.BadRequest(new { error = r.msg });
 });
 
-// API verify: công khai (theo serial, xuyên tenant).
+// API verify: cĂ´ng khai (theo serial, xuyĂªn tenant).
 app.MapPost("/api/verify", async (VerifyDto dto, ISignService svc) =>
 {
     var r = await svc.VerifyAsync(dto.Serial ?? "", dto.Content ?? "", dto.Signature ?? "");
@@ -208,7 +209,7 @@ app.MapPost("/api/verify", async (VerifyDto dto, ISignService svc) =>
 
 app.MapPost("/api/orgs/register", async (RegisterOrgDto dto, AppDbContext db) =>
 {
-    if (string.IsNullOrWhiteSpace(dto.Name)) return Results.BadRequest(new { error = "Cần Name." });
+    if (string.IsNullOrWhiteSpace(dto.Name)) return Results.BadRequest(new { error = "Cáº§n Name." });
     var org = new Org
     {
         Code = "ORG-" + Guid.NewGuid().ToString("N")[..4].ToUpperInvariant(),
@@ -220,10 +221,10 @@ app.MapPost("/api/orgs/register", async (RegisterOrgDto dto, AppDbContext db) =>
     return Results.Ok(new { orgId = org.Id, apiKey = org.ApiKey });
 });
 
-// Import chứng thư số đại diện cho nhiều đối tác (subject = tên đại lý, mỗi cert sinh RSA keypair thật)
+// Import chá»©ng thÆ° sá»‘ Ä‘áº¡i diá»‡n cho nhiá»u Ä‘á»‘i tĂ¡c (subject = tĂªn Ä‘áº¡i lĂ½, má»—i cert sinh RSA keypair tháº­t)
 app.MapPost("/api/import/certs", async (List<ImportCertDto> rows, ISignService svc, AppDbContext db, ITenantContext tc) =>
 {
-    if (rows == null || rows.Count == 0) return Results.BadRequest(new { error = "Không có dữ liệu." });
+    if (rows == null || rows.Count == 0) return Results.BadRequest(new { error = "KhĂ´ng cĂ³ dá»¯ liá»‡u." });
     int added = 0, skipped = 0;
     var orgId = tc.OrgId;
     var existSubjects = db.Certificates.Where(c => c.OrgId == orgId).Select(c => c.Subject).ToHashSet();
@@ -243,9 +244,9 @@ app.MapPost("/api/v1/auth/workspace-session", (
     HttpContext http,
     IDataProtectionProvider dp) =>
 {
-    var role = string.IsNullOrWhiteSpace(req.Role) ? "Lãnh đạo ký" : req.Role.Trim();
+    var role = string.IsNullOrWhiteSpace(req.Role) ? "LĂ£nh Ä‘áº¡o kĂ½" : req.Role.Trim();
     var userId = string.IsNullOrWhiteSpace(req.UserId) ? $"sign-{role.ToLowerInvariant().Replace(" ", "-")}" : req.UserId.Trim();
-    var fullName = string.IsNullOrWhiteSpace(req.FullName) ? $"Cán bộ {role}" : req.FullName.Trim();
+    var fullName = string.IsNullOrWhiteSpace(req.FullName) ? $"CĂ¡n bá»™ {role}" : req.FullName.Trim();
     var token = SignCopilotPlatformExtensions.ProtectSessionCookie(dp, userId, req.Email, fullName, role);
     http.Response.Cookies.Append(SignCopilotPlatformExtensions.SessionCookieName, token, new CookieOptions
     {
