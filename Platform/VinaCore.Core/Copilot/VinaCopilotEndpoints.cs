@@ -49,7 +49,7 @@ public static class VinaCopilotEndpoints
             }
             var meta = await engine.GetMetaAsync(actor, ct);
             return Results.Ok(meta with { Authenticated = !isGuest });
-        });
+        }).AllowAnonymous();
 
         group.MapGet("/apis", (
             HttpContext http,
