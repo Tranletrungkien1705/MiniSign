@@ -6,6 +6,7 @@ using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using VinaCore.Core.Security;
 
@@ -221,6 +222,51 @@ public static class VinaScreenRbacEndpoints
         return false;
     }
 
+    public const string AppAccessClaim = "app_access";
+
+    /// <summary>AppCode mặc định của ứng dụng (gán từ VinaCoreOptions.SystemCode khi map endpoint). Env VINACORE_APPCODE ghi đè.</summary>
+    public static string? DefaultAppCode { get; set; }
+
+    public static string NormalizeAppCode(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return "";
+        var sb = new System.Text.StringBuilder();
+        foreach (var ch in raw.Trim())
+            if (char.IsLetterOrDigit(ch)) sb.Append(char.ToUpperInvariant(ch));
+        return sb.ToString();
+    }
+
+    public static string ResolveAppCode()
+    {
+        var env = Environment.GetEnvironmentVariable("VINACORE_APPCODE");
+        return NormalizeAppCode(string.IsNullOrWhiteSpace(env) ? DefaultAppCode : env);
+    }
+
+    public static (bool Allowed, string? Reason) CheckAppAccess(ClaimsPrincipal? principal, string? appCodeOverride = null)
+    {
+        if (principal?.Identity?.IsAuthenticated != true) return (true, null);
+        var appCode = string.IsNullOrWhiteSpace(appCodeOverride) ? ResolveAppCode() : NormalizeAppCode(appCodeOverride);
+        if (appCode.Length == 0) return (true, null);
+        if (IsAdminPrincipal(principal)) return (true, null);
+
+        var granted = principal.FindAll(AppAccessClaim)
+            .Select(c => NormalizeAppCode(c.Value))
+            .Where(v => v.Length > 0)
+            .ToList();
+
+        if (granted.Count == 0)
+        {
+            var strict = string.Equals(Environment.GetEnvironmentVariable("VINACORE_APPCODE_STRICT"), "true", StringComparison.OrdinalIgnoreCase);
+            return strict
+                ? (false, "Tài khoản chưa được cấp quyền truy cập bất kỳ ứng dụng nào (thiếu app_access).")
+                : (true, null);
+        }
+
+        return granted.Contains(appCode) || granted.Contains("ALL")
+            ? (true, null)
+            : (false, $"Tài khoản không có quyền truy cập ứng dụng {appCode}.");
+    }
+
     public static bool IsAdminPrincipal(ClaimsPrincipal? user)
     {
         if (user?.Identity?.IsAuthenticated != true) return false;
@@ -390,6 +436,23 @@ public static class VinaScreenRbacEndpoints
             AddStr("email", "email");
             AddStr("name", ClaimTypes.Name);
 
+            if (root.TryGetProperty("app_access", out var aaEl))
+            {
+                if (aaEl.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(aaEl.GetString()))
+                {
+                    foreach (var part in aaEl.GetString()!.Split([',', ';', ' '], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+                        claims.Add(new Claim(AppAccessClaim, part));
+                }
+                else if (aaEl.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (var item in aaEl.EnumerateArray())
+                    {
+                        if (item.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(item.GetString()))
+                            claims.Add(new Claim(AppAccessClaim, item.GetString()!));
+                    }
+                }
+            }
+
             foreach (var roleProp in new[] { "role", "roles", ClaimTypes.Role })
             {
                 if (!root.TryGetProperty(roleProp, out var rEl)) continue;
@@ -443,6 +506,10 @@ public static class VinaScreenRbacEndpoints
         {
             return (true, null);
         }
+
+        // AppCode isolation: token phải chứa quyền của đúng ứng dụng này (Admin luôn được qua).
+        var (appOk, appReason) = CheckAppAccess(principal);
+        if (!appOk) return (false, appReason);
 
         var policy = GetPolicy();
         if (!policy.StrictMode) return (true, null);
@@ -573,6 +640,9 @@ public static class VinaScreenRbacEndpoints
         if (!MappedApps.TryAdd(app, new object()))
             return app;
 
+        if (string.IsNullOrWhiteSpace(DefaultAppCode))
+            DefaultAppCode = app.ServiceProvider.GetService<VinaCoreOptions>()?.SystemCode;
+
         var g = app.MapGroup("/api/v1/rbac");
 
         // 1. Lấy tập quyền hiệu lực của user hiện tại (dùng cho VinaSkyTopbar lọc menu & chặn 403 URL)
@@ -580,6 +650,8 @@ public static class VinaScreenRbacEndpoints
         {
             var policy = GetPolicy();
             var eff = EvaluateEffectivePermissions(ctx.User, policy);
+            eff.AppCode = ResolveAppCode();
+            eff.AppAllowed = CheckAppAccess(ctx.User).Allowed;
             return Results.Ok(eff);
         }).AllowAnonymous();
 
@@ -719,6 +791,8 @@ public sealed class EffectiveScreenPermissions
     public bool AllowAll { get; set; }
     public bool StrictMode { get; set; } = true;
     public int PolicyVersion { get; set; } = 1;
+    public string AppCode { get; set; } = "";
+    public bool AppAllowed { get; set; } = true;
     public string Email { get; set; } = "";
     public List<string> Roles { get; set; } = [];
     public List<string> Actions { get; set; } = [];
