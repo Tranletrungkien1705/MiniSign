@@ -118,7 +118,8 @@ public sealed record CopilotChatResponse(
     bool BlockedByRbac = false,
     IReadOnlyList<string>? SuggestedPrompts = null,
     int HttpStatusCode = 200,
-    object? ActionData = null);
+    object? ActionData = null,
+    IReadOnlyList<string>? FollowUpPrompts = null);
 
 public sealed record CopilotAuditEntry(
     string Id,
@@ -152,7 +153,9 @@ public sealed record CopilotMetaResponse(
     IReadOnlyList<VinaCopilotToolDescriptor> AllowedTools,
     bool HistoryConsentGranted,
     int AuthorizedApiCount = 0,
-    bool Authenticated = true);
+    bool Authenticated = true,
+    IReadOnlyList<string>? SuggestedPrompts = null,
+    IReadOnlyList<string>? FollowUpPrompts = null);
 
 public sealed class VinaCopilotOptions
 {

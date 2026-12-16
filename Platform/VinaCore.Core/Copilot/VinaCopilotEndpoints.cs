@@ -5,6 +5,8 @@ using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
+using VinaCore.Core.Media;
+using VinaCore.Core.SavedViews;
 
 namespace VinaCore.Core.Copilot;
 
@@ -15,6 +17,10 @@ public static class VinaCopilotEndpoints
         string prefix = "/api/v1/copilot",
         Func<HttpContext, CopilotActorContext>? resolveActor = null)
     {
+        // Auto-wire idempotent universal Media Vault (PNG/PDF/MP4) & Saved Views for apps that map Copilot directly
+        endpoints.MapVinaMediaVault();
+        endpoints.MapVinaSavedViews();
+
         var group = endpoints.MapGroup(prefix).WithTags("VinaCore Actionable Copilot");
 
         group.MapGet("/meta", async (
@@ -31,11 +37,14 @@ public static class VinaCopilotEndpoints
                 var guestMeta = await engine.GetMetaAsync(actor, ct);
                 return Results.Ok(guestMeta with
                 {
+                    Persona = guestMeta.Persona with { SuggestedPrompts = Array.Empty<string>() },
                     ActorRoles = ["Guest"],
                     AllowedTools = Array.Empty<VinaCopilotToolDescriptor>(),
                     AuthorizedApiCount = 0,
                     HistoryConsentGranted = false,
-                    Authenticated = false
+                    Authenticated = false,
+                    SuggestedPrompts = Array.Empty<string>(),
+                    FollowUpPrompts = Array.Empty<string>()
                 });
             }
             var meta = await engine.GetMetaAsync(actor, ct);

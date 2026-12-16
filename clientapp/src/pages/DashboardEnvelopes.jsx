@@ -589,13 +589,13 @@ export function Envelopes() {
             <label>Giai đoạn (Stage)</label>
             <select value={stage} onChange={e => { setStage(e.target.value); setPage(1) }}>
               <option value="">Tất cả giai đoạn</option>
-              <option value="0">Draft</option>
-              <option value="1">Sent</option>
-              <option value="2">Signer1Signed</option>
-              <option value="3">Signer2Signed</option>
-              <option value="4">Completed</option>
-              <option value="5">Declined</option>
-              <option value="6">Expired</option>
+              <option value="0">Bản nháp</option>
+              <option value="1">Đã gửi</option>
+              <option value="2">Người ký 1 đã ký</option>
+              <option value="3">Người ký 2 đã ký</option>
+              <option value="4">Hoàn thành</option>
+              <option value="5">Từ chối</option>
+              <option value="6">Hết hạn</option>
             </select>
           </div>
           <button type="button" className="btn sm" onClick={() => { setPage(1); load(1, pageSize) }}><Icon name="search" size={14} /> Lọc</button>

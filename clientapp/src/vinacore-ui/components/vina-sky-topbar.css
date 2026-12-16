@@ -503,6 +503,29 @@
     padding: 0 10px;
     gap: 8px;
   }
+  .vsky-topbar-left {
+    min-width: 0;
+    overflow: hidden;
+    flex: 1 1 auto;
+  }
+  .vsky-brand {
+    min-width: 0;
+    max-width: 100%;
+    overflow: hidden;
+  }
+  .vsky-brand-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    max-width: 160px;
+  }
+  .vsky-topbar-right {
+    gap: 6px;
+    flex-shrink: 0;
+  }
+  .vmh-trigger-label {
+    display: none !important;
+  }
   .vsky-main {
     padding: 12px 10px 24px;
   }

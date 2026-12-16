@@ -14,7 +14,9 @@ public sealed record VinaPdfSignOff(
     string LeftName = "Nhân viên nghiệp vụ",
     string RightRole = "Thủ trưởng đơn vị",
     string RightName = "Giám đốc / Quản lý",
-    string? DateLabel = null);
+    string? DateLabel = null,
+    string? CenterRole = null,
+    string? CenterName = null);
 
 public sealed class VinaPdfDocumentRequest
 {
@@ -412,12 +414,15 @@ public static class VinaPdfWriter
                 var dateText = request.SignOff.DateLabel
                     ?? $"Ngày {DateTime.UtcNow.AddHours(7):dd} tháng {DateTime.UtcNow.AddHours(7):MM} năm {DateTime.UtcNow.AddHours(7):yyyy}";
 
-                var halfW = contentW / 2;
+                var hasCenter = !string.IsNullOrWhiteSpace(request.SignOff.CenterRole);
+                var colW = hasCenter ? contentW / 3 : contentW / 2;
+                var rightX = hasCenter ? margin + (colW * 2) : margin + colW;
+
                 current.gfx.DrawString(
                     dateText,
                     fontFoot,
                     BrushMutedText,
-                    new XRect(margin + halfW, y, halfW, 13),
+                    new XRect(rightX, y, colW, 13),
                     XStringFormats.TopCenter);
                 y += 14;
 
@@ -425,13 +430,22 @@ public static class VinaPdfWriter
                     request.SignOff.LeftRole,
                     fontTh,
                     BrushPrimaryNavy,
-                    new XRect(margin, y, halfW, 15),
+                    new XRect(margin, y, colW, 15),
                     XStringFormats.TopCenter);
+                if (hasCenter)
+                {
+                    current.gfx.DrawString(
+                        request.SignOff.CenterRole!,
+                        fontTh,
+                        BrushPrimaryNavy,
+                        new XRect(margin + colW, y, colW, 15),
+                        XStringFormats.TopCenter);
+                }
                 current.gfx.DrawString(
                     request.SignOff.RightRole,
                     fontTh,
                     BrushPrimaryNavy,
-                    new XRect(margin + halfW, y, halfW, 15),
+                    new XRect(rightX, y, colW, 15),
                     XStringFormats.TopCenter);
 
                 y += 42;
@@ -439,13 +453,22 @@ public static class VinaPdfWriter
                     request.SignOff.LeftName,
                     fontSubtitle,
                     BrushBodyText,
-                    new XRect(margin, y, halfW, 14),
+                    new XRect(margin, y, colW, 14),
                     XStringFormats.TopCenter);
+                if (hasCenter)
+                {
+                    current.gfx.DrawString(
+                        request.SignOff.CenterName ?? string.Empty,
+                        fontSubtitle,
+                        BrushBodyText,
+                        new XRect(margin + colW, y, colW, 14),
+                        XStringFormats.TopCenter);
+                }
                 current.gfx.DrawString(
                     request.SignOff.RightName,
                     fontSubtitle,
                     BrushBodyText,
-                    new XRect(margin + halfW, y, halfW, 14),
+                    new XRect(rightX, y, colW, 14),
                     XStringFormats.TopCenter);
             }
 

@@ -1,9 +1,35 @@
 import './styles/vinacore-responsive.css';
 import './styles/vinacore-promax.css';
+import './styles/vinacore-blocks.css';
+import './smooth/vinaSmoothMotion.css';
+import { installVinaSmoothRuntime } from './smooth/vinaSmoothRuntime.js';
+
+if (typeof window !== 'undefined' && typeof document !== 'undefined') {
+  try {
+    installVinaSmoothRuntime();
+  } catch {
+    // Non-blocking safeguard for non-standard runtimes
+  }
+}
+
+export {
+  installVinaSmoothRuntime,
+  withVinaViewTransition,
+  createSmoothDebouncer,
+} from './smooth/vinaSmoothRuntime.js';
 
 export { VinaAppShell, VinaMobileDrawer } from './components/VinaMobileDrawer.jsx';
 export { VinaExportBar } from './components/VinaExportBar.jsx';
 export { VinaDataGrid } from './components/VinaDataGrid.jsx';
+export { VinaSavedViewsBar } from './components/VinaSavedViewsBar.jsx';
+export { VinaFloatingBulkBar } from './components/VinaFloatingBulkBar.jsx';
+export { VinaAuditDiffDrawer, computeVinaFieldDiffs } from './components/VinaAuditDiffDrawer.jsx';
+export {
+  VinaKpiStrip,
+  VinaListToolbar,
+  VinaEmptyState,
+  VinaSkeletonTable,
+} from './components/VinaKpiStrip.jsx';
 export {
   VinaConsentCheckbox,
   VINACORE_CONSENT_POLICY_VERSION,
@@ -25,6 +51,11 @@ export { useDraftState } from './hooks/useDraftState.js';
 export { VinaSecureShadowHost } from './components/VinaSecureShadowHost.jsx';
 export { VinaWorkflowMap } from './components/VinaWorkflowMap.jsx';
 export { VinaSkyTopbar } from './components/VinaSkyTopbar.jsx';
+export {
+  VinaUniversalMediaHub,
+  VinaUniversalMediaButton,
+  VinaUniversalMediaModal,
+} from './components/VinaUniversalMediaHub.jsx';
 export { VinaCrossAppIntegrationsButton } from './components/VinaCrossAppIntegrations.jsx';
 export {
   VinaScreenRbacButton,
@@ -37,6 +68,13 @@ export {
   useVinaPageExportContext,
   useVinaPageExport
 } from './components/VinaPageExportContext.jsx';
+export {
+  isOnSsoHost,
+  getSsoAuthority,
+  setSsoAuthority,
+  onSsoAuthorityChange,
+  ssoUrl
+} from './config/ssoAuthority.js';
 export {
   createVinaEdgeClient,
   secureFetch,

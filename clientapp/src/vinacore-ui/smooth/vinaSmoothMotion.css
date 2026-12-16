@@ -1,0 +1,330 @@
+/* ============================================================================
+ * VinaCore Smooth Motion & Visual Polish Layer (Zero-Dependency Drop-In CSS)
+ * Synthesized from Hot-Web Benchmarks: Twenty, Plane, Cal.com, shadcn/ui, shadcn-admin
+ *
+ * Implements:
+ *   Logic 3 — Slim 2.5px GPU Top Progress Bar + Route Fade-Slide Reveal + View Transitions
+ *   Logic 4 — Spring Easing (cubic-bezier(0.16,1,0.3,1)), Tactile Press (active:scale(0.98)),
+ *             tabular-nums, Glassmorphic Sticky Topbar & Table Headers, Soft Surface Depth
+ *   Logic 5 — GPU Shimmer Skeletons + content-visibility Row Virtualization Hint
+ *
+ * Drop into `_platform/vinacore-ui-kit/src/smooth/vinaSmoothMotion.css` and import in `src/index.js`.
+ * ============================================================================ */
+
+:root {
+  /* Motion curves & durations (inspired by Twenty 75ms/150ms/300ms + Linear/Vercel spring) */
+  --vc-ease-spring: cubic-bezier(0.16, 1, 0.3, 1);
+  --vc-ease-snappy: cubic-bezier(0.2, 0, 0, 1);
+  --vc-dur-instant: 75ms;
+  --vc-dur-fast: 150ms;
+  --vc-dur-normal: 220ms;
+
+  /* Soft 2-tier surface depth (Linear / Vercel / shadcn elevation) */
+  --vc-surface-border: rgba(15, 23, 42, 0.08);
+  --vc-surface-shadow:
+    0 1px 2px rgba(15, 23, 42, 0.04),
+    0 1px 3px rgba(15, 23, 42, 0.03);
+  --vc-surface-shadow-hover:
+    0 6px 18px -4px rgba(15, 23, 42, 0.08),
+    0 2px 6px -1px rgba(15, 23, 42, 0.04);
+  --vc-sticky-bg: rgba(248, 250, 252, 0.9);
+  --vc-skeleton-base: #eef2f6;
+  --vc-skeleton-shine: rgba(255, 255, 255, 0.72);
+}
+
+/* ----------------------------------------------------------------------------
+ * Logic 3: Slim 2.5px GPU Top Progress Bar (transform: scaleX -> 0 CLS, 60fps)
+ * ---------------------------------------------------------------------------- */
+.vc-top-progress {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 2.5px;
+  z-index: 9999;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity var(--vc-dur-fast) ease-out;
+  contain: layout style paint;
+}
+
+.vc-top-progress.is-active {
+  opacity: 1;
+}
+
+.vc-top-progress.is-finishing {
+  opacity: 0;
+  transition: opacity 220ms ease-out 80ms;
+}
+
+.vc-top-progress-bar {
+  width: 100%;
+  height: 100%;
+  transform: scaleX(0);
+  transform-origin: 0 50%;
+  will-change: transform;
+  background: linear-gradient(
+    90deg,
+    var(--vc-brand, #00703c) 0%,
+    #10b981 62%,
+    #34d399 100%
+  );
+  box-shadow: 0 0 10px rgba(16, 185, 129, 0.42);
+  border-radius: 0 2px 2px 0;
+  transition: transform 180ms var(--vc-ease-spring);
+}
+
+/* ----------------------------------------------------------------------------
+ * Logic 3b: GPU-Only Smooth Route Reveal + View Transition API
+ * ---------------------------------------------------------------------------- */
+@keyframes vcRouteEnter {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.vc-route-enter {
+  animation: vcRouteEnter var(--vc-dur-normal) var(--vc-ease-spring) both;
+  will-change: transform, opacity;
+}
+
+@supports (view-transition-name: none) {
+  ::view-transition-old(root) {
+    animation: vcVtFadeOut 120ms ease-out both;
+  }
+  ::view-transition-new(root) {
+    animation: vcRouteEnter var(--vc-dur-normal) var(--vc-ease-spring) both;
+  }
+}
+
+@keyframes vcVtFadeOut {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+/* ----------------------------------------------------------------------------
+ * Logic 4: Tactile Micro-Interactions, Spring Easing & Soft Surface Depth
+ * ---------------------------------------------------------------------------- */
+.vc-btn,
+.vc-tb-btn,
+.vsky-nav-tab,
+.vsky-dd-item,
+.vsky-hamburger,
+.btn,
+button.primary,
+button.btn,
+button[type='submit'] {
+  transition:
+    transform var(--vc-dur-instant) var(--vc-ease-snappy),
+    background-color var(--vc-dur-fast) var(--vc-ease-spring),
+    border-color var(--vc-dur-fast) var(--vc-ease-spring),
+    color var(--vc-dur-fast) var(--vc-ease-spring),
+    box-shadow var(--vc-dur-fast) var(--vc-ease-spring);
+  -webkit-tap-highlight-color: transparent;
+}
+
+.vc-btn:not(:disabled):active,
+.vc-tb-btn:not(:disabled):active,
+.vsky-nav-tab:not(:disabled):active,
+.vsky-dd-item:not(:disabled):active,
+.vsky-hamburger:not(:disabled):active,
+.btn:not(:disabled):active,
+button.primary:not(:disabled):active,
+button.btn:not(:disabled):active,
+button[type='submit']:not(:disabled):active {
+  transform: scale(0.98);
+}
+
+/* Soft Surface Depth on Cards & KPI Tiles */
+.vc-card,
+.card,
+.kpi-card,
+.vc-kpi-card {
+  border-color: var(--vc-surface-border);
+  box-shadow: var(--vc-surface-shadow);
+  transition:
+    box-shadow var(--vc-dur-fast) var(--vc-ease-spring),
+    border-color var(--vc-dur-fast) var(--vc-ease-spring),
+    transform var(--vc-dur-fast) var(--vc-ease-spring);
+}
+
+.vc-card.is-interactive:hover,
+.kpi-card:hover,
+.vc-kpi-card:hover {
+  box-shadow: var(--vc-surface-shadow-hover);
+  border-color: rgba(0, 112, 60, 0.22);
+  transform: translateY(-1px);
+}
+
+/* Dropdown & Popover Spring Entrance */
+@keyframes vcPopoverIn {
+  from {
+    opacity: 0;
+    transform: translate3d(0, -4px, 0) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+.vsky-dropdown,
+.vc-pop {
+  animation: vcPopoverIn 160ms var(--vc-ease-spring) both;
+  transform-origin: top center;
+}
+
+/* Tabular Numerals for zero horizontal jitter on live KPIs & tables */
+table td,
+table th,
+.kpi-value,
+.vc-kpi-val,
+.metric-val,
+.metric-value,
+.stat-num,
+.stat-val,
+.amount,
+.price,
+.currency,
+[data-numeric='true'],
+[data-numeric] {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Glassmorphic Sticky Topbar & Table Headers */
+.vsky-topbar,
+.vc-topbar,
+header.app-header {
+  background: rgba(255, 255, 255, 0.88);
+  backdrop-filter: saturate(180%) blur(12px);
+  -webkit-backdrop-filter: saturate(180%) blur(12px);
+}
+
+.vc-table-wrap thead th,
+.table-wrap thead th,
+.vc-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--vc-sticky-bg);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  box-shadow: inset 0 -1px 0 var(--vc-surface-border);
+}
+
+.vc-table-wrap tbody tr,
+.table-wrap tbody tr,
+.vc-table tbody tr {
+  transition: background-color 110ms var(--vc-ease-snappy);
+}
+
+.vc-table-wrap tbody tr:hover,
+.table-wrap tbody tr:hover,
+.vc-table tbody tr:hover {
+  background-color: rgba(0, 112, 60, 0.04);
+}
+
+/* Subtle Smooth Scrollbars (Plane / Linear / shadcn aesthetic) */
+.vc-table-wrap,
+.table-wrap,
+.vc-pop-grid,
+.vc-pop-list,
+.vsky-dropdown {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(100, 116, 139, 0.32) transparent;
+}
+
+/* ----------------------------------------------------------------------------
+ * Logic 5: GPU Shimmer Skeletons & Large Table Row Rendering Hint
+ * ---------------------------------------------------------------------------- */
+@keyframes vcShimmerSweep {
+  from {
+    transform: translate3d(-100%, 0, 0);
+  }
+  to {
+    transform: translate3d(100%, 0, 0);
+  }
+}
+
+.vc-skeleton,
+.vc-skeleton-line,
+.vc-skeleton-card {
+  position: relative;
+  overflow: hidden;
+  background-color: var(--vc-skeleton-base);
+  border-radius: 8px;
+  contain: strict;
+}
+
+.vc-skeleton::after,
+.vc-skeleton-line::after,
+.vc-skeleton-card::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  transform: translate3d(-100%, 0, 0);
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    var(--vc-skeleton-shine) 50%,
+    transparent 100%
+  );
+  animation: vcShimmerSweep 1.35s var(--vc-ease-spring) infinite;
+  will-change: transform;
+}
+
+.vc-skeleton-line {
+  height: 14px;
+  width: 100%;
+  border-radius: 6px;
+}
+
+.vc-skeleton-card {
+  min-height: 92px;
+  width: 100%;
+  border-radius: 12px;
+}
+
+/* Opt-in content-visibility hint for long tables (>60 rows) to skip off-screen paint */
+.vc-table-virtualized tbody tr {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 44px;
+}
+
+/* ----------------------------------------------------------------------------
+ * Accessibility: Respect prefers-reduced-motion strictly
+ * ---------------------------------------------------------------------------- */
+@media (prefers-reduced-motion: reduce) {
+  .vc-route-enter,
+  .vsky-dropdown,
+  .vc-pop,
+  .vc-skeleton::after,
+  .vc-skeleton-line::after,
+  .vc-skeleton-card::after {
+    animation: none !important;
+  }
+  .vc-top-progress-bar,
+  .vc-btn,
+  .vc-tb-btn,
+  .vsky-nav-tab,
+  .vsky-dd-item,
+  .vc-card,
+  .card {
+    transition-duration: 0.01ms !important;
+  }
+  .vc-btn:active,
+  .vc-tb-btn:active,
+  .vsky-nav-tab:active,
+  .vsky-dd-item:active {
+    transform: none !important;
+  }
+}

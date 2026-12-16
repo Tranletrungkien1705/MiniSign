@@ -1,4 +1,5 @@
 using System.Reflection;
+using System.Security.Claims;
 using System.Text;
 using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Authorization;
@@ -8,6 +9,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Controllers;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.AspNetCore.Routing.Patterns;
+using VinaCore.Core.Security;
 
 namespace VinaCore.Core.Copilot;
 
@@ -149,7 +151,17 @@ public sealed partial class VinaApiCatalogDiscoveryService
         ["claims"] = "bồi thường bảo hiểm",
         ["forms"] = "biểu mẫu động",
         ["submissions"] = "dữ liệu biểu mẫu đã gửi",
-        ["pricing"] = "bảng giá & chiết khấu"
+        ["pricing"] = "bảng giá & chiết khấu",
+        ["vina-media"] = "thư viện media (ảnh, PDF, video)",
+        ["media"] = "thư viện media (ảnh, PDF, video)",
+        ["files"] = "tệp tin & tài liệu",
+        ["documents"] = "tài liệu & hồ sơ",
+        ["leads"] = "khách hàng tiềm năng",
+        ["clients"] = "khách hàng / ứng dụng",
+        ["tvan"] = "hóa đơn điện tử TVAN",
+        ["eqr"] = "hóa đơn điện tử / QR",
+        ["promos"] = "chương trình khuyến mãi",
+        ["cases"] = "hồ sơ hỗ trợ CSKH"
     };
 
     public VinaApiCatalogDiscoveryService(IEnumerable<EndpointDataSource> endpointSources)
@@ -248,43 +260,185 @@ public sealed partial class VinaApiCatalogDiscoveryService
     public IReadOnlyList<DiscoveredApiEndpoint> GetAuthorizedApis(CopilotActorContext actor)
     {
         var all = GetAllDiscoveredApis();
-        return all.Where(ep => IsActorAuthorizedForEndpoint(actor, ep)).ToList();
+        return all.Where(ep => IsAuthorized(ep, actor)).ToList();
     }
 
-    public bool IsActorAuthorizedForEndpoint(CopilotActorContext actor, DiscoveredApiEndpoint endpoint)
+    /// <summary>
+    /// Unified strict RBAC gate checking BOTH endpoint metadata ([Authorize], Roles, Policies, /admin/ guard)
+    /// AND VinaScreenRbac (AppCode isolation + role/user ScreenRbacPolicy strict categories &amp; denied paths).
+    /// </summary>
+    public bool IsAuthorized(DiscoveredApiEndpoint endpoint, CopilotActorContext actor) =>
+        CheckAuthorization(endpoint, actor).Allowed;
+
+    public (bool Allowed, string? Reason) CheckAuthorization(DiscoveredApiEndpoint endpoint, CopilotActorContext actor)
     {
         var isGuest = IsGuestActor(actor);
 
         // Guests can never invoke mutating APIs or sensitive/admin routes via Copilot
         if (isGuest)
         {
-            if (endpoint.RequiresAuth) return false;
-            if (!endpoint.HttpMethod.Equals("GET", StringComparison.OrdinalIgnoreCase)) return false;
-            if (!endpoint.AllowAnonymous && LooksPrivilegedRoute(endpoint.RouteTemplate)) return false;
-            return true;
+            if (endpoint.RequiresAuth)
+                return (false, "Endpoint yêu cầu đăng nhập tài khoản hợp lệ.");
+            if (!endpoint.HttpMethod.Equals("GET", StringComparison.OrdinalIgnoreCase))
+                return (false, "Khách chưa đăng nhập không được phép gọi API ghi dữ liệu.");
+            if (!endpoint.AllowAnonymous && LooksPrivilegedRoute(endpoint.RouteTemplate))
+                return (false, "Endpoint thuộc phạm vi quản trị/nội bộ, không mở cho khách.");
+            return (true, null);
         }
 
-        // Authenticated user: check explicit [Authorize(Roles=...)] / policy-derived roles
+        // 1. Check explicit [Authorize(Roles=...)] / policy-derived roles
         if (endpoint.AllowedRoles.Count > 0)
         {
             var actorRoles = new HashSet<string>(
                 actor.Roles.Where(r => !string.IsNullOrWhiteSpace(r)).Select(r => r.Trim()),
                 StringComparer.OrdinalIgnoreCase);
 
-            return endpoint.AllowedRoles.Any(r => actorRoles.Contains(r));
+            if (!endpoint.AllowedRoles.Any(r => actorRoles.Contains(r)))
+            {
+                return (false, $"Yêu cầu vai trò: {string.Join(", ", endpoint.AllowedRoles)}.");
+            }
         }
 
-        // Heuristic fallback for legacy /admin/ routes without explicit Roles attribute
+        // 2. Heuristic fallback for legacy /admin/ routes without explicit Roles attribute
         if (endpoint.RouteTemplate.Contains("/admin/", StringComparison.OrdinalIgnoreCase) ||
             endpoint.RouteTemplate.EndsWith("/admin", StringComparison.OrdinalIgnoreCase))
         {
-            return actor.Roles.Any(r =>
+            var isAdminRole = actor.Roles.Any(r =>
                 r.Equals("Admin", StringComparison.OrdinalIgnoreCase) ||
                 r.Equals("SuperAdmin", StringComparison.OrdinalIgnoreCase) ||
                 r.Equals("GlobalAdmin", StringComparison.OrdinalIgnoreCase));
+            if (!isAdminRole)
+            {
+                return (false, "Endpoint quản trị chỉ dành cho Admin / SuperAdmin.");
+            }
         }
 
-        return true;
+        // 3. Enforce VinaScreenRbac (AppCode + StrictMode role/user matrix)
+        var principal = BuildPrincipalForActor(actor);
+        var (appOk, appReason) = VinaScreenRbacEndpoints.CheckAppAccess(principal);
+        if (!appOk)
+        {
+            return (false, appReason ?? "Tài khoản không có quyền truy cập ứng dụng hiện tại.");
+        }
+
+        var path = endpoint.RouteTemplate.ToLowerInvariant();
+        if (!IsExemptInfraRoute(path))
+        {
+            var policy = VinaScreenRbacEndpoints.GetPolicy();
+            if (policy.StrictMode)
+            {
+                var eff = VinaScreenRbacEndpoints.EvaluateEffectivePermissions(principal, policy);
+                if (!eff.IsAdmin && !eff.AllowAll)
+                {
+                    var screenAlias = StripApiPrefix(path);
+                    foreach (var dp in eff.DeniedPaths)
+                    {
+                        if (dp.Length > 1 &&
+                            (path.StartsWith(dp, StringComparison.OrdinalIgnoreCase) ||
+                             screenAlias.StartsWith(dp, StringComparison.OrdinalIgnoreCase)))
+                        {
+                            return (false, $"Đường dẫn {dp} đã bị thu hồi quyền truy cập cho vai trò của bạn.");
+                        }
+                    }
+
+                    var isReportApi = path.StartsWith("/api/reports", StringComparison.Ordinal) ||
+                                      path.StartsWith("/api/v1/reports", StringComparison.Ordinal) ||
+                                      path.StartsWith("/api/eqr/reports", StringComparison.Ordinal) ||
+                                      path.StartsWith("/api/v1/bi", StringComparison.Ordinal) ||
+                                      path.StartsWith("/api/bi/", StringComparison.Ordinal);
+                    if (isReportApi && eff.DeniedCategories.Contains("reports", StringComparer.OrdinalIgnoreCase))
+                    {
+                        var granted = eff.AllowedGroups.Any(g => g.Contains("report", StringComparison.OrdinalIgnoreCase) || g.Contains("bao", StringComparison.OrdinalIgnoreCase))
+                            || eff.AllowedPaths.Any(p => p.Contains("report", StringComparison.OrdinalIgnoreCase));
+                        if (!granted)
+                        {
+                            return (false, "Vai trò hiện tại không có quyền truy cập nhóm Báo cáo quản trị.");
+                        }
+                    }
+
+                    var isAdminApi = path.StartsWith("/api/v1/audit", StringComparison.Ordinal) ||
+                                     path.StartsWith("/api/audit", StringComparison.Ordinal) ||
+                                     path.StartsWith("/api/v1/security", StringComparison.Ordinal) ||
+                                     path.StartsWith("/api/v1/admin", StringComparison.Ordinal) ||
+                                     path.StartsWith("/api/v1/rbac/screen-matrix", StringComparison.Ordinal);
+                    if (isAdminApi && eff.DeniedCategories.Contains("admin_system", StringComparer.OrdinalIgnoreCase))
+                    {
+                        var granted = eff.AllowedGroups.Any(g => g.Contains("admin", StringComparison.OrdinalIgnoreCase) || g.Contains("system", StringComparison.OrdinalIgnoreCase))
+                            || eff.AllowedPaths.Any(p => p.Contains("admin", StringComparison.OrdinalIgnoreCase) || p.Contains("audit", StringComparison.OrdinalIgnoreCase));
+                        if (!granted)
+                        {
+                            return (false, "Vai trò hiện tại không có quyền truy cập nhóm Quản trị & An ninh hệ thống.");
+                        }
+                    }
+
+                    if (endpoint.HttpMethod.Equals("DELETE", StringComparison.OrdinalIgnoreCase) &&
+                        eff.Actions.Count == 1 &&
+                        eff.Actions[0].Equals("view", StringComparison.OrdinalIgnoreCase))
+                    {
+                        return (false, "Tài khoản ở chế độ Chỉ xem (Read-only), không được phép xóa dữ liệu.");
+                    }
+                }
+            }
+        }
+
+        return (true, null);
+    }
+
+    public bool IsActorAuthorizedForEndpoint(CopilotActorContext actor, DiscoveredApiEndpoint endpoint) =>
+        IsAuthorized(endpoint, actor);
+
+    private static ClaimsPrincipal BuildPrincipalForActor(CopilotActorContext actor)
+    {
+        if (!string.IsNullOrWhiteSpace(actor.AuthorizationHeader) &&
+            actor.AuthorizationHeader.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase))
+        {
+            var jwt = actor.AuthorizationHeader["Bearer ".Length..].Trim();
+            var parsed = VinaScreenRbacEndpoints.TryBuildPrincipalFromJwt(jwt);
+            if (parsed is not null) return parsed;
+        }
+
+        var claims = new List<Claim>
+        {
+            new(ClaimTypes.NameIdentifier, actor.UserId),
+            new("sub", actor.UserId)
+        };
+        if (!string.IsNullOrWhiteSpace(actor.Email))
+        {
+            claims.Add(new Claim(ClaimTypes.Email, actor.Email));
+            claims.Add(new Claim("email", actor.Email));
+            claims.Add(new Claim(ClaimTypes.Name, actor.Email));
+        }
+        else if (!string.IsNullOrWhiteSpace(actor.FullName))
+        {
+            claims.Add(new Claim(ClaimTypes.Name, actor.FullName));
+        }
+
+        foreach (var role in actor.Roles.Where(r => !string.IsNullOrWhiteSpace(r)))
+        {
+            claims.Add(new Claim(ClaimTypes.Role, role.Trim()));
+        }
+
+        return new ClaimsPrincipal(new ClaimsIdentity(claims, "CopilotActor"));
+    }
+
+    private static bool IsExemptInfraRoute(string lowerPath) =>
+        lowerPath.StartsWith("/api/auth/", StringComparison.Ordinal) ||
+        lowerPath.StartsWith("/api/v1/rbac/my-permissions", StringComparison.Ordinal) ||
+        lowerPath.StartsWith("/api/v1/rbac/check", StringComparison.Ordinal) ||
+        lowerPath.StartsWith("/api/v1/i18n", StringComparison.Ordinal) ||
+        lowerPath.StartsWith("/api/v1/system/config", StringComparison.Ordinal) ||
+        lowerPath.StartsWith("/api/v1/system/notifications", StringComparison.Ordinal) ||
+        lowerPath.StartsWith("/api/v1/health", StringComparison.Ordinal) ||
+        lowerPath.StartsWith("/api/v1/consent", StringComparison.Ordinal) ||
+        lowerPath.StartsWith("/api/whoami", StringComparison.Ordinal) ||
+        lowerPath.StartsWith("/api/info", StringComparison.Ordinal);
+
+    private static string StripApiPrefix(string lowerPath)
+    {
+        if (lowerPath.StartsWith("/api/v1/", StringComparison.Ordinal)) return lowerPath[7..];
+        if (lowerPath.StartsWith("/api/v2/", StringComparison.Ordinal)) return lowerPath[7..];
+        if (lowerPath.StartsWith("/api/", StringComparison.Ordinal)) return lowerPath[4..];
+        return lowerPath;
     }
 
     /// <summary>

@@ -1,6 +1,8 @@
+using System.IO.Compression;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.ResponseCompression;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -8,7 +10,9 @@ using VinaCore.Core.Auth;
 using VinaCore.Core.Consent;
 using VinaCore.Core.Copilot;
 using VinaCore.Core.Data;
+using VinaCore.Core.Media;
 using VinaCore.Core.Pdf;
+using VinaCore.Core.SavedViews;
 using VinaCore.Core.Security;
 
 namespace VinaCore.Core;
@@ -28,12 +32,28 @@ public sealed class VinaCoreOptions
     public bool RequireAuthenticatedUserForCopilot { get; set; } = true;
     public int CopilotRateLimitMaxRequests { get; set; } = 40;
     public int CopilotRateLimitWindowSeconds { get; set; } = 60;
+    public bool EnableResponseCompression { get; set; } = true;
+    public bool EnableSecurityHeaders { get; set; } = true;
+    public bool EnableSafeExceptionHandler { get; set; } = true;
     public VinaEdgeShieldOptions EdgeShield { get; set; } = new();
     public Func<HttpContext, CopilotActorContext>? ResolveActor { get; set; }
+    public string? MediaStorageDir { get; set; }
 }
 
 public static class VinaCoreServiceExtensions
 {
+    private const string ResponseCompressionRegisteredPropKey = "__VinaCore.ResponseCompressionMiddleware";
+
+    private static readonly string[] ExtraCompressedMimeTypes =
+    [
+        "application/json",
+        "application/xml",
+        "text/xml",
+        "image/svg+xml",
+        "application/javascript",
+        "text/plain"
+    ];
+
     public static IServiceCollection AddVinaCorePlatform(
         this IServiceCollection services,
         Action<VinaCoreOptions>? configure = null)
@@ -44,9 +64,28 @@ public static class VinaCoreServiceExtensions
         VinaUnicodeFontResolver.EnsureRegistered();
 
         services.AddSingleton(options);
+
+        // Universal Brotli + Gzip response compression (idempotent: skip if app already registered its own)
+        if (options.EnableResponseCompression &&
+            !services.Any(d => d.ServiceType == typeof(IResponseCompressionProvider)))
+        {
+            services.AddResponseCompression(rc =>
+            {
+                rc.EnableForHttps = true;
+                rc.Providers.Add<BrotliCompressionProvider>();
+                rc.Providers.Add<GzipCompressionProvider>();
+                rc.MimeTypes = ResponseCompressionDefaults.MimeTypes.Concat(ExtraCompressedMimeTypes);
+            });
+            services.Configure<BrotliCompressionProviderOptions>(o => o.Level = CompressionLevel.Fastest);
+            services.Configure<GzipCompressionProviderOptions>(o => o.Level = CompressionLevel.Fastest);
+        }
+
+        // Universal early pipeline: OWASP Security Headers + Safe /api/* Exception Guard + Response Compression
+        services.TryAddEnumerable(ServiceDescriptor.Transient<IStartupFilter, VinaCorePlatformPipelineStartupFilter>());
+
         if (!string.Equals(options.SystemCode, "MiniSSO", StringComparison.OrdinalIgnoreCase))
         {
-            services.AddTransient<IStartupFilter, VinaSsoGlobalRevocationStartupFilter>();
+            services.TryAddEnumerable(ServiceDescriptor.Transient<IStartupFilter, VinaSsoGlobalRevocationStartupFilter>());
         }
         services.AddSingleton(options.EdgeShield);
         services.AddSingleton(sp => new VinaPayloadShield(options.EdgeShield));
@@ -69,6 +108,8 @@ public static class VinaCoreServiceExtensions
 
         services.TryAddSingleton<VinaSeedCoordinator>();
         services.AddSingleton(sp => new VinaConsentStore(options.ConnectionString, options.SystemCode));
+        services.AddSingleton(sp => new VinaSavedViewStore(options.ConnectionString, options.SystemCode));
+        services.TryAddSingleton(_ => new VinaMediaVaultStore(options.MediaStorageDir, options.SystemCode));
 
         services.AddHttpClient<VinaGeminiOpenAiClient>(client =>
         {
@@ -112,16 +153,64 @@ public static class VinaCoreServiceExtensions
         return services;
     }
 
+    public static IApplicationBuilder UseVinaResponseCompression(this IApplicationBuilder app)
+    {
+        if (app.ApplicationServices.GetService<IResponseCompressionProvider>() is not null &&
+            app.Properties.TryAdd(ResponseCompressionRegisteredPropKey, true))
+        {
+            app.UseResponseCompression();
+        }
+
+        return app;
+    }
+
+    internal static void ApplyPlatformMiddleware(IApplicationBuilder app, VinaCoreOptions? options)
+    {
+        if (options?.EnableSecurityHeaders ?? true)
+        {
+            app.UseVinaSecurityHeaders();
+        }
+
+        if (options?.EnableSafeExceptionHandler ?? true)
+        {
+            app.UseVinaSafeExceptionHandler();
+        }
+
+        if (options?.EnableResponseCompression ?? true)
+        {
+            app.UseVinaResponseCompression();
+        }
+    }
+
     public static IEndpointRouteBuilder UseVinaCorePlatform(
         this IEndpointRouteBuilder app,
         string consentPrefix = "/api/v1/consent",
-        string copilotPrefix = "/api/v1/copilot")
+        string copilotPrefix = "/api/v1/copilot",
+        string savedViewsPrefix = "/api/v1/saved-views",
+        string mediaPrefix = "/api/v1/vina-media")
     {
         var options = app.ServiceProvider.GetService<VinaCoreOptions>();
+        if (app is IApplicationBuilder appBuilder)
+        {
+            ApplyPlatformMiddleware(appBuilder, options);
+        }
+
         app.MapVinaConsentEndpoints(consentPrefix);
         app.MapVinaCopilotEndpoints(copilotPrefix, options?.ResolveActor);
+        app.MapVinaSavedViews(savedViewsPrefix);
+        app.MapVinaMediaVault(mediaPrefix);
         return app;
     }
+}
+
+internal sealed class VinaCorePlatformPipelineStartupFilter : IStartupFilter
+{
+    public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next) => app =>
+    {
+        var options = app.ApplicationServices.GetService<VinaCoreOptions>();
+        VinaCoreServiceExtensions.ApplyPlatformMiddleware(app, options);
+        next(app);
+    };
 }
 
 internal sealed class VinaSsoGlobalRevocationStartupFilter : IStartupFilter

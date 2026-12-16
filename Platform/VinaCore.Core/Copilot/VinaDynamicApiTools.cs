@@ -256,13 +256,14 @@ internal static class VinaDynamicApiExecutor
             return new CopilotToolResult($"Không tìm thấy endpoint `{httpMethod} {cleanPath}` trong ứng dụng hiện tại.{hint}");
         }
 
-        if (!catalog.IsActorAuthorizedForEndpoint(actor, matchedEndpoint))
+        var (authorized, denyReason) = catalog.CheckAuthorization(matchedEndpoint, actor);
+        if (!authorized)
         {
             var requiredRoles = matchedEndpoint.AllowedRoles.Count > 0
                 ? string.Join(", ", matchedEndpoint.AllowedRoles)
-                : "Tài khoản đã đăng nhập có phân quyền phù hợp";
+                : (denyReason ?? "Tài khoản đã đăng nhập có phân quyền phù hợp");
             return new CopilotToolResult(
-                $"Từ chối phân quyền (RBAC): Tài khoản hiện tại [{string.Join(", ", actor.Roles)}] không có quyền gọi `{httpMethod} {matchedEndpoint.RouteTemplate}` ({matchedEndpoint.Summary}). Yêu cầu quyền: **{requiredRoles}**.",
+                $"Từ chối phân quyền (RBAC): Tài khoản hiện tại [{string.Join(", ", actor.Roles)}] không có quyền gọi `{httpMethod} {matchedEndpoint.RouteTemplate}` ({matchedEndpoint.Summary}). {requiredRoles}",
                 EntityCode: "RBAC_DENIED");
         }
 
@@ -498,9 +499,11 @@ internal static class VinaDynamicApiExecutor
                 var count = arr.GetArrayLength();
                 var totalDisplay = totalCount.HasValue && totalCount.Value > count ? $"{count}/{totalCount.Value}" : count.ToString();
                 var table = BuildTableFromJsonArray(ep.Summary, arr, maxRows: 12, maxCols: 6);
+                var mediaLinks = ExtractMediaExportLinks(arr, maxLinks: 8);
                 return new CopilotToolResult(
                     Summary: $"{headerLine}\nTìm thấy **{totalDisplay}** bản ghi.",
                     Table: table,
+                    ExportLinks: mediaLinks.Count > 0 ? mediaLinks : null,
                     EntityCode: $"{method}:{path}");
             }
 
@@ -577,6 +580,50 @@ internal static class VinaDynamicApiExecutor
         }
 
         return new CopilotTableData(title, cols, rows);
+    }
+
+    private static List<CopilotExportLink> ExtractMediaExportLinks(JsonElement arr, int maxLinks)
+    {
+        var links = new List<CopilotExportLink>();
+        foreach (var item in arr.EnumerateArray())
+        {
+            if (links.Count >= maxLinks) break;
+            if (item.ValueKind != JsonValueKind.Object) continue;
+
+            string? url = null;
+            if (item.TryGetProperty("url", out var urlEl) && urlEl.ValueKind == JsonValueKind.String)
+            {
+                url = urlEl.GetString()?.Trim();
+            }
+            if (string.IsNullOrWhiteSpace(url)) continue;
+            if (!url.StartsWith("/", StringComparison.Ordinal) &&
+                !url.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            var label = item.TryGetProperty("title", out var tEl) && tEl.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(tEl.GetString())
+                ? tEl.GetString()!.Trim()
+                : (item.TryGetProperty("fileName", out var fEl) && fEl.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(fEl.GetString())
+                    ? fEl.GetString()!.Trim()
+                    : "Mở tệp media");
+
+            var format = "file";
+            if (item.TryGetProperty("mediaType", out var mtEl) && mtEl.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(mtEl.GetString()))
+            {
+                format = mtEl.GetString()!.Trim().ToLowerInvariant();
+            }
+            else if (item.TryGetProperty("contentType", out var ctEl) && ctEl.ValueKind == JsonValueKind.String)
+            {
+                var ctVal = ctEl.GetString() ?? "";
+                if (ctVal.Contains("pdf", StringComparison.OrdinalIgnoreCase)) format = "pdf";
+                else if (ctVal.StartsWith("image/", StringComparison.OrdinalIgnoreCase)) format = "image";
+                else if (ctVal.StartsWith("video/", StringComparison.OrdinalIgnoreCase)) format = "video";
+            }
+
+            links.Add(new CopilotExportLink(label, format, url));
+        }
+        return links;
     }
 
     private static string FormatScalar(JsonElement el)

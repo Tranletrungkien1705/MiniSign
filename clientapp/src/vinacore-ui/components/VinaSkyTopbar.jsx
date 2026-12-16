@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { VinaAppSwitcherButton } from './VinaTopbarHub.jsx';
 import { VinaCrossAppIntegrationsButton } from './VinaCrossAppIntegrations.jsx';
+import { VinaUniversalMediaButton } from './VinaUniversalMediaHub.jsx';
 import {
   VinaScreenAccessOverlay,
   VinaScreenRbacButton,
@@ -8,6 +9,13 @@ import {
   useVinaScreenRbac,
 } from './VinaScreenRbac.jsx';
 import './vina-sky-topbar.css';
+import '../styles/vinacore-responsive.css';
+import '../smooth/vinaSmoothMotion.css';
+import { installVinaSmoothRuntime } from '../smooth/vinaSmoothRuntime.js';
+
+if (typeof window !== 'undefined' && typeof document !== 'undefined') {
+  try { installVinaSmoothRuntime(); } catch (_err) { /* idempotent safeguard */ }
+}
 
 const MenuIcon = () => (
   <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -74,6 +82,8 @@ export function VinaSkyTopbar({
   rightSlot = null,
   showAppSwitcher = true,
   appSwitcherProps = {},
+  showMediaHub = true,
+  mediaHubProps = {},
   extraBrandSlot = null,
 }) {
   const [openKey, setOpenKey] = useState(null);
@@ -482,6 +492,7 @@ export function VinaSkyTopbar({
         </div>
 
         <div className="vsky-topbar-right" ref={rightControlsRef}>
+          {showMediaHub && <VinaUniversalMediaButton brandName={brandName} {...mediaHubProps} />}
           <VinaCrossAppIntegrationsButton brandName={brandName} />
           <VinaScreenRbacButton perms={rbacPerms} brandName={brandName} allGroups={allNormalizedGroups} />
           {rightSlot}
