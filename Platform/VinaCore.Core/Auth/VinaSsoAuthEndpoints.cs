@@ -532,6 +532,13 @@ public static class VinaSsoAuthEndpoints
                     .Distinct(StringComparer.OrdinalIgnoreCase)
                     .ToArray()
                 : Array.Empty<string>();
+            var appAccess = auth
+                ? u.FindAll("app_access")
+                    .Select(c => VinaCore.Core.Security.VinaScreenRbacEndpoints.NormalizeAppCode(c.Value))
+                    .Where(v => v.Length > 0)
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .ToArray()
+                : Array.Empty<string>();
 
             if (!auth && !wasRevoked &&
                 ctx.Request.Cookies.TryGetValue(opts.RefreshTokenCookieName, out var refreshTok) &&
@@ -551,6 +558,7 @@ public static class VinaSsoAuthEndpoints
                         email = parsed.Email;
                         tenant = parsed.Tenant;
                         roles = parsed.Roles;
+                        appAccess = parsed.AppAccess;
                     }
                 }
                 else if (outcome.PermanentFailure)
@@ -573,6 +581,7 @@ public static class VinaSsoAuthEndpoints
                 email,
                 tenant,
                 roles,
+                appAccess,
                 ssoAuthority = authority,
                 ssoLoginUrl = useBrowserRedirect ? "/api/auth/sso/login" : "/sso-signin",
                 ssoRegisterUrl = $"{authority}/register",
@@ -983,7 +992,7 @@ public static class VinaSsoAuthEndpoints
         ctx.Request.IsHttps ||
         string.Equals(ctx.Request.Headers["X-Forwarded-Proto"].FirstOrDefault(), "https", StringComparison.OrdinalIgnoreCase);
 
-    private sealed record ParsedJwtSession(string UserId, string? SessionId, string? Name, string? Email, string Tenant, string[] Roles);
+    private sealed record ParsedJwtSession(string UserId, string? SessionId, string? Name, string? Email, string Tenant, string[] Roles, string[] AppAccess);
 
     private static ParsedJwtSession? TryReadJwtClaims(string jwt)
     {
@@ -1008,7 +1017,16 @@ public static class VinaSsoAuthEndpoints
                     roleList.Add(rv);
             }
             if (roleList.Count == 0) roleList.Add("User");
-            return new ParsedJwtSession(sub, sid, name, email, tenant, roleList.Distinct(StringComparer.OrdinalIgnoreCase).ToArray());
+            var appList = new List<string>();
+            if (root.TryGetProperty("app_access", out var aaEl))
+            {
+                if (aaEl.ValueKind == JsonValueKind.Array)
+                    foreach (var item in aaEl.EnumerateArray()) { if (item.GetString() is { Length: > 0 } av) appList.Add(VinaCore.Core.Security.VinaScreenRbacEndpoints.NormalizeAppCode(av)); }
+                else if (aaEl.ValueKind == JsonValueKind.String && aaEl.GetString() is { Length: > 0 } av)
+                    foreach (var part in av.Split([',', ';', ' '], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+                        appList.Add(VinaCore.Core.Security.VinaScreenRbacEndpoints.NormalizeAppCode(part));
+            }
+            return new ParsedJwtSession(sub, sid, name, email, tenant, roleList.Distinct(StringComparer.OrdinalIgnoreCase).ToArray(), appList.Where(x => x.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).ToArray());
         }
         catch { return null; }
     }

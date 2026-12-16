@@ -26,8 +26,15 @@ public static class VinaDbUtil
                 || connectionString.Contains("Mode=Memory", StringComparison.OrdinalIgnoreCase));
     }
 
+    private static int ResolveMaxPoolSize()
+    {
+        var raw = Environment.GetEnvironmentVariable("NPGSQL_MAX_POOL_SIZE");
+        return int.TryParse(raw, out var n) && n >= 2 && n <= 50 ? n : 5;
+    }
+
     /// <summary>
-    /// Converts Render/Neon postgres:// or postgresql:// URI or key-value strings into a clean Npgsql connection string.
+    /// Converts Render/Neon postgres:// or postgresql:// URI or key-value strings into a clean Npgsql connection string
+    /// with Neon-safe pool limits (default Maximum Pool Size=5, Keepalive=30, ConnectionIdleLifetime=60).
     /// </summary>
     public static string ToNpgsql(string rawConnectionString)
     {
@@ -36,6 +43,7 @@ public static class VinaDbUtil
             throw new ArgumentException("Connection string cannot be empty.", nameof(rawConnectionString));
         }
 
+        var maxPool = ResolveMaxPoolSize();
         var trimmed = rawConnectionString.Trim();
         if (trimmed.StartsWith("postgres://", StringComparison.OrdinalIgnoreCase)
             || trimmed.StartsWith("postgresql://", StringComparison.OrdinalIgnoreCase))
@@ -50,9 +58,13 @@ public static class VinaDbUtil
                 Username = Uri.UnescapeDataString(userInfo[0]),
                 Password = userInfo.Length > 1 ? Uri.UnescapeDataString(userInfo[1]) : string.Empty,
                 SslMode = SslMode.Require,
+                Pooling = true,
+                MinPoolSize = 0,
+                MaxPoolSize = maxPool,
+                ConnectionIdleLifetime = 60,
+                KeepAlive = 30,
                 Timeout = 15,
-                CommandTimeout = 30,
-                MaxPoolSize = 16
+                CommandTimeout = 30
             };
 
             if (!string.IsNullOrWhiteSpace(uri.Query))
@@ -75,7 +87,9 @@ public static class VinaDbUtil
 
         var kvBuilder = new NpgsqlConnectionStringBuilder(trimmed);
         if (kvBuilder.Timeout <= 0) kvBuilder.Timeout = 15;
-        if (kvBuilder.MaxPoolSize <= 0) kvBuilder.MaxPoolSize = 16;
+        if (kvBuilder.MaxPoolSize <= 0 || kvBuilder.MaxPoolSize > maxPool) kvBuilder.MaxPoolSize = maxPool;
+        if (kvBuilder.ConnectionIdleLifetime <= 0) kvBuilder.ConnectionIdleLifetime = 60;
+        if (kvBuilder.KeepAlive <= 0) kvBuilder.KeepAlive = 30;
         return kvBuilder.ConnectionString;
     }
 

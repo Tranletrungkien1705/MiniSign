@@ -652,6 +652,11 @@ public static class VinaScreenRbacEndpoints
             var eff = EvaluateEffectivePermissions(ctx.User, policy);
             eff.AppCode = ResolveAppCode();
             eff.AppAllowed = CheckAppAccess(ctx.User).Allowed;
+            eff.AppAccess = ctx.User?.FindAll(AppAccessClaim)
+                .Select(c => NormalizeAppCode(c.Value))
+                .Where(v => v.Length > 0)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList() ?? [];
             return Results.Ok(eff);
         }).AllowAnonymous();
 
@@ -793,6 +798,7 @@ public sealed class EffectiveScreenPermissions
     public int PolicyVersion { get; set; } = 1;
     public string AppCode { get; set; } = "";
     public bool AppAllowed { get; set; } = true;
+    public List<string> AppAccess { get; set; } = [];
     public string Email { get; set; } = "";
     public List<string> Roles { get; set; } = [];
     public List<string> Actions { get; set; } = [];

@@ -51,16 +51,33 @@ function resolveMiniGateOrigin() {
   return String(envOrigin || 'https://minigate-iskv.onrender.com').replace(/\/+$/, '');
 }
 
+function normalizeAppCodeSlug(raw) {
+  return String(raw || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+}
+
 function resolveCurrentAppSlug() {
   if (typeof window === 'undefined') return '';
   const cfgSlug = window.__VINACORE_CONFIG__?.appSlug || window.__VINACORE_CONFIG__?.appCode;
   if (cfgSlug) return String(cfgSlug).trim().toLowerCase();
   const host = window.location.hostname.toLowerCase();
+  if (host.endsWith('.vercel.app')) {
+    const sub = host.slice(0, -'.vercel.app'.length).replace(/^vinacore-/, '');
+    return sub.split('-')[0].toLowerCase();
+  }
   if (host.endsWith('.onrender.com')) {
     const sub = host.slice(0, -'.onrender.com'.length);
     return sub.split('-')[0].toLowerCase();
   }
   return '';
+}
+
+function resolvePreferredAppUrl(app) {
+  const rawUrl = app?.url && /^https?:\/\//i.test(app.url) ? app.url : '#';
+  if (typeof window !== 'undefined' && window.location.hostname.toLowerCase().endsWith('.vercel.app')) {
+    const slug = normalizeAppCodeSlug(app?.slug);
+    if (slug) return `https://vinacore-${slug}.vercel.app`;
+  }
+  return rawUrl;
 }
 
 function extractSessionRoles(session) {
@@ -272,6 +289,22 @@ export function VinaAppSwitcherButton() {
       const currentApp = resolveCurrentAppSlug();
       const miniGateOrigin = resolveMiniGateOrigin();
 
+      // 1. Ưu tiên claim app_access ký trực tiếp từ JWT MiniSSO (0ms, không chờ MiniGate)
+      const jwtApps = Array.isArray(session?.appAccess)
+        ? session.appAccess.map((s) => normalizeAppCodeSlug(s)).filter(Boolean)
+        : [];
+      if (jwtApps.length > 0) {
+        const isAll = jwtApps.includes('all') || isPrivilegedFallbackRole(roles);
+        const nextAccess = {
+          ready: true,
+          allowSwitcher: isAll || jwtApps.length > 1,
+          allowedAll: isAll,
+          allowedAppSlugs: isAll ? ['*'] : jwtApps
+        };
+        if (alive) setAccess(nextAccess);
+        return;
+      }
+
       const cacheKey = `vc_app_access_v1:${email.toLowerCase()}:${roles.join(',').toLowerCase()}:${currentApp}`;
       try {
         const cachedRaw = sessionStorage.getItem(cacheKey);
@@ -353,10 +386,10 @@ export function VinaAppSwitcherButton() {
       .then((list) => {
         if (!alive) return;
         const rawList = Array.isArray(list) ? list : [];
-        const allowedSet = new Set(access.allowedAppSlugs);
+        const allowedSet = new Set(access.allowedAppSlugs.map((s) => normalizeAppCodeSlug(s)));
         const permitted = access.allowedAll
           ? rawList
-          : rawList.filter((a) => allowedSet.has(String(a?.slug || '').trim().toLowerCase()));
+          : rawList.filter((a) => allowedSet.has(normalizeAppCodeSlug(a?.slug)));
         setApps(permitted);
         setAppsLoaded(true);
       })
@@ -414,7 +447,7 @@ export function VinaAppSwitcherButton() {
             {filtered.map((a) => (
               <a
                 key={a.id || a.slug}
-                href={a.url && /^https?:\/\//i.test(a.url) ? a.url : '#'}
+                href={resolvePreferredAppUrl(a)}
                 target="_blank"
                 rel="noopener noreferrer"
                 onClick={() => setOpen(false)}

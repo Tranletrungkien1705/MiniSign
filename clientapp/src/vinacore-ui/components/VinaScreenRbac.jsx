@@ -236,7 +236,15 @@ export function VinaScreenAccessOverlay({ perms, allGroups = [], activePath = ''
   }, [activePath, locTick]);
 
   const denial = useMemo(() => {
-    if (!perms || !perms.authenticated || perms.isAdmin || perms.allowAll) return null;
+    if (!perms || !perms.authenticated || perms.isAdmin) return null;
+    if (perms.appAllowed === false) {
+      return {
+        groupLabel: `Cô lập hệ thống (${perms.appCode || 'AppCode'})`,
+        screenLabel: 'Tài khoản chưa được cấp quyền truy cập hệ thống này',
+        path: currentNorm,
+      };
+    }
+    if (perms.allowAll) return null;
     if (currentNorm === '/' || currentNorm === '/dashboard' || currentNorm.startsWith('/login') || currentNorm.startsWith('/sso-') || currentNorm.startsWith('/portal') || currentNorm.startsWith('/public') || currentNorm.startsWith('/lookup') || currentNorm.startsWith('/verify')) {
       return null;
     }
