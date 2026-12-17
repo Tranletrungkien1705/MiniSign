@@ -208,6 +208,7 @@ function Layout({ orgState, reloadOrgs }) {
   useEffect(() => {
     if (session.authenticated) {
       try { sessionStorage.removeItem('vc_sso_retried') } catch {}
+      reloadOrgs?.()
       return
     }
     if (isPublicRoute || !session.checked) return
@@ -550,7 +551,6 @@ function Layout({ orgState, reloadOrgs }) {
 export default function App() {
   const [orgState, setOrgState] = useState({ currentOrgId: '', items: [] })
   const loadOrgs = () => api.orgs().then(r => setOrgState(r.data)).catch(() => { })
-  useEffect(() => { loadOrgs() }, [])
 
   return (
     <VinaPageExportProvider>

@@ -44,6 +44,12 @@ public sealed class VinaCoreOptions
 public static class VinaCoreServiceExtensions
 {
     private const string ResponseCompressionRegisteredPropKey = "__VinaCore.ResponseCompressionMiddleware";
+    private const string FaviconMiddlewareRegisteredPropKey = "__VinaCore.FaviconMiddleware";
+    private const string DefaultFaviconSvg =
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 32 32\">" +
+        "<rect width=\"32\" height=\"32\" rx=\"8\" fill=\"#00703c\"/>" +
+        "<text x=\"16\" y=\"21\" text-anchor=\"middle\" font-size=\"17\" font-weight=\"700\" fill=\"#ffffff\" font-family=\"system-ui,sans-serif\">V</text>" +
+        "</svg>";
 
     private static readonly string[] ExtraCompressedMimeTypes =
     [
@@ -178,6 +184,32 @@ public static class VinaCoreServiceExtensions
 
     internal static void ApplyPlatformMiddleware(IApplicationBuilder app, VinaCoreOptions? options)
     {
+        if (app.Properties.TryAdd(FaviconMiddlewareRegisteredPropKey, true))
+        {
+            app.Use(async (ctx, next) =>
+            {
+                if (ctx.Request.Path.Equals("/favicon.ico", StringComparison.OrdinalIgnoreCase) &&
+                    (HttpMethods.IsGet(ctx.Request.Method) || HttpMethods.IsHead(ctx.Request.Method)))
+                {
+                    var env = ctx.RequestServices.GetService<IWebHostEnvironment>();
+                    var webRoot = env?.WebRootPath ?? Path.Combine(AppContext.BaseDirectory, "wwwroot");
+                    var icoPath = Path.Combine(webRoot, "favicon.ico");
+                    if (!File.Exists(icoPath))
+                    {
+                        ctx.Response.StatusCode = StatusCodes.Status200OK;
+                        ctx.Response.ContentType = "image/svg+xml";
+                        ctx.Response.Headers.CacheControl = "public, max-age=86400";
+                        if (HttpMethods.IsGet(ctx.Request.Method))
+                        {
+                            await ctx.Response.WriteAsync(DefaultFaviconSvg);
+                        }
+                        return;
+                    }
+                }
+                await next();
+            });
+        }
+
         if (options?.EnableSecurityHeaders ?? true)
         {
             app.UseVinaSecurityHeaders();
