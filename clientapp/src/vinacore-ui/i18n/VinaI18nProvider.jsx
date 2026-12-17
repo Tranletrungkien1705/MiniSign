@@ -11,7 +11,7 @@ const DOM_BATCH_SIZE = 40;
 const MAX_DOM_CACHE_ENTRIES = 1500;
 const DEFAULT_SSO_ORIGIN =
   (typeof import.meta !== 'undefined' && import.meta.env?.VITE_SSO_ORIGIN) ||
-  'https://minisso-pw2f.onrender.com';
+  'https://vinacore-minisso.vercel.app';
 
 const SKIP_TAGS = new Set([
   'SCRIPT',

@@ -2,8 +2,10 @@ import React, { useEffect, useRef, useState } from 'react';
 import { useVinaI18n } from '../i18n/VinaI18nProvider.jsx';
 import {
   normalizeVinaAppSlug,
+  detectCurrentVinaAppSlug,
   resolveSmartAppUrl,
   probeAndCacheVercelFirst,
+  lazyPrewarmRenderApp,
   resolvePreferredSsoUiOrigin,
 } from '../config/appEdgeRouter.js';
 
@@ -43,7 +45,7 @@ function resolveSsoOrigin() {
   const h = window.location.hostname;
   const isLocalSso = (h === '127.0.0.1' || h === 'localhost') && window.location.port === '5099';
   if (h.includes('minisso') || isLocalSso) return '';
-  return (typeof import.meta !== 'undefined' && import.meta.env?.VITE_SSO_ORIGIN) || 'https://minisso-pw2f.onrender.com';
+  return (typeof import.meta !== 'undefined' && import.meta.env?.VITE_SSO_ORIGIN) || 'https://vinacore-minisso.vercel.app';
 }
 
 function resolveMiniGateOrigin() {
@@ -257,9 +259,19 @@ export function VinaAppSwitcherButton() {
   const [appsLoaded, setAppsLoaded] = useState(false);
   const [q, setQ] = useState('');
   const wrapRef = useRef(null);
+  const hoverPrewarmRef = useRef(null);
 
   useEffect(() => {
     installTopbarHubCssOnce();
+    if (typeof window !== 'undefined' && window.location.hostname.endsWith('.vercel.app')) {
+      const slug = detectCurrentVinaAppSlug(window.location.hostname);
+      if (slug && slug !== 'minisso') {
+        lazyPrewarmRenderApp(slug);
+      }
+    }
+    return () => {
+      if (hoverPrewarmRef.current) window.clearTimeout(hoverPrewarmRef.current);
+    };
   }, []);
 
   useEffect(() => {
@@ -478,8 +490,13 @@ export function VinaAppSwitcherButton() {
                       setApps((prev) => prev.map((x) => (x.slug === a.slug ? { ...x, preferredHost: 'render' } : x)));
                     }
                   }).catch(() => {});
+                  if (hoverPrewarmRef.current) window.clearTimeout(hoverPrewarmRef.current);
+                  hoverPrewarmRef.current = window.setTimeout(() => lazyPrewarmRenderApp(a), 250);
                 }}
-                onClick={() => setOpen(false)}
+                onMouseLeave={() => {
+                  if (hoverPrewarmRef.current) window.clearTimeout(hoverPrewarmRef.current);
+                }}
+                onClick={() => { lazyPrewarmRenderApp(a); setOpen(false); }}
                 className="vc-pop-app"
               >
                 <span className="vc-pop-app-name">{a.name}</span>

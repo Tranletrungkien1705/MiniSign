@@ -230,8 +230,8 @@ public static class VinaSsoAuthEndpoints
                     refreshToken,
                     targetOrigin = edgeBrokerUrl
                 });
-                var (mintResp, mintBody) = await PostJsonWithRetryAsync(
-                    httpFactory, opts.HttpClientName, $"{authority}/api/auth/handoff/mint", mintPayload, ctx.RequestAborted);
+                var (mintResp, mintBody) = await PostJsonWithAuthorityFallbackAsync(
+                    httpFactory, opts.HttpClientName, authority, "/api/auth/handoff/mint", mintPayload, ctx.RequestAborted);
                 if (mintResp is not null && mintResp.IsSuccessStatusCode && !string.IsNullOrWhiteSpace(mintBody))
                 {
                     using var mDoc = JsonDocument.Parse(mintBody);
@@ -339,8 +339,8 @@ public static class VinaSsoAuthEndpoints
             var origin = ResolvePublicOrigin(ctx);
             var httpFactory = ctx.RequestServices.GetService<IHttpClientFactory>();
             var exPayload = JsonSerializer.Serialize(new { ticket = ticket.Trim(), targetOrigin = origin });
-            var (exResp, exBody) = await PostJsonWithRetryAsync(
-                httpFactory, opts.HttpClientName, $"{authority}/api/auth/handoff/exchange", exPayload, ctx.RequestAborted);
+            var (exResp, exBody) = await PostJsonWithAuthorityFallbackAsync(
+                httpFactory, opts.HttpClientName, authority, "/api/auth/handoff/exchange", exPayload, ctx.RequestAborted);
 
             if (exResp is null || !exResp.IsSuccessStatusCode || string.IsNullOrWhiteSpace(exBody))
                 return Results.Redirect(fallback);
@@ -380,7 +380,7 @@ public static class VinaSsoAuthEndpoints
                 rememberMe = dto?.RememberMe ?? true,
                 mfaCode = string.IsNullOrWhiteSpace(dto?.MfaCode) ? null : dto!.MfaCode!.Trim()
             });
-            var (resp, body) = await PostJsonWithRetryAsync(httpFactory, opts.HttpClientName, $"{authority}/api/auth/login", payload, ctx.RequestAborted);
+            var (resp, body) = await PostJsonWithAuthorityFallbackAsync(httpFactory, opts.HttpClientName, authority, "/api/auth/login", payload, ctx.RequestAborted);
             if (resp is null)
                 return Results.Json(new { error = "Không kết nối được máy chủ xác thực MiniSSO. Vui lòng thử lại sau vài giây." }, statusCode: 502);
 
@@ -430,7 +430,7 @@ public static class VinaSsoAuthEndpoints
 
             var httpFactory = ctx.RequestServices.GetService<IHttpClientFactory>();
             var payload = JsonSerializer.Serialize(new { challengeToken = dto.ChallengeToken, code = dto.Code.Trim() });
-            var (resp, body) = await PostJsonWithRetryAsync(httpFactory, opts.HttpClientName, $"{authority}/api/auth/mfa-verify", payload, ctx.RequestAborted);
+            var (resp, body) = await PostJsonWithAuthorityFallbackAsync(httpFactory, opts.HttpClientName, authority, "/api/auth/mfa-verify", payload, ctx.RequestAborted);
             if (resp is null)
                 return Results.Json(new { error = "Không kết nối được máy chủ MiniSSO." }, statusCode: 502);
 
@@ -490,10 +490,9 @@ public static class VinaSsoAuthEndpoints
 
             var origin = ResolvePublicOrigin(ctx);
             var redirectUri = $"{origin}{opts.CallbackPath}";
-            var tokenUrl = $"{authority}/oauth/token";
 
             var httpFactory = ctx.RequestServices.GetService<IHttpClientFactory>();
-            var (resp, body) = await PostFormWithRetryAsync(httpFactory, opts.HttpClientName, tokenUrl, new Dictionary<string, string>
+            var (resp, body) = await PostFormWithAuthorityFallbackAsync(httpFactory, opts.HttpClientName, authority, "/oauth/token", new Dictionary<string, string>
             {
                 ["grant_type"] = "authorization_code",
                 ["client_id"] = opts.ClientId,
@@ -652,7 +651,7 @@ public static class VinaSsoAuthEndpoints
                         accessToken = string.IsNullOrWhiteSpace(currentAt) ? null : currentAt.Trim(),
                         reason = "GlobalAppLogout"
                     });
-                    await PostJsonWithRetryAsync(httpFactory, opts.HttpClientName, $"{authority}/api/auth/handoff/revoke", revokePayload, ctx.RequestAborted);
+                    await PostJsonWithAuthorityFallbackAsync(httpFactory, opts.HttpClientName, authority, "/api/auth/handoff/revoke", revokePayload, ctx.RequestAborted);
                 }
                 catch { }
             }
@@ -679,9 +678,8 @@ public static class VinaSsoAuthEndpoints
                     return Results.BadRequest(new { error = "Vui lòng nhập đầy đủ email và mật khẩu." });
 
                 var email = dto.Email.Trim();
-                var tokenUrl = $"{authority}/oauth/token";
                 var httpFactory = ctx.RequestServices.GetService<IHttpClientFactory>();
-                var (resp, body) = await PostFormWithRetryAsync(httpFactory, opts.HttpClientName, tokenUrl, new Dictionary<string, string>
+                var (resp, body) = await PostFormWithAuthorityFallbackAsync(httpFactory, opts.HttpClientName, authority, "/oauth/token", new Dictionary<string, string>
                 {
                     ["grant_type"] = "password",
                     ["username"] = email,
@@ -739,7 +737,7 @@ public static class VinaSsoAuthEndpoints
         {
             try
             {
-                var (resp, body) = await PostFormWithRetryAsync(httpFactory, opts.HttpClientName, $"{authority}/oauth/token", new Dictionary<string, string>
+                var (resp, body) = await PostFormWithAuthorityFallbackAsync(httpFactory, opts.HttpClientName, authority, "/oauth/token", new Dictionary<string, string>
                 {
                     ["grant_type"] = "refresh_token",
                     ["client_id"] = opts.ClientId,
@@ -927,37 +925,39 @@ public static class VinaSsoAuthEndpoints
         if (!string.IsNullOrWhiteSpace(rth)) qs.Add($"rth={Uri.EscapeDataString(rth)}");
         if (qs.Count == 0) return (true, null);
 
-        var statusUrl = $"{authority}/api/auth/session-status?{string.Join('&', qs)}";
-        try
+        var queryPart = $"/api/auth/session-status?{string.Join('&', qs)}";
+        foreach (var candidateAuthority in ResolveHotAuthAuthorities(authority))
         {
-            var factory = ctx.RequestServices.GetService<IHttpClientFactory>();
-            using var owned = factory is null ? new HttpClient() : null;
-            var client = factory is not null
-                ? (string.IsNullOrWhiteSpace(opts.HttpClientName) ? factory.CreateClient() : factory.CreateClient(opts.HttpClientName))
-                : owned!;
-            using var cts = CancellationTokenSource.CreateLinkedTokenSource(ctx.RequestAborted);
-            cts.CancelAfter(TimeSpan.FromSeconds(4));
-
-            using var resp = await client.GetAsync(statusUrl, cts.Token);
-            if (!resp.IsSuccessStatusCode)
+            var statusUrl = $"{candidateAuthority}{queryPart}";
+            try
             {
-                // Transient 5xx/429 on MiniSSO -> fail-open briefly rather than falsely logging out active user
-                return (true, null);
-            }
+                var factory = ctx.RequestServices.GetService<IHttpClientFactory>();
+                using var owned = factory is null ? new HttpClient() : null;
+                var client = factory is not null
+                    ? (string.IsNullOrWhiteSpace(opts.HttpClientName) ? factory.CreateClient() : factory.CreateClient(opts.HttpClientName))
+                    : owned!;
+                using var cts = CancellationTokenSource.CreateLinkedTokenSource(ctx.RequestAborted);
+                cts.CancelAfter(TimeSpan.FromSeconds(4));
 
-            var body = await resp.Content.ReadAsStringAsync(cts.Token);
-            using var doc = JsonDocument.Parse(string.IsNullOrWhiteSpace(body) ? "{}" : body);
-            var active = !doc.RootElement.TryGetProperty("active", out var actEl) || actEl.ValueKind != JsonValueKind.False;
-            var reason = doc.RootElement.TryGetProperty("reason", out var rEl) ? rEl.GetString() : null;
-            var ttl = active ? ActiveSessionCacheTtl : RevokedSessionCacheTtl;
-            SessionStatusCache[cacheKey] = (active, reason, DateTimeOffset.UtcNow.Add(ttl));
-            return (active, reason);
+                using var resp = await client.GetAsync(statusUrl, cts.Token);
+                if (!resp.IsSuccessStatusCode)
+                    continue;
+
+                var body = await resp.Content.ReadAsStringAsync(cts.Token);
+                using var doc = JsonDocument.Parse(string.IsNullOrWhiteSpace(body) ? "{}" : body);
+                var active = !doc.RootElement.TryGetProperty("active", out var actEl) || actEl.ValueKind != JsonValueKind.False;
+                var reason = doc.RootElement.TryGetProperty("reason", out var rEl) ? rEl.GetString() : null;
+                var ttl = active ? ActiveSessionCacheTtl : RevokedSessionCacheTtl;
+                SessionStatusCache[cacheKey] = (active, reason, DateTimeOffset.UtcNow.Add(ttl));
+                return (active, reason);
+            }
+            catch
+            {
+                // Try next authority (e.g., Render fallback if Vercel Edge transiently unreachable)
+            }
         }
-        catch
-        {
-            // Transient timeout/network blip -> fail-open briefly
-            return (true, null);
-        }
+        // Transient timeout/network blip -> fail-open briefly rather than falsely logging out active user
+        return (true, null);
     }
 
     private static void StripAuthFromIncomingRequest(HttpContext ctx, string accessCookieName, string refreshCookieName)
@@ -1137,6 +1137,69 @@ public static class VinaSsoAuthEndpoints
 
     private static string Base64Url(byte[] bytes) =>
         Convert.ToBase64String(bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+
+    private const string VercelHotSsoAuthority = "https://vinacore-minisso.vercel.app";
+
+    /// <summary>
+    /// Resolves ordered Hot Auth authorities: when the ecosystem uses Render MiniSSO as canonical Authority,
+    /// try Vercel Serverless Hot Auth (`https://vinacore-minisso.vercel.app`) first and fail over to Render.
+    /// </summary>
+    public static IReadOnlyList<string> ResolveHotAuthAuthorities(string configuredAuthority)
+    {
+        var clean = (configuredAuthority ?? "").Trim().TrimEnd('/');
+        if (string.IsNullOrEmpty(clean)) clean = VercelHotSsoAuthority;
+        var hotVercelFirst = !string.Equals(
+            Environment.GetEnvironmentVariable("SSO_HOT_VERCEL_FIRST"),
+            "false",
+            StringComparison.OrdinalIgnoreCase);
+        if (hotVercelFirst && string.Equals(clean, "https://minisso-pw2f.onrender.com", StringComparison.OrdinalIgnoreCase))
+        {
+            return new[] { VercelHotSsoAuthority, clean };
+        }
+        return new[] { clean };
+    }
+
+    private static async Task<(HttpResponseMessage? Response, string Body)> PostJsonWithAuthorityFallbackAsync(
+        IHttpClientFactory? factory,
+        string clientName,
+        string configuredAuthority,
+        string relativePath,
+        string jsonPayload,
+        CancellationToken ct)
+    {
+        HttpResponseMessage? lastResp = null;
+        string lastBody = "";
+        foreach (var baseUrl in ResolveHotAuthAuthorities(configuredAuthority))
+        {
+            var (resp, body) = await PostJsonWithRetryAsync(factory, clientName, $"{baseUrl}{relativePath}", jsonPayload, ct);
+            if (resp is not null && (int)resp.StatusCode < 500 && (int)resp.StatusCode != 429)
+                return (resp, body);
+            lastResp = resp;
+            lastBody = body;
+        }
+        return (lastResp, lastBody);
+    }
+
+    private static async Task<(HttpResponseMessage? Response, string Body)> PostFormWithAuthorityFallbackAsync(
+        IHttpClientFactory? factory,
+        string clientName,
+        string configuredAuthority,
+        string relativePath,
+        Dictionary<string, string> fields,
+        CancellationToken ct)
+    {
+        HttpResponseMessage? lastResp = null;
+        string lastBody = "";
+        foreach (var baseUrl in ResolveHotAuthAuthorities(configuredAuthority))
+        {
+            var (resp, body) = await PostFormWithRetryAsync(factory, clientName, $"{baseUrl}{relativePath}", fields, ct);
+            if (resp is not null && (int)resp.StatusCode < 500 && (int)resp.StatusCode != 429)
+                return (resp, body);
+            lastResp = resp;
+            lastBody = body;
+        }
+        return (lastResp, lastBody);
+    }
 
     private static async Task<(HttpResponseMessage? Response, string Body)> PostJsonWithRetryAsync(
         IHttpClientFactory? factory,

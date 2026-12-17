@@ -55,7 +55,7 @@
       "destination": "https://minisign.onrender.com/hubs/:path*"
     },
     {
-      "source": "/((?!assets/|favicon\\.ico|robots\\.txt|manifest\\.webmanifest).*)",
+      "source": "/((?!assets/|api/|favicon\\.ico|robots\\.txt|manifest\\.webmanifest).*)",
       "destination": "/index.html"
     }
   ]

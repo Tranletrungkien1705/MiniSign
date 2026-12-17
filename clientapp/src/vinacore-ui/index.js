@@ -76,13 +76,16 @@ export {
   ssoUrl
 } from './config/ssoAuthority.js';
 export {
+  RENDER_ORIGIN_MAP,
   normalizeVinaAppSlug,
+  detectCurrentVinaAppSlug,
   buildVercelAppUrl,
   markAppEdgeTarget,
   getCachedAppEdgeTarget,
   resolveSmartAppUrl,
   resolveSmartRenderFallbackUrl,
   probeAndCacheVercelFirst,
+  lazyPrewarmRenderApp,
   resolvePreferredSsoUiOrigin,
 } from './config/appEdgeRouter.js';
 export {
