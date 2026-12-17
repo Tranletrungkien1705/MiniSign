@@ -15,24 +15,28 @@
   ],
   "rewrites": [
     {
+      "source": "/api/auth/:path*",
+      "destination": "https://minisign.onrender.com/api/auth/:path*?vcOrigin=https%3A%2F%2Fvinacore-minisign.vercel.app"
+    },
+    {
       "source": "/api/:path*",
       "destination": "https://minisign.onrender.com/api/:path*"
     },
     {
       "source": "/sso-signin",
-      "destination": "https://minisign.onrender.com/sso-signin"
+      "destination": "https://minisign.onrender.com/sso-signin?vcOrigin=https%3A%2F%2Fvinacore-minisign.vercel.app"
     },
     {
       "source": "/sso-handoff",
-      "destination": "https://minisign.onrender.com/sso-handoff"
+      "destination": "https://minisign.onrender.com/sso-handoff?vcOrigin=https%3A%2F%2Fvinacore-minisign.vercel.app"
     },
     {
       "source": "/auth/:path*",
-      "destination": "https://minisign.onrender.com/auth/:path*"
+      "destination": "https://minisign.onrender.com/auth/:path*?vcOrigin=https%3A%2F%2Fvinacore-minisign.vercel.app"
     },
     {
       "source": "/oauth/:path*",
-      "destination": "https://minisign.onrender.com/oauth/:path*"
+      "destination": "https://minisign.onrender.com/oauth/:path*?vcOrigin=https%3A%2F%2Fvinacore-minisign.vercel.app"
     },
     {
       "source": "/connect/:path*",

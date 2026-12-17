@@ -218,7 +218,7 @@ public static class VinaSsoAuthEndpoints
 
         var edgeBrokerUrl = ResolveEdgeBrokerUrl(authority);
 
-        async Task<string?> TryBuildEdgeEstablishUrlAsync(HttpContext ctx, string? refreshToken, string safeReturn)
+        async Task<string?> TryBuildEdgeEstablishUrlAsync(HttpContext ctx, string? refreshToken, string safeReturn, string? explicitOrigin = null)
         {
             if (useBrowserRedirect || string.IsNullOrWhiteSpace(edgeBrokerUrl) || string.IsNullOrWhiteSpace(refreshToken))
                 return null;
@@ -237,8 +237,7 @@ public static class VinaSsoAuthEndpoints
                     using var mDoc = JsonDocument.Parse(mintBody);
                     if (mDoc.RootElement.TryGetProperty("ticket", out var tkEl) && tkEl.GetString() is { Length: > 0 } brokerTicket)
                     {
-                        var isHttps = IsEffectivelyHttps(ctx);
-                        var origin = $"{(isHttps ? "https" : ctx.Request.Scheme)}://{ctx.Request.Host}";
+                        var origin = ResolvePublicOrigin(ctx, explicitOrigin);
                         var fullReturn = $"{origin}{safeReturn}";
                         return $"{edgeBrokerUrl}/edge/sso/establish" +
                                $"?ticket={Uri.EscapeDataString(brokerTicket)}" +
@@ -254,7 +253,8 @@ public static class VinaSsoAuthEndpoints
         {
             var safeReturn = SanitizeLocalReturnTo(returnTo);
             var isHttps = IsEffectivelyHttps(ctx);
-            var origin = $"{(isHttps ? "https" : ctx.Request.Scheme)}://{ctx.Request.Host}";
+            var origin = ResolvePublicOrigin(ctx);
+            var displayHost = Uri.TryCreate(origin, UriKind.Absolute, out var originUri) ? originUri.Host : ctx.Request.Host.Host;
 
             if (force != true)
             {
@@ -292,7 +292,7 @@ public static class VinaSsoAuthEndpoints
                 }
 
                 ctx.Response.Headers.CacheControl = "no-store, no-cache, must-revalidate";
-                return Results.Content(RenderSameOriginSsoHtml(safeReturn, ctx.Request.Host.Host), "text/html; charset=utf-8");
+                return Results.Content(RenderSameOriginSsoHtml(safeReturn, displayHost), "text/html; charset=utf-8");
             }
 
             var state = NewUrlSafeRandom(24);
@@ -336,8 +336,7 @@ public static class VinaSsoAuthEndpoints
             if (string.IsNullOrWhiteSpace(ticket))
                 return Results.Redirect(fallback);
 
-            var isHttps = IsEffectivelyHttps(ctx);
-            var origin = $"{(isHttps ? "https" : ctx.Request.Scheme)}://{ctx.Request.Host}";
+            var origin = ResolvePublicOrigin(ctx);
             var httpFactory = ctx.RequestServices.GetService<IHttpClientFactory>();
             var exPayload = JsonSerializer.Serialize(new { ticket = ticket.Trim(), targetOrigin = origin });
             var (exResp, exBody) = await PostJsonWithRetryAsync(
@@ -415,7 +414,7 @@ public static class VinaSsoAuthEndpoints
 
                 WriteAuthCookies(ctx, opts, at, rt, exp);
                 var safeReturn = SanitizeLocalReturnTo(dto?.ReturnTo);
-                var establishUrl = await TryBuildEdgeEstablishUrlAsync(ctx, rt, safeReturn);
+                var establishUrl = await TryBuildEdgeEstablishUrlAsync(ctx, rt, safeReturn, dto?.PublicOrigin);
                 return Results.Ok(new { ok = true, returnTo = establishUrl ?? safeReturn });
             }
             catch
@@ -453,7 +452,7 @@ public static class VinaSsoAuthEndpoints
 
                 WriteAuthCookies(ctx, opts, at, rt, exp);
                 var safeReturn = SanitizeLocalReturnTo(dto.ReturnTo);
-                var establishUrl = await TryBuildEdgeEstablishUrlAsync(ctx, rt, safeReturn);
+                var establishUrl = await TryBuildEdgeEstablishUrlAsync(ctx, rt, safeReturn, dto.PublicOrigin);
                 return Results.Ok(new { ok = true, returnTo = establishUrl ?? safeReturn });
             }
             catch
@@ -489,7 +488,7 @@ public static class VinaSsoAuthEndpoints
                 return Results.Redirect("/?sso_error=state_expired");
             }
 
-            var origin = $"{(isHttps ? "https" : ctx.Request.Scheme)}://{ctx.Request.Host}";
+            var origin = ResolvePublicOrigin(ctx);
             var redirectUri = $"{origin}{opts.CallbackPath}";
             var tokenUrl = $"{authority}/oauth/token";
 
@@ -662,7 +661,7 @@ public static class VinaSsoAuthEndpoints
             DeleteCookie(ctx, opts.RefreshTokenCookieName);
             DeleteCookie(ctx, TxCookieName);
 
-            var origin = $"{(isHttps ? "https" : ctx.Request.Scheme)}://{ctx.Request.Host}";
+            var origin = ResolvePublicOrigin(ctx);
             var ssoLogoutUrl = useBrowserRedirect
                 ? $"{authority}/oauth/logout?post_logout_redirect_uri={Uri.EscapeDataString(origin + "/")}"
                 : (!string.IsNullOrWhiteSpace(edgeBrokerUrl)
@@ -988,6 +987,80 @@ public static class VinaSsoAuthEndpoints
     private static string Sha256HexLower(string input) =>
         Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(input))).ToLowerInvariant();
 
+    private static readonly System.Text.RegularExpressions.Regex AllowedPublicVinaHostRegex =
+        new(@"^(vinacore-[a-z0-9-]+|mini[a-z0-9-]+|qinvoicelite|macroflowatlas|dropshipopsvn|personalopshub)(-[a-z0-9-]+)?\.(onrender\.com|vercel\.app)$",
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.Compiled);
+
+    private static string ExtractAppFamilyToken(string host)
+    {
+        var firstLabel = (host ?? "").Trim().ToLowerInvariant().Split('.')[0];
+        if (firstLabel.StartsWith("vinacore-", StringComparison.Ordinal))
+            firstLabel = firstLabel["vinacore-".Length..];
+        var dash = firstLabel.IndexOf('-');
+        return dash > 0 ? firstLabel[..dash] : firstLabel;
+    }
+
+    private static bool TryNormalizeVercelOrigin(string? rawOriginOrUrl, string requestHost, out string normalizedOrigin)
+    {
+        normalizedOrigin = "";
+        if (string.IsNullOrWhiteSpace(rawOriginOrUrl)) return false;
+        if (!Uri.TryCreate(rawOriginOrUrl.Trim(), UriKind.Absolute, out var uri)) return false;
+        if (!string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)) return false;
+        var host = uri.Host.ToLowerInvariant();
+        var isVinaVercel = host.EndsWith(".vercel.app", StringComparison.Ordinal) && AllowedPublicVinaHostRegex.IsMatch(host);
+        if (!isVinaVercel && host != "vinacore-portal.pages.dev") return false;
+        if (!string.IsNullOrWhiteSpace(requestHost) && requestHost.EndsWith(".onrender.com", StringComparison.OrdinalIgnoreCase))
+        {
+            var candFamily = ExtractAppFamilyToken(host);
+            var reqFamily = ExtractAppFamilyToken(requestHost);
+            if (!string.IsNullOrEmpty(candFamily) && !string.IsNullOrEmpty(reqFamily) &&
+                !string.Equals(candFamily, reqFamily, StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+        }
+        normalizedOrigin = uri.GetLeftPart(UriPartial.Authority).TrimEnd('/');
+        return true;
+    }
+
+    /// <summary>
+    /// Resolves the browser-facing public origin (prioritizing Vercel Edge `*.vercel.app` when
+    /// requests are rewritten through Vercel proxy to a Render origin).
+    /// </summary>
+    public static string ResolvePublicOrigin(HttpContext ctx, string? explicitOrigin = null)
+    {
+        var isHttps = IsEffectivelyHttps(ctx);
+        var reqHost = ctx.Request.Host.Host ?? "";
+        var fallback = $"{(isHttps ? "https" : ctx.Request.Scheme)}://{ctx.Request.Host}".TrimEnd('/');
+
+        if (TryNormalizeVercelOrigin(explicitOrigin, reqHost, out var fromExplicit))
+            return fromExplicit;
+
+        var vcOriginQuery = ctx.Request.Query["vcOrigin"].FirstOrDefault();
+        if (TryNormalizeVercelOrigin(vcOriginQuery, reqHost, out var fromQuery))
+            return fromQuery;
+
+        var forwardedHosts = ctx.Request.Headers["X-Forwarded-Host"].ToString();
+        if (!string.IsNullOrWhiteSpace(forwardedHosts))
+        {
+            foreach (var part in forwardedHosts.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            {
+                if (TryNormalizeVercelOrigin($"https://{part}", reqHost, out var fromFwd))
+                    return fromFwd;
+            }
+        }
+
+        var originHeader = ctx.Request.Headers["Origin"].FirstOrDefault();
+        if (TryNormalizeVercelOrigin(originHeader, reqHost, out var fromHeader))
+            return fromHeader;
+
+        var refererHeader = ctx.Request.Headers["Referer"].FirstOrDefault();
+        if (TryNormalizeVercelOrigin(refererHeader, reqHost, out var fromReferer))
+            return fromReferer;
+
+        return fallback;
+    }
+
     private static bool IsEffectivelyHttps(HttpContext ctx) =>
         ctx.Request.IsHttps ||
         string.Equals(ctx.Request.Headers["X-Forwarded-Proto"].FirstOrDefault(), "https", StringComparison.OrdinalIgnoreCase);
@@ -1176,7 +1249,8 @@ loginForm.addEventListener('submit', async (e) => {
         email: document.getElementById('email').value.trim(),
         password: document.getElementById('password').value,
         rememberMe: true,
-        returnTo: RETURN_TO
+        returnTo: RETURN_TO,
+        publicOrigin: window.location.origin
       })
     });
     const data = await res.json().catch(() => ({}));
@@ -1207,7 +1281,7 @@ mfaForm.addEventListener('submit', async (e) => {
       method: 'POST',
       credentials: 'same-origin',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ challengeToken, code: document.getElementById('mfaCode').value.trim(), returnTo: RETURN_TO })
+      body: JSON.stringify({ challengeToken, code: document.getElementById('mfaCode').value.trim(), returnTo: RETURN_TO, publicOrigin: window.location.origin })
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) { showErr(data.error || 'Mã MFA không hợp lệ.'); return; }
@@ -1238,5 +1312,5 @@ mfaForm.addEventListener('submit', async (e) => {
 }
 
 public sealed record VinaSsoPasswordLoginReq(string? Email, string? Password);
-public sealed record VinaSsoDirectLoginReq(string? Email, string? Password, bool? RememberMe, string? MfaCode, string? ReturnTo);
-public sealed record VinaSsoDirectMfaReq(string? ChallengeToken, string? Code, string? ReturnTo);
+public sealed record VinaSsoDirectLoginReq(string? Email, string? Password, bool? RememberMe, string? MfaCode, string? ReturnTo, string? PublicOrigin = null);
+public sealed record VinaSsoDirectMfaReq(string? ChallengeToken, string? Code, string? ReturnTo, string? PublicOrigin = null);

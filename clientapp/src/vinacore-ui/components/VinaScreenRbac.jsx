@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { resolveSmartAppUrl } from '../config/appEdgeRouter.js';
 
 const REPORT_KW = ['report', 'reports', 'bao-cao', 'baocao', 'báo cáo', 'bi', 'analytics', 'thong-ke'];
 const FINANCE_KW = ['finance', 'payment', 'payments', 'accounting', 'reconcile', 'tài chính', 'thanh toán', 'kế toán', 'công nợ', 'bảo lãnh', 'thuế', 'vat', 'invoice', 'hóa đơn'];
@@ -310,7 +311,9 @@ export function VinaScreenRbacButton({ perms, brandName = 'VinaCore', allGroups 
   const [open, setOpen] = useState(false);
   const [tab, setTab] = useState('roles');
   const [policy, setPolicy] = useState(null);
-  const [miniRbacUrl, setMiniRbacUrl] = useState('https://minirbac-0tip.onrender.com');
+  const [miniRbacUrl, setMiniRbacUrl] = useState(() =>
+    resolveSmartAppUrl({ slug: 'minirbac', renderUrl: 'https://minirbac-0tip.onrender.com' })
+  );
   const [selectedRole, setSelectedRole] = useState('Sales');
   const [newRoleName, setNewRoleName] = useState('');
   const [userEmailInput, setUserEmailInput] = useState('');
@@ -329,7 +332,9 @@ export function VinaScreenRbacButton({ perms, brandName = 'VinaCore', allGroups 
       const json = await resp.json();
       if (!resp.ok) throw new Error(json?.message || json?.error || `HTTP ${resp.status}`);
       setPolicy(json.policy);
-      if (json.miniRbacUrl) setMiniRbacUrl(json.miniRbacUrl);
+      if (json.miniRbacUrl) {
+        setMiniRbacUrl(resolveSmartAppUrl({ slug: 'minirbac', renderUrl: json.miniRbacUrl }));
+      }
 
       // Register live topbar groups so backend knows every screen in this app
       if (allGroups.length > 0) {

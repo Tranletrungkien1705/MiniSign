@@ -1,5 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useVinaI18n } from '../i18n/VinaI18nProvider.jsx';
+import {
+  normalizeVinaAppSlug,
+  resolveSmartAppUrl,
+  probeAndCacheVercelFirst,
+  resolvePreferredSsoUiOrigin,
+} from '../config/appEdgeRouter.js';
 
 const LayoutGridIcon = () => (
   <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.85" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -52,7 +58,7 @@ function resolveMiniGateOrigin() {
 }
 
 function normalizeAppCodeSlug(raw) {
-  return String(raw || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  return normalizeVinaAppSlug(raw);
 }
 
 function resolveCurrentAppSlug() {
@@ -72,12 +78,12 @@ function resolveCurrentAppSlug() {
 }
 
 function resolvePreferredAppUrl(app) {
-  const rawUrl = app?.url && /^https?:\/\//i.test(app.url) ? app.url : '#';
-  if (typeof window !== 'undefined' && window.location.hostname.toLowerCase().endsWith('.vercel.app')) {
-    const slug = normalizeAppCodeSlug(app?.slug);
-    if (slug) return `https://vinacore-${slug}.vercel.app`;
-  }
-  return rawUrl;
+  return resolveSmartAppUrl(app);
+}
+
+function resolvePortalUiUrl() {
+  const origin = resolvePreferredSsoUiOrigin();
+  return origin ? `${origin}/portal` : '/portal';
 }
 
 function extractSessionRoles(session) {
@@ -381,21 +387,32 @@ export function VinaAppSwitcherButton() {
     if (!open || !access.allowSwitcher || appsLoaded) return;
     let alive = true;
     const base = resolveSsoOrigin();
-    fetch(`${base}/api/v1/portal/apps`, { credentials: 'omit' })
-      .then((r) => (r.ok ? r.json() : []))
-      .then((list) => {
-        if (!alive) return;
-        const rawList = Array.isArray(list) ? list : [];
-        const allowedSet = new Set(access.allowedAppSlugs.map((s) => normalizeAppCodeSlug(s)));
-        const permitted = access.allowedAll
-          ? rawList
-          : rawList.filter((a) => allowedSet.has(normalizeAppCodeSlug(a?.slug)));
-        setApps(permitted);
-        setAppsLoaded(true);
-      })
-      .catch(() => {
-        if (alive) setAppsLoaded(true);
-      });
+    const vercelSsoBase = window.location.hostname.includes('minisso') ? '' : resolvePreferredSsoUiOrigin();
+    const candidates = Array.from(new Set([vercelSsoBase, base, 'https://minisso-pw2f.onrender.com'].filter((v) => v !== undefined)));
+    (async () => {
+      let loaded = [];
+      for (const origin of candidates) {
+        try {
+          const r = await fetch(`${origin}/api/v1/portal/apps`, { credentials: 'omit' });
+          if (r.ok) {
+            const list = await r.json();
+            if (Array.isArray(list) && list.length > 0) {
+              loaded = list;
+              break;
+            }
+          }
+        } catch {
+          // try next fallback origin
+        }
+      }
+      if (!alive) return;
+      const allowedSet = new Set(access.allowedAppSlugs.map((s) => normalizeAppCodeSlug(s)));
+      const permitted = access.allowedAll
+        ? loaded
+        : loaded.filter((a) => allowedSet.has(normalizeAppCodeSlug(a?.slug)));
+      setApps(permitted);
+      setAppsLoaded(true);
+    })();
     return () => { alive = false; };
   }, [open, access.allowSwitcher, access.allowedAll, access.allowedAppSlugs, appsLoaded]);
 
@@ -428,7 +445,12 @@ export function VinaAppSwitcherButton() {
           <div className="vc-pop-head">
             <strong>{t('topbar.ecosystem', 'Hệ sinh thái VinaCore')} ({apps.length})</strong>
             {access.allowedAll && (
-              <a className="vc-pop-link" href={`${resolveSsoOrigin()}/portal`} onClick={() => setOpen(false)}>
+              <a
+                className="vc-pop-link"
+                href={resolvePortalUiUrl()}
+                onMouseEnter={() => { probeAndCacheVercelFirst({ slug: 'minisso', renderUrl: 'https://minisso-pw2f.onrender.com' }); }}
+                onClick={() => setOpen(false)}
+              >
                 {t('topbar.view_all', 'Xem tất cả')} <ArrowUpRightIcon />
               </a>
             )}
@@ -450,6 +472,13 @@ export function VinaAppSwitcherButton() {
                 href={resolvePreferredAppUrl(a)}
                 target="_blank"
                 rel="noopener noreferrer"
+                onMouseEnter={() => {
+                  probeAndCacheVercelFirst(a).then((res) => {
+                    if (res?.fallback) {
+                      setApps((prev) => prev.map((x) => (x.slug === a.slug ? { ...x, preferredHost: 'render' } : x)));
+                    }
+                  }).catch(() => {});
+                }}
                 onClick={() => setOpen(false)}
                 className="vc-pop-app"
               >
