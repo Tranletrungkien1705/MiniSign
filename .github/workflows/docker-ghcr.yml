@@ -47,12 +47,20 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-      - name: Optional Render Deploy Hook (zero build minutes on Render)
+      - name: Trigger Render Deploy (Hook URL or API Key fallback, zero build minutes on Render)
         env:
           RENDER_DEPLOY_HOOK_URL: ${{ secrets.RENDER_DEPLOY_HOOK_URL }}
+          RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
+          RENDER_SERVICE_ID: ${{ secrets.RENDER_SERVICE_ID }}
         run: |
           if [ -n "$RENDER_DEPLOY_HOOK_URL" ]; then
             curl -fsSL -X POST "$RENDER_DEPLOY_HOOK_URL"
+          elif [ -n "$RENDER_API_KEY" ] && [ -n "$RENDER_SERVICE_ID" ]; then
+            curl -fsSL -X POST \
+              -H "Authorization: Bearer $RENDER_API_KEY" \
+              -H "Content-Type: application/json" \
+              -d '{}' \
+              "https://api.render.com/v1/services/$RENDER_SERVICE_ID/deploys"
           else
-            echo "RENDER_DEPLOY_HOOK_URL not configured; skipping hook."
+            echo "Render deploy credentials not configured; skipping deploy trigger."
           fi
