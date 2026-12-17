@@ -47,7 +47,9 @@ async function uploadSignMediaFile(file, title = 'minisign') {
         return { url: json.url, mediaType }
       }
     }
-  } catch {}
+  } catch (err) {
+    console.warn('Upload media lên server thất bại, chuyển sang đọc tệp cục bộ:', err)
+  }
   const dataUrl = await new Promise((resolve, reject) => {
     const reader = new FileReader()
     reader.onerror = () => reject(new Error('Không đọc được tệp.'))
@@ -63,7 +65,9 @@ function SignInlineMediaBox({ title, subject, serial, storageKey }) {
     try {
       const raw = window.localStorage.getItem(storageKey)
       if (raw) return JSON.parse(raw)
-    } catch {}
+    } catch (err) {
+      console.warn('Không đọc được chứng cứ media từ localStorage:', err)
+    }
     return { images: '', videos: '', pdfs: '' }
   })
   const [busy, setBusy] = useState(false)
@@ -71,7 +75,7 @@ function SignInlineMediaBox({ title, subject, serial, storageKey }) {
 
   const updateBundle = (next) => {
     setBundle(next)
-    try { window.localStorage.setItem(storageKey, JSON.stringify(next)) } catch {}
+    try { window.localStorage.setItem(storageKey, JSON.stringify(next)) } catch (err) { console.warn('Không lưu được chứng cứ media vào localStorage:', err) }
   }
 
   const onFile = async (file) => {
@@ -611,6 +615,7 @@ export function Sign() {
           <div className="form-grid" style={{ marginBottom: 12 }}>
             <Field label="Chứng thư ký *">
               <select value={f.certId} onChange={e => setF({ ...f, certId: e.target.value })}>
+                {certs.length === 0 && <option value="">-- Chưa có chứng thư số --</option>}
                 {certs.map(c => <option key={c.id} value={c.id}>{c.subject} ({c.serial})</option>)}
               </select>
             </Field>

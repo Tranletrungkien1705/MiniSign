@@ -265,6 +265,7 @@ export function SignGateConsolePage() {
                 <Field label="Tên tài liệu"><input value={hashForm.docName} onChange={e => setHashForm({ ...hashForm, docName: e.target.value })} /></Field>
                 <Field label="Chứng thư ký HSM">
                   <select value={hashForm.certificateId} onChange={e => setHashForm({ ...hashForm, certificateId: e.target.value })}>
+                    {certs.length === 0 && <option value="">-- Chưa có chứng thư HSM --</option>}
                     {certs.map(c => <option key={c.id} value={c.id}>{c.subject} ({c.serial})</option>)}
                   </select>
                 </Field>
@@ -441,6 +442,7 @@ export function SignGateConsolePage() {
             <Field label="Tên đơn vị sở hữu *"><input value={vf.tenantOrgName} onChange={e => setVf({ ...vf, tenantOrgName: e.target.value })} /></Field>
             <Field label="Chứng thư số liên kết">
               <select value={vf.certificateId} onChange={e => setVf({ ...vf, certificateId: e.target.value })}>
+                {certs.length === 0 && <option value="">-- Chưa có chứng thư số --</option>}
                 {certs.map(c => <option key={c.id} value={c.id}>{c.subject} ({c.serial})</option>)}
               </select>
             </Field>
@@ -471,6 +473,7 @@ export function SignGateConsolePage() {
             <Field label="Tên file tài liệu *"><input value={rf.docName} onChange={e => setRf({ ...rf, docName: e.target.value })} /></Field>
             <Field label="Chứng thư HSM">
               <select value={rf.certificateId} onChange={e => setRf({ ...rf, certificateId: e.target.value })}>
+                {certs.length === 0 && <option value="">-- Chưa có chứng thư HSM --</option>}
                 {certs.map(c => <option key={c.id} value={c.id}>{c.subject} ({c.serial})</option>)}
               </select>
             </Field>

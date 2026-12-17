@@ -1,8 +1,10 @@
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using MiniSign.Services;
 
 namespace MiniSign.Controllers;
 
+[Authorize]
 [ApiController]
 [Route("api/v1/signgate")]
 [Produces("application/json")]

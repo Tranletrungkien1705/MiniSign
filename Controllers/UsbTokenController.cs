@@ -1,10 +1,12 @@
 using System.Security.Cryptography;
 using System.Text;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using MiniSign.Services;
 
 namespace MiniSign.Controllers;
 
+[Authorize]
 [ApiController]
 [Route("api/v1/usb-token")]
 [Produces("application/json")]

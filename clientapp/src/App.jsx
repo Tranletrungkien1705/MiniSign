@@ -207,7 +207,7 @@ function Layout({ orgState, reloadOrgs }) {
 
   useEffect(() => {
     if (session.authenticated) {
-      try { sessionStorage.removeItem('vc_sso_retried') } catch {}
+      try { sessionStorage.removeItem('vc_sso_retried') } catch (err) { console.warn('Không xóa được trạng thái SSO retry:', err) }
       reloadOrgs?.()
       return
     }
@@ -219,12 +219,12 @@ function Layout({ orgState, reloadOrgs }) {
     try {
       if (sessionStorage.getItem('vc_sso_retried') !== '1') {
         const t = setTimeout(() => {
-          try { sessionStorage.setItem('vc_sso_retried', '1') } catch {}
+          try { sessionStorage.setItem('vc_sso_retried', '1') } catch (err) { console.warn('Không lưu được trạng thái SSO retry:', err) }
           startSsoLogin()
         }, 1200)
         return () => clearTimeout(t)
       }
-    } catch {}
+    } catch (err) { console.warn('sessionStorage không khả dụng khi kiểm tra SSO retry:', err) }
   }, [isPublicRoute, session.checked, session.authenticated, ssoError, startSsoLogin])
 
   useEffect(() => {

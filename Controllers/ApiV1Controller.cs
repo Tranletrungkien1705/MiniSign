@@ -1,4 +1,5 @@
 using System.Security;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using MiniSign.Data;
 using MiniSign.Models;
@@ -11,6 +12,7 @@ namespace MiniSign.Controllers;
 /// API JSON cho Pure React SPA. DTO phẳng. Dashboard cache Redis 30s theo tenant (X-Cache).
 /// Cổng ký số: chứng thư RSA (Active/Revoked/Expired) → hồ sơ trình ký đa bước & ký hàng loạt → xác thực công khai & SLA BI.
 /// </summary>
+[Authorize]
 [ApiController]
 [Route("api/v1")]
 [Produces("application/json")]
@@ -215,10 +217,12 @@ public class ApiV1Controller(ISignService svc, ICache cache, ITenantContext tena
         return Ok(new { res.valid, res.msg, res.subject, res.serial, res.signedAt, res.certStatus, res.verdictCode });
     }
 
+    [AllowAnonymous]
     [HttpPost("public/verify")]
     public async Task<IActionResult> VerifyPublic([FromBody] PublicVerifyReq r)
         => Ok(await svc.VerifyPublicAsync(r.Query, r.DocumentHash, r.EnvelopeCode, r.Serial, r.Content, r.Signature));
 
+    [AllowAnonymous]
     [HttpGet("public/qr.svg")]
     [Produces("image/svg+xml")]
     public IActionResult QrSvg([FromQuery] string text)

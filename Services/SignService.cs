@@ -566,21 +566,24 @@ public class SignService(AppDbContext db) : ISignService
     public async Task<int> ExpireOverdueEnvelopesAsync()
     {
         var now = DateTime.UtcNow;
-        var overdue = await db.SignEnvelopes
-            .Include(e => e.Signers)
+        var overdueIds = await db.SignEnvelopes
+            .AsNoTracking()
             .Where(e => e.Status == EnvelopeStatus.Pending && e.ExpiresAt != null && e.ExpiresAt < now)
+            .Select(e => e.Id)
             .ToListAsync();
-        if (overdue.Count == 0) return 0;
+        if (overdueIds.Count == 0) return 0;
 
-        foreach (var env in overdue)
-        {
-            env.Status = EnvelopeStatus.Expired;
-            env.WorkflowStage = WorkflowStage.Expired;
-            foreach (var s in env.Signers.Where(x => x.Status is SignerStatus.Waiting or SignerStatus.Pending))
-                s.Status = SignerStatus.Skipped;
-        }
-        await db.SaveChangesAsync();
-        return overdue.Count;
+        await db.EnvelopeSigners
+            .Where(s => overdueIds.Contains(s.EnvelopeId) && (s.Status == SignerStatus.Waiting || s.Status == SignerStatus.Pending))
+            .ExecuteUpdateAsync(u => u.SetProperty(s => s.Status, SignerStatus.Skipped));
+
+        await db.SignEnvelopes
+            .Where(e => overdueIds.Contains(e.Id))
+            .ExecuteUpdateAsync(u => u
+                .SetProperty(e => e.Status, EnvelopeStatus.Expired)
+                .SetProperty(e => e.WorkflowStage, WorkflowStage.Expired));
+
+        return overdueIds.Count;
     }
 
     public Task<(bool ok, string msg, int id)> CreateEnvelopeAsync(string docName, string content, List<CreateSignerInput> signers)

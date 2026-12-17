@@ -80,19 +80,19 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJw
     };
 });
 const string ApiKeyItem = "MiniSign.ApiKeyValid";
+var gatePolicy = new Microsoft.AspNetCore.Authorization.AuthorizationPolicyBuilder()
+    .AddRequirements(new GateRequirement()).Build();
 builder.Services.AddAuthorization(o =>
 {
-    o.FallbackPolicy = new Microsoft.AspNetCore.Authorization.AuthorizationPolicyBuilder()
-        .AddRequirements(new GateRequirement()).Build();
+    o.FallbackPolicy = gatePolicy;
+    o.DefaultPolicy = gatePolicy;
 });
 builder.Services.AddHttpContextAccessor();
 builder.Services.AddSingleton<Microsoft.AspNetCore.Authorization.IAuthorizationHandler, GateHandler>();
 builder.Services.AddMiniSignVinaPlatform(conn);
 builder.Services.AddControllers(o =>
 {
-    o.Filters.Add(new Microsoft.AspNetCore.Mvc.Authorization.AuthorizeFilter(
-        new Microsoft.AspNetCore.Authorization.AuthorizationPolicyBuilder()
-            .AddRequirements(new GateRequirement()).Build()));
+    o.Filters.Add(new Microsoft.AspNetCore.Mvc.Authorization.AuthorizeFilter(gatePolicy));
 });
 
 var app = builder.Build();
@@ -311,3 +311,5 @@ sealed class StartupSeedState
         await _tcs.Task.WaitAsync(cts.Token);
     }
 }
+
+public partial class Program { }

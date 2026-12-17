@@ -140,6 +140,7 @@ export function UsbTokenStudioPage() {
           <div className="f-item">
             <label>Chọn Chứng thư / Token CKS</label>
             <select value={form.certificateId} onChange={e => setForm({ ...form, certificateId: e.target.value })}>
+              {certs.length === 0 && <option value="">-- Chưa có chứng thư khả dụng --</option>}
               {certs.map(c => <option key={c.id} value={c.id}>{c.subject} ({c.serial} · {c.providerName})</option>)}
             </select>
           </div>
