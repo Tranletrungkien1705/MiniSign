@@ -107,15 +107,38 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 
 /* Pro Max table polish (light themes) */
 .vc-table-wrap, .table-wrap, .table-scroll {
+  width: 100%;
+  max-width: 100%;
   overflow-x: auto;
   -webkit-overflow-scrolling: touch;
   border-radius: 12px;
 }
+.table-wrap > table, .vc-table, .table-scroll > table {
+  width: 100%;
+  min-width: 0;
+  border-collapse: collapse;
+}
 .table-wrap table thead th, .vc-table thead th, .table-scroll table thead th {
   font-size: 11.5px;
   font-weight: 700;
-  letter-spacing: 0.04em;
+  letter-spacing: 0.03em;
   text-transform: uppercase;
+  white-space: normal;
+  word-break: normal;
+  overflow-wrap: break-word;
+  line-height: 1.3;
+  padding: 8px 9px;
+}
+.table-wrap table tbody td, .vc-table tbody td, .table-scroll table tbody td {
+  padding: 8px 9px;
+  overflow-wrap: break-word;
+  word-break: normal;
+}
+.table-wrap .badge, .vc-table .badge, .table-scroll .badge {
+  white-space: normal;
+  text-align: left;
+  line-height: 1.28;
+  max-width: 100%;
 }
 .table-wrap table tbody tr, .vc-table tbody tr, .table-scroll table tbody tr {
   transition: background-color 140ms ease;

@@ -109,8 +109,18 @@ export function useVinaScreenRbac() {
     load();
     if (typeof window === 'undefined') return undefined;
     const onUpdated = () => load();
+    let bc = null;
+    try {
+      if ('BroadcastChannel' in window) {
+        bc = new BroadcastChannel('vc-rbac-sync');
+        bc.onmessage = onUpdated;
+      }
+    } catch {}
     window.addEventListener('vinacore:rbac-updated', onUpdated);
-    return () => window.removeEventListener('vinacore:rbac-updated', onUpdated);
+    return () => {
+      try { bc?.close(); } catch {}
+      window.removeEventListener('vinacore:rbac-updated', onUpdated);
+    };
   }, [load]);
 
   return { perms, reloadPerms: load };
@@ -446,7 +456,16 @@ export function VinaScreenRbacButton({ perms, brandName = 'VinaCore', allGroups 
       if (!resp.ok) throw new Error(json?.message || json?.error || `HTTP ${resp.status}`);
       setPolicy(json.policy);
       setMsg({ ok: true, text: `Đã lưu Ma trận Phân quyền (phiên bản v${json.policy?.version}). Hiệu lực ngay lập tức trên UI & API!` });
-      if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('vinacore:rbac-updated'));
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('vinacore:rbac-updated'));
+        try {
+          if ('BroadcastChannel' in window) {
+            const bc = new BroadcastChannel('vc-rbac-sync');
+            bc.postMessage({ type: 'screen-matrix.saved', version: json.policy?.version });
+            bc.close();
+          }
+        } catch {}
+      }
     } catch (ex) {
       setMsg({ ok: false, text: ex.message || 'Lưu phân quyền thất bại.' });
     } finally {

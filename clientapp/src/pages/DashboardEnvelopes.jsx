@@ -906,7 +906,7 @@ export function EnvelopeDetailDrawer({ id, certs = [], onClose, onChanged }) {
         </div>
       )}
 
-      <div className="section-h">Nhật ký luồng người ký (Audit Trail)</div>
+      <div className="section-h">Nhật ký xử lý luồng người ký</div>
       <div className="table-wrap">
         <table>
           <thead><tr><th>Bước</th><th>Người ký / Vai trò</th><th>Chứng thư</th><th>Trạng thái</th><th>Nhắc ký</th><th>Thời gian</th></tr></thead>
