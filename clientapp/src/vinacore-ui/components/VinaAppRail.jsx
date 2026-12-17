@@ -103,7 +103,8 @@ export function VinaAppRail({
     let alive = true;
     const isLocal = window.location.hostname === '127.0.0.1' || window.location.hostname === 'localhost';
     const isSsoHost = window.location.hostname.includes('minisso') || (isLocal && window.location.port === '5099');
-    const appsApiUrl = isSsoHost ? '/api/v1/portal/apps' : 'https://minisso-pw2f.onrender.com/api/v1/portal/apps';
+    const ssoOrigin = resolvePreferredSsoUiOrigin();
+    const appsApiUrl = isSsoHost ? '/api/v1/portal/apps' : `${ssoOrigin}/api/v1/portal/apps`;
     if (Object.keys(dbUrlMap).length === 0) {
       fetch(appsApiUrl, { credentials: 'omit' })
         .then((r) => (r.ok ? r.json() : null))
@@ -121,9 +122,10 @@ export function VinaAppRail({
         .catch(() => {});
     }
     if (!notifications) {
+      const ssoOrigin = resolvePreferredSsoUiOrigin();
       const feedUrl = (window.location.hostname.includes('minisso') || isLocal && window.location.port === '5099')
         ? '/api/v1/notifications/feed'
-        : 'https://minisso-pw2f.onrender.com/api/v1/notifications/feed';
+        : `${ssoOrigin}/api/v1/notifications/feed`;
       fetch(feedUrl, { credentials: 'omit' })
         .then((r) => (r.ok ? r.json() : null))
         .then((data) => {
@@ -163,7 +165,7 @@ export function VinaAppRail({
     : (Array.isArray(liveNotifs) && liveNotifs.length > 0 ? liveNotifs : DEFAULT_NOTIFS);
   const unreadCount = notifList.filter((n) => !readIds.has(n.id)).length;
   const appCount = Object.keys(dbUrlMap).length || VINACORE_RAIL_APPS.length;
-  const effectiveLogo = companyLogoUrl || 'https://minisso-pw2f.onrender.com/api/v1/media/branding';
+  const effectiveLogo = companyLogoUrl || `${resolvePreferredSsoUiOrigin()}/api/v1/media/branding`;
 
   // Universal fallback: double-clicking ANY data table row on ANY of the 39 apps opens a clean detail modal
   // if the page did not already open its own custom modal/drawer.

@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { VinaEffectsBackdrop } from '../effects/VinaEffects.jsx';
 
 export function VinaMobileDrawer({
   open,
@@ -89,6 +90,7 @@ export function VinaAppShell({
 
   return (
     <div className="vc-shell">
+      <VinaEffectsBackdrop mode="global" />
       <VinaMobileDrawer
         open={mobileNavOpen}
         onClose={() => setMobileNavOpen(false)}

@@ -60,9 +60,23 @@ const FIELD_TYPES = [
     text: '#5b21b6',
     badgeBg: '#7c3aed',
   },
+  {
+    key: 'Text',
+    label: 'Trường văn bản',
+    defaultW: 168,
+    defaultH: 34,
+    bg: 'rgba(15, 118, 110, 0.12)',
+    border: '#0f766e',
+    text: '#115e59',
+    badgeBg: '#0f766e',
+  },
 ]
 
-const FIELD_TYPE_MAP = Object.fromEntries(FIELD_TYPES.map((t) => [t.key, t]))
+const FIELD_TYPE_MAP = {
+  ...Object.fromEntries(FIELD_TYPES.map((t) => [t.key, t])),
+  Stamp: FIELD_TYPES[1],
+  Date: FIELD_TYPES[2],
+}
 
 const SIGNER_ROLE_OPTIONS = [
   'Tổng Giám đốc',
@@ -197,6 +211,7 @@ export function VisualLtvSignPage() {
   const [sealTsa, setSealTsa] = useState(TSA_AUTHORITIES[0])
   const [saveBusy, setSaveBusy] = useState(false)
   const [sealBusy, setSealBusy] = useState(false)
+  const [applyPdfBusy, setApplyPdfBusy] = useState(false)
 
   const [diffTarget, setDiffTarget] = useState(null)
   const [diffEntries, setDiffEntries] = useState([])
@@ -432,6 +447,47 @@ export function VisualLtvSignPage() {
       showNotice(false, err?.message || 'Đóng dấu TSA + LTV thất bại.')
     } finally {
       setSealBusy(false)
+    }
+  }
+
+  const handleApplySignedFieldsPdf = async () => {
+    if (!activeEnvelope) return
+    setApplyPdfBusy(true)
+    try {
+      if (dirtyCoords) {
+        await handleSaveFields()
+      }
+      const res = await reqJson(`/api/v1/envelopes/${encodeURIComponent(activeEnvelope.id)}/apply-signed-fields`, {
+        method: 'POST',
+        body: {
+          signerName: selectedField?.signerName || 'Lãnh đạo ký số',
+          signerRole: selectedField?.signerRole || 'Tổng Giám đốc',
+          certSerial: activeEnvelope.certSerial,
+          tsaAuthority: sealTsa,
+          note: `Ghép ${fields.length} ô DocumentSignatureField vào PDF chuẩn PAdES-LTV`,
+        },
+      })
+      if (res?.envelope) setActiveEnvelope(res.envelope)
+      showNotice(true, res?.message || `Đã ghép chữ ký lên PDF (${res?.pdfSizeBytes || 0} bytes).`)
+      if (res?.pdfBase64) {
+        const raw = atob(res.pdfBase64)
+        const bytes = new Uint8Array(raw.length)
+        for (let i = 0; i < raw.length; i += 1) bytes[i] = raw.charCodeAt(i)
+        const blob = new Blob([bytes], { type: 'application/pdf' })
+        const url = URL.createObjectURL(blob)
+        const a = document.createElement('a')
+        a.href = url
+        a.download = `${activeEnvelope.envelopeCode}-signed-fields.pdf`
+        document.body.appendChild(a)
+        a.click()
+        document.body.removeChild(a)
+        setTimeout(() => URL.revokeObjectURL(url), 1500)
+      }
+      await loadEnvelopes()
+    } catch (err) {
+      showNotice(false, err?.message || 'Ghép chữ ký lên PDF thất bại.')
+    } finally {
+      setApplyPdfBusy(false)
     }
   }
 
@@ -1068,7 +1124,7 @@ export function VisualLtvSignPage() {
                         {meta.label}
                       </span>
 
-                      {f.fieldType === 'CompanyStamp' ? (
+                      {f.fieldType === 'CompanyStamp' || f.fieldType === 'Stamp' ? (
                         <div style={{
                           width: '58%',
                           maxWidth: 54,
@@ -1278,6 +1334,9 @@ export function VisualLtvSignPage() {
                       Xóa ô ký
                     </button>
                   </div>
+                  <div style={{ fontSize: 11, fontFamily: 'monospace', color: '#475569', background: '#f8fafc', padding: '5px 8px', borderRadius: 6, border: '1px solid #e2e8f0' }}>
+                    Tỷ lệ PDF (0..1): PageNo={selectedField.page} · X={(Number(selectedField.x) / A4_W).toFixed(3)} · Y={(Number(selectedField.y) / A4_H).toFixed(3)} · W={(Number(selectedField.width) / A4_W).toFixed(3)} · H={(Number(selectedField.height) / A4_H).toFixed(3)}
+                  </div>
                 </div>
               ) : (
                 <div className="muted" style={{ fontSize: 12, padding: '8px 0' }}>
@@ -1366,15 +1425,26 @@ export function VisualLtvSignPage() {
                 </div>
               </div>
 
-              <button
-                type="button"
-                className="btn"
-                disabled={sealBusy}
-                onClick={() => handleSealLtv(activeEnvelope)}
-                style={{ width: '100%', justifyContent: 'center', marginBottom: 12 }}
-              >
-                {sealBusy ? 'Đang đóng dấu mật mã học...' : 'Đóng dấu TSA + LTV (NĐ 23/2025)'}
-              </button>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginBottom: 12 }}>
+                <button
+                  type="button"
+                  className="btn"
+                  disabled={sealBusy}
+                  onClick={() => handleSealLtv(activeEnvelope)}
+                  style={{ width: '100%', justifyContent: 'center' }}
+                >
+                  {sealBusy ? 'Đang đóng dấu mật mã học...' : 'Đóng dấu TSA + LTV (NĐ 23/2025)'}
+                </button>
+                <button
+                  type="button"
+                  className="btn ghost sm"
+                  disabled={applyPdfBusy}
+                  onClick={handleApplySignedFieldsPdf}
+                  style={{ width: '100%', justifyContent: 'center' }}
+                >
+                  {applyPdfBusy ? 'Đang ghép chữ ký vào PDF...' : 'Ghép chữ ký lên PDF & Tải về (apply-signed-fields)'}
+                </button>
+              </div>
 
               <div style={{ display: 'grid', gap: 8, fontSize: 12, background: '#f8fafc', padding: 10, borderRadius: 10, border: '1px solid #e2e8f0' }}>
                 <div>

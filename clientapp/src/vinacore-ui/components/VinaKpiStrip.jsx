@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { VinaCountUp } from '../effects/VinaEffects.jsx';
 
 /**
  * VinaKpiStrip — Dải thẻ KPI điều hành hợp nhất chuẩn Tremor + shadcn-admin.
@@ -53,7 +54,9 @@ export function VinaKpiStrip({
               <span className="vc-kpi-label">{item.label}</span>
               {item.icon ? <span className="vc-kpi-icon" aria-hidden="true">{item.icon}</span> : null}
             </div>
-            <div className="vc-kpi-val tabular-nums">{item.value}</div>
+            <div className="vc-kpi-val tabular-nums">
+              <VinaCountUp value={item.value} />
+            </div>
             {(item.delta || item.subtext) && (
               <div className="vc-kpi-foot">
                 {item.delta ? (

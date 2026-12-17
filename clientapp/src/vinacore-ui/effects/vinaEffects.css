@@ -1,0 +1,349 @@
+/* ============================================================================
+ * VinaCore Effects Layer (Tầng 1 Micro-UX + Tầng 2/3 Backdrop + Topbar Studio)
+ * - An toàn tuyệt đối cho 1440x900 & 390x844 (0 tràn ngang, pointer-events: none)
+ * - Tôn trọng prefers-reduced-motion: reduce
+ * ============================================================================ */
+
+:root {
+  --vefx-brand: #00703c;
+  --vefx-accent: #10b981;
+  --vefx-bg-tint: #f3f6f5;
+}
+
+/* Global Ambient Host Canvas (z-index: 0, under .vsky-main) */
+.vefx-backdrop-portal {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 0;
+  overflow: hidden;
+  contain: layout style paint;
+}
+
+.vefx-backdrop-contained {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 0;
+  overflow: hidden;
+}
+
+.vefx-backdrop-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+/* Reveal active atmospheric layer through workspace gutters without losing table readability */
+html[data-vc-effect]:not([data-vc-effect="clean"]) body {
+  background: var(--vefx-bg-tint);
+}
+
+html[data-vc-effect]:not([data-vc-effect="clean"]) .vsky-shell,
+html[data-vc-effect]:not([data-vc-effect="clean"]) .vsky-main,
+html[data-vc-effect]:not([data-vc-effect="clean"]) .vc-shell,
+html[data-vc-effect]:not([data-vc-effect="clean"]) .vc-main-wrap {
+  background: transparent !important;
+  position: relative;
+  z-index: 1;
+}
+
+html[data-vc-effect]:not([data-vc-effect="clean"]) .vsky-topbar {
+  background: rgba(255, 255, 255, 0.86);
+}
+
+/* ----------------------------------------------------------------------------
+ * Tầng 1 — ReactBits-inspired Spotlight Hover & BorderBeam (GPU, zero layout shift)
+ * ---------------------------------------------------------------------------- */
+html[data-vc-micro="on"] .vc-kpi-card,
+html[data-vc-micro="on"] .kpi-card,
+html[data-vc-micro="on"] .vp-kpi,
+html[data-vc-micro="on"] .vefx-spotlight {
+  position: relative;
+  overflow: hidden;
+}
+
+html[data-vc-micro="on"] .vc-kpi-card::after,
+html[data-vc-micro="on"] .kpi-card::after,
+html[data-vc-micro="on"] .vp-kpi::after,
+html[data-vc-micro="on"] .vefx-spotlight::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 220ms ease;
+  background: radial-gradient(
+    240px circle at var(--vc-mx, 50%) var(--vc-my, 50%),
+    rgba(16, 185, 129, 0.13),
+    transparent 65%
+  );
+  border-radius: inherit;
+}
+
+html[data-vc-micro="on"] .vc-kpi-card.vefx-lit:hover::after,
+html[data-vc-micro="on"] .kpi-card.vefx-lit:hover::after,
+html[data-vc-micro="on"] .vp-kpi.vefx-lit:hover::after,
+html[data-vc-micro="on"] .vefx-spotlight.vefx-lit:hover::after {
+  opacity: 1;
+}
+
+@keyframes vefxBeamPulse {
+  0%, 100% { box-shadow: 0 0 0 1px rgba(0, 112, 60, 0.25), 0 6px 18px -6px rgba(16, 185, 129, 0.25); }
+  50% { box-shadow: 0 0 0 1.5px rgba(16, 185, 129, 0.55), 0 8px 22px -4px rgba(16, 185, 129, 0.36); }
+}
+
+html[data-vc-micro="on"] .vc-kpi-card.is-active,
+html[data-vc-micro="on"] .vefx-border-beam {
+  animation: vefxBeamPulse 3.2s ease-in-out infinite;
+}
+
+/* Tầng 1 — LED Matrix Ticker (dot-matrix bezel) */
+.vefx-led-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 10px;
+  border-radius: 10px;
+  background: #07130e;
+  border: 1px solid rgba(16, 185, 129, 0.32);
+  box-shadow: inset 0 1px 6px rgba(0, 0, 0, 0.65);
+  overflow: hidden;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+
+.vefx-led-badge {
+  flex-shrink: 0;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: rgba(16, 185, 129, 0.16);
+  color: #34d399;
+  border: 1px solid rgba(52, 211, 153, 0.35);
+}
+
+.vefx-led-canvas {
+  display: block;
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 22px;
+}
+
+/* Topbar Trigger Pill (khớp 1:1 chuẩn .vrbac-btn & ẩn label trên mobile <= 1024px) */
+.vefx-trigger-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 11px;
+  border-radius: 10px;
+  border: 1px solid rgba(15, 23, 42, 0.12);
+  background: #ffffff;
+  color: #334155;
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 650;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+.vefx-trigger-btn:hover,
+.vefx-trigger-btn.is-active {
+  background: #ecfdf5;
+  border-color: #00703c;
+  color: #00703c;
+}
+
+.vefx-dot-live {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #10b981;
+  box-shadow: 0 0 6px #10b981;
+  flex-shrink: 0;
+}
+
+@media (max-width: 1024px) {
+  .vefx-trigger-btn {
+    padding: 0 8px;
+  }
+  .vefx-trigger-label {
+    display: none !important;
+  }
+}
+
+/* Portal Popover (render tại document.body để không bao giờ bị topbar backdrop-filter cắt) */
+.vefx-popover-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 2140;
+  background: rgba(15, 23, 42, 0.18);
+  display: flex;
+  justify-content: flex-end;
+  align-items: flex-start;
+  padding: 64px 16px 16px;
+  box-sizing: border-box;
+}
+
+.vefx-popover {
+  width: min(410px, calc(100vw - 24px));
+  max-height: calc(100dvh - 84px);
+  overflow-y: auto;
+  background: #ffffff;
+  color: #0f172a;
+  border-radius: 16px;
+  border: 1px solid rgba(15, 23, 42, 0.1);
+  box-shadow: 0 22px 48px -12px rgba(15, 23, 42, 0.24);
+  padding: 14px;
+  box-sizing: border-box;
+  font-family: Inter, 'Be Vietnam Pro', system-ui, -apple-system, sans-serif;
+}
+
+.vefx-pop-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid rgba(15, 23, 42, 0.08);
+  margin-bottom: 10px;
+}
+
+.vefx-pop-title {
+  font-size: 14px;
+  font-weight: 800;
+  color: #0f172a;
+  margin: 0;
+}
+
+.vefx-pop-sub {
+  font-size: 11.5px;
+  color: #64748b;
+  margin-top: 2px;
+}
+
+.vefx-close-btn {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  border: 1px solid rgba(15, 23, 42, 0.1);
+  background: #f8fafc;
+  color: #334155;
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+  font-size: 14px;
+  font-weight: 700;
+}
+.vefx-close-btn:hover {
+  background: #fee2e2;
+  color: #b91c1c;
+}
+
+.vefx-tier-sec {
+  margin-top: 12px;
+}
+
+.vefx-tier-label {
+  font-size: 11px;
+  font-weight: 750;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #64748b;
+  margin-bottom: 6px;
+}
+
+.vefx-toggle-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 11px;
+  border-radius: 10px;
+  border: 1px solid rgba(15, 23, 42, 0.08);
+  background: #f8fafc;
+}
+
+.vefx-preset-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 6px;
+}
+
+.vefx-preset-item {
+  width: 100%;
+  text-align: left;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 11px;
+  border-radius: 10px;
+  border: 1px solid rgba(15, 23, 42, 0.09);
+  background: #ffffff;
+  color: #0f172a;
+  font-family: inherit;
+  cursor: pointer;
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+.vefx-preset-item:hover {
+  background: #f8fafc;
+  border-color: rgba(0, 112, 60, 0.35);
+}
+
+.vefx-preset-item.is-selected {
+  background: #ecfdf5;
+  border-color: #00703c;
+}
+
+.vefx-preset-name {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #0f172a;
+}
+
+.vefx-preset-desc {
+  font-size: 11px;
+  color: #64748b;
+  margin-top: 1px;
+}
+
+.vefx-preset-badge {
+  flex-shrink: 0;
+  font-size: 10px;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: #f1f5f9;
+  color: #334155;
+}
+
+.vefx-preset-item.is-selected .vefx-preset-badge {
+  background: #00703c;
+  color: #ffffff;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .vc-kpi-card.is-active,
+  .vefx-border-beam {
+    animation: none !important;
+  }
+  .vc-kpi-card::after,
+  .kpi-card::after,
+  .vp-kpi::after,
+  .vefx-spotlight::after {
+    display: none !important;
+  }
+}

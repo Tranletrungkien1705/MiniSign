@@ -2,11 +2,14 @@ import './styles/vinacore-responsive.css';
 import './styles/vinacore-promax.css';
 import './styles/vinacore-blocks.css';
 import './smooth/vinaSmoothMotion.css';
+import './effects/vinaEffects.css';
 import { installVinaSmoothRuntime } from './smooth/vinaSmoothRuntime.js';
+import { installVinaEffectsRuntime } from './effects/vinaEffectsStore.js';
 
 if (typeof window !== 'undefined' && typeof document !== 'undefined') {
   try {
     installVinaSmoothRuntime();
+    installVinaEffectsRuntime();
   } catch {
     // Non-blocking safeguard for non-standard runtimes
   }
@@ -17,6 +20,21 @@ export {
   withVinaViewTransition,
   createSmoothDebouncer,
 } from './smooth/vinaSmoothRuntime.js';
+export {
+  VinaCountUp,
+  VinaSpotlightCard,
+  VinaLedMatrixTicker,
+  VinaEffectsBackdrop,
+  VinaEffectsButton,
+  useVinaEffects,
+} from './effects/VinaEffects.jsx';
+export {
+  VINA_EFFECT_PRESETS,
+  getEffectsConfig,
+  setEffectsConfig,
+  subscribeEffectsConfig,
+  installVinaEffectsRuntime,
+} from './effects/vinaEffectsStore.js';
 
 export { VinaAppShell, VinaMobileDrawer } from './components/VinaMobileDrawer.jsx';
 export { VinaExportBar } from './components/VinaExportBar.jsx';

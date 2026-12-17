@@ -1709,13 +1709,13 @@ public static class VinaEventMeshEndpoints
 
         return new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
         {
-            ["MiniDMS"] = Pick("MINIDMS_INTERNAL_URL", "https://minidms.onrender.com"),
+            ["MiniDMS"] = Pick("MINIDMS_INTERNAL_URL", "https://minidms-tk.onrender.com"),
             ["QinvoiceLite"] = Pick("QINVOICE_ORIGIN", "https://qinvoicelite.onrender.com"),
-            ["MiniHR"] = Pick("MINIHR_INTERNAL_URL", "https://minihr.onrender.com"),
-            ["MiniAccounting"] = Pick("MINIACCOUNTING_INTERNAL_URL", "https://miniaccounting.onrender.com"),
+            ["MiniHR"] = Pick("MINIHR_INTERNAL_URL", "https://minihr-yukw.onrender.com"),
+            ["MiniAccounting"] = Pick("MINIACCOUNTING_INTERNAL_URL", "https://miniaccounting-ezw7.onrender.com"),
             ["PersonalOpsHub"] = Pick("OPSHUB_INTERNAL_URL", "https://personalopshub.onrender.com"),
-            ["MiniCSKH"] = Pick("MINICSKH_INTERNAL_URL", "https://minicskh.onrender.com"),
-            ["MiniGeo"] = Pick(VinaEventMeshHeaders.MiniGeoInternalUrlEnvVar, "https://minigeo.onrender.com")
+            ["MiniCSKH"] = Pick("MINICSKH_INTERNAL_URL", "https://minicskh-2afa.onrender.com"),
+            ["MiniGeo"] = Pick(VinaEventMeshHeaders.MiniGeoInternalUrlEnvVar, "https://minigeo-v2.onrender.com")
         };
     }
 

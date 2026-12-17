@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 
 /**
  * Ma trận năng lực tích hợp dùng chung cho các hệ thống nghiệp vụ nguồn VinaCore.
@@ -60,7 +61,7 @@ const INTEGRATIONS_CSS = `
 .vint-trigger-btn:hover { background: #00703c; color: #ffffff; border-color: #00703c; }
 .vint-backdrop {
   position: fixed; inset: 0; background: rgba(15, 23, 42, 0.48);
-  backdrop-filter: blur(3px); z-index: 1500;
+  backdrop-filter: blur(3px); z-index: 2100;
   display: flex; justify-content: flex-end;
 }
 .vint-drawer {
@@ -415,7 +416,7 @@ export function VinaCrossAppIntegrationsButton({ brandName = '' }) {
         <span className="vint-trigger-label">Liên kết API</span>
       </button>
 
-      {open && (
+      {open && (typeof document !== 'undefined' ? createPortal(
         <div className="vint-backdrop" onClick={(e) => { if (e.target === e.currentTarget) setOpen(false); }}>
           <aside className="vint-drawer" role="dialog" aria-label="Tích hợp hệ thống lõi dùng chung">
             <div className="vint-head">
@@ -721,8 +722,9 @@ export function VinaCrossAppIntegrationsButton({ brandName = '' }) {
               )}
             </div>
           </aside>
-        </div>
-      )}
+        </div>,
+        document.body
+      ) : null)}
     </>
   );
 }

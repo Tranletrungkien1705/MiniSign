@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { resolveSmartAppUrl } from '../config/appEdgeRouter.js';
 
 const REPORT_KW = ['report', 'reports', 'bao-cao', 'baocao', 'báo cáo', 'bi', 'analytics', 'thong-ke'];
@@ -146,14 +147,17 @@ const RBAC_CSS = `
   padding: 10px 14px; font-size: 12.5px; color: #334155; text-align: left; margin-bottom: 18px;
 }
 .vrbac-backdrop {
-  position: fixed; inset: 0; background: rgba(15, 23, 42, 0.48);
-  backdrop-filter: blur(3px); z-index: 1550; display: flex; justify-content: flex-end;
+  position: fixed; inset: 0; background: rgba(15, 23, 42, 0.56);
+  backdrop-filter: blur(4px); z-index: 2150; display: flex; justify-content: flex-end;
 }
 .vrbac-drawer {
-  width: min(760px, 96vw); height: 100%; background: #ffffff;
+  width: min(840px, 96vw); height: 100dvh; background: #ffffff;
   box-shadow: -16px 0 44px rgba(15, 23, 42, 0.22);
   display: flex; flex-direction: column; overflow: hidden;
   font-family: Inter, 'Be Vietnam Pro', system-ui, sans-serif; color: #0f172a;
+}
+.vrbac-drawer.is-fullpage {
+  width: 100vw; max-width: 100vw; height: 100dvh; box-shadow: none;
 }
 .vrbac-head {
   padding: 14px 18px; border-bottom: 1px solid #e2e8f0;
@@ -309,6 +313,7 @@ export function VinaScreenAccessOverlay({ perms, allGroups = [], activePath = ''
 
 export function VinaScreenRbacButton({ perms, brandName = 'VinaCore', allGroups = [] }) {
   const [open, setOpen] = useState(false);
+  const [fullPage, setFullPage] = useState(true);
   const [tab, setTab] = useState('roles');
   const [policy, setPolicy] = useState(null);
   const [miniRbacUrl, setMiniRbacUrl] = useState(() =>
@@ -492,15 +497,28 @@ export function VinaScreenRbacButton({ perms, brandName = 'VinaCore', allGroups 
         <span className="vrbac-btn-label">Phân quyền</span>
       </button>
 
-      {open && (
+      {open && (typeof document !== 'undefined' ? createPortal(
         <div className="vrbac-backdrop" onClick={(e) => { if (e.target === e.currentTarget) setOpen(false); }}>
-          <aside className="vrbac-drawer" role="dialog" aria-label="Ma trận Phân quyền Màn hình">
+          <aside className={`vrbac-drawer${fullPage ? ' is-fullpage' : ''}`} role="dialog" aria-modal="true" aria-label="Ma trận Phân quyền Màn hình">
             <div className="vrbac-head">
               <div>
                 <h3>Phân quyền Nhóm màn hình &amp; Màn hình — {brandName}</h3>
-                <p>Chặn đồng bộ cả Menu Topbar, URL trực tiếp (HTTP 403) và tầng API Backend</p>
+                <p>Màn hình phân quyền chuyên biệt — chặn đồng bộ Menu Topbar, URL trực tiếp (HTTP 403) và tầng API Backend</p>
               </div>
-              <button type="button" className="vrbac-ghost" style={{ padding: '4px 10px' }} onClick={() => setOpen(false)}>Đóng</button>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  className="vrbac-ghost"
+                  style={{ padding: '4px 10px' }}
+                  onClick={() => setFullPage((v) => !v)}
+                >
+                  {fullPage ? 'Thu gọn bảng trượt' : 'Toàn màn hình'}
+                </button>
+                <a href={miniRbacUrl} target="_blank" rel="noreferrer" className="vrbac-ghost" style={{ padding: '4px 10px', textDecoration: 'none' }}>
+                  Mở MiniRBAC ↗
+                </a>
+                <button type="button" className="vrbac-ghost" style={{ padding: '4px 10px' }} onClick={() => setOpen(false)}>Đóng</button>
+              </div>
             </div>
 
             <div className="vrbac-tabs">
@@ -796,8 +814,9 @@ export function VinaScreenRbacButton({ perms, brandName = 'VinaCore', allGroups 
               </div>
             </div>
           </aside>
-        </div>
-      )}
+        </div>,
+        document.body
+      ) : null)}
     </>
   );
 }

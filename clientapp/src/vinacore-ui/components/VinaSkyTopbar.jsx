@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { VinaAppSwitcherButton } from './VinaTopbarHub.jsx';
 import { VinaCrossAppIntegrationsButton } from './VinaCrossAppIntegrations.jsx';
 import { VinaUniversalMediaButton } from './VinaUniversalMediaHub.jsx';
+import { VinaEffectsBackdrop, VinaEffectsButton } from '../effects/VinaEffects.jsx';
 import {
   VinaScreenAccessOverlay,
   VinaScreenRbacButton,
@@ -493,11 +494,14 @@ export function VinaSkyTopbar({
 
         <div className="vsky-topbar-right" ref={rightControlsRef}>
           {showMediaHub && <VinaUniversalMediaButton brandName={brandName} {...mediaHubProps} />}
+          <VinaEffectsButton brandName={brandName} />
           <VinaCrossAppIntegrationsButton brandName={brandName} />
           <VinaScreenRbacButton perms={rbacPerms} brandName={brandName} allGroups={allNormalizedGroups} />
           {rightSlot}
         </div>
       </header>
+
+      <VinaEffectsBackdrop mode="global" />
 
       <VinaScreenAccessOverlay
         perms={rbacPerms}

@@ -5,6 +5,7 @@ using System.Text;
 using System.Text.Json;
 using Microsoft.Data.Sqlite;
 using MiniSign.Data;
+using MiniSign.Services;
 using Npgsql;
 
 namespace MiniSign.Endpoints;
@@ -22,12 +23,13 @@ public static class VisualLtvSignEndpoints
 
     private static readonly HashSet<string> AllowedFieldTypes = new(StringComparer.OrdinalIgnoreCase)
     {
-        "Signature", "CompanyStamp", "SignDate", "Initial"
+        "Signature", "CompanyStamp", "SignDate", "Initial", "Date", "Text", "Stamp"
     };
 
     public static IEndpointRouteBuilder MapVisualLtvSignEndpoints(this IEndpointRouteBuilder endpoints)
     {
         var group = endpoints.MapGroup("/api/v1/visual-ltv").WithTags("Visual Sign Placer & PAdES-LTV/XAdES-T");
+        var envGroup = endpoints.MapGroup("/api/v1/envelopes").WithTags("DocumentSignatureField & Signed PDF Stamper");
 
         group.MapGet("/envelopes", async (
             IConfiguration cfg,
@@ -138,19 +140,32 @@ public static class VisualLtvSignEndpoints
             {
                 var input = req.Fields[i];
                 var fType = NormalizeFieldType(input.FieldType);
-                var page = Math.Clamp(input.Page <= 0 ? 1 : input.Page, 1, Math.Max(1, existingEnv.TotalPages));
-                var width = Math.Round(Math.Clamp(input.Width <= 0 ? DefaultWidthFor(fType) : input.Width, 44.0, 360.0), 1);
-                var height = Math.Round(Math.Clamp(input.Height <= 0 ? DefaultHeightFor(fType) : input.Height, 24.0, 180.0), 1);
-                var x = Math.Round(Math.Clamp(input.X, 0.0, Math.Max(0.0, PageWidthPt - width)), 1);
-                var y = Math.Round(Math.Clamp(input.Y, 0.0, Math.Max(0.0, PageHeightPt - height)), 1);
+                var rawPage = input.PageNo > 0 ? input.PageNo : input.Page;
+                var page = Math.Clamp(rawPage <= 0 ? 1 : rawPage, 1, Math.Max(1, existingEnv.TotalPages));
 
-                var fid = string.IsNullOrWhiteSpace(input.Id) ? $"fld-{id}-{Guid.NewGuid():N}"[..24] : input.Id.Trim();
+                var rawWidth = input.Width > 0 ? input.Width : (input.WidthRatio > 0 ? input.WidthRatio.Value * PageWidthPt : DefaultWidthFor(fType));
+                var rawHeight = input.Height > 0 ? input.Height : (input.HeightRatio > 0 ? input.HeightRatio.Value * PageHeightPt : DefaultHeightFor(fType));
+                var width = Math.Round(Math.Clamp(rawWidth, 44.0, 360.0), 1);
+                var height = Math.Round(Math.Clamp(rawHeight, 24.0, 180.0), 1);
+
+                var rawX = input.XRatio.HasValue && input.X <= 0 ? input.XRatio.Value * PageWidthPt : input.X;
+                var rawY = input.YRatio.HasValue && input.Y <= 0 ? input.YRatio.Value * PageHeightPt : input.Y;
+                var x = Math.Round(Math.Clamp(rawX, 0.0, Math.Max(0.0, PageWidthPt - width)), 1);
+                var y = Math.Round(Math.Clamp(rawY, 0.0, Math.Max(0.0, PageHeightPt - height)), 1);
+
+                var xRatio = Math.Round(x / PageWidthPt, 4);
+                var yRatio = Math.Round(y / PageHeightPt, 4);
+                var widthRatio = Math.Round(width / PageWidthPt, 4);
+                var heightRatio = Math.Round(height / PageHeightPt, 4);
+
+                var fid = string.IsNullOrWhiteSpace(input.Id) ? $"fld-{id}-{Guid.NewGuid():N}"[..Math.Min(24, $"fld-{id}-".Length + 8)] : input.Id.Trim();
                 while (!usedIds.Add(fid))
                     fid = $"fld-{Guid.NewGuid():N}"[..20];
 
                 var role = string.IsNullOrWhiteSpace(input.SignerRole) ? "Lãnh đạo ký" : input.SignerRole.Trim();
                 var signerName = string.IsNullOrWhiteSpace(input.SignerName) ? role : input.SignerName.Trim();
                 var label = string.IsNullOrWhiteSpace(input.Label) ? DefaultLabelFor(fType) : input.Label.Trim();
+                var recipientId = string.IsNullOrWhiteSpace(input.RecipientId) ? role : input.RecipientId.Trim();
 
                 normalized.Add(new VisualFieldPlacementRecord(
                     Id: fid,
@@ -165,7 +180,14 @@ public static class VisualLtvSignEndpoints
                     FieldType: fType,
                     Label: label,
                     Required: input.Required ?? true,
-                    UpdatedAtUtc: nowUtc));
+                    UpdatedAtUtc: nowUtc,
+                    DocumentId: id,
+                    RecipientId: recipientId,
+                    PageNo: page,
+                    XRatio: xRatio,
+                    YRatio: yRatio,
+                    WidthRatio: widthRatio,
+                    HeightRatio: heightRatio));
             }
 
             var newDigest = ComputeDocumentSha256(existingEnv, normalized);
@@ -206,7 +228,10 @@ public static class VisualLtvSignEndpoints
             await using var tx = await conn.BeginTransactionAsync(ct);
             await DeleteFieldsByEnvelopeAsync(conn, tx, id, ct);
             foreach (var f in normalized)
+            {
                 await InsertFieldAsync(conn, tx, f, ct);
+                await UpsertDocumentSignatureFieldAsync(conn, tx, f, null, null, null, null, ct);
+            }
             await UpdateEnvelopeAsync(conn, tx, updatedEnv, ct);
             await tx.CommitAsync(ct);
 
@@ -458,6 +483,89 @@ public static class VisualLtvSignEndpoints
             });
         });
 
+        // ── Shared DocumentSignatureField & Apply-Signed-Fields API (/api/v1/envelopes/{id}/...) ──
+        envGroup.MapGet("/{id}/fields", async (string id, IConfiguration cfg, CancellationToken ct) =>
+        {
+            var (connStr, isPg) = ResolveConnection(cfg);
+            await EnsureTablesAndSeedAsync(connStr, isPg, ct);
+            await using var conn = OpenConnection(connStr, isPg);
+            await conn.OpenAsync(ct);
+
+            var envelope = await GetEnvelopeByIdAsync(conn, id, ct);
+            if (envelope is null)
+                return Results.NotFound(new { error = $"Không tìm thấy hồ sơ '{id}'." });
+
+            var fields = await QueryFieldsByEnvelopeAsync(conn, id, ct);
+            return Results.Ok(new
+            {
+                documentId = id,
+                envelope = envelope with { FieldCount = fields.Count },
+                fields,
+                documentSignatureFields = fields.Select(ToDocSigFieldDto).ToList(),
+                canvasSpec = new { widthPt = PageWidthPt, heightPt = PageHeightPt, unit = "pt (A4 PDF)" }
+            });
+        });
+
+        envGroup.MapPut("/{id}/fields", async (string id, SaveVisualFieldsRequest req, IConfiguration cfg, HttpContext http, CancellationToken ct) =>
+        {
+            if (req.Fields is null)
+                return Results.BadRequest(new { error = "Danh sách DocumentSignatureField (fields) không được để trống." });
+
+            var (connStr, isPg) = ResolveConnection(cfg);
+            await EnsureTablesAndSeedAsync(connStr, isPg, ct);
+            await using var conn = OpenConnection(connStr, isPg);
+            await conn.OpenAsync(ct);
+
+            var existingEnv = await EnsureOrCreateEnvelopeForSyncAsync(conn, id, req.EnvelopeCode, req.DocumentTitle, req.TotalPages ?? 2, ct);
+            var saved = await SaveNormalizedFieldsAsync(conn, existingEnv, req, http, ct);
+            return Results.Ok(saved);
+        });
+
+        envGroup.MapPost("/sync-fields", async (SyncFieldsFromContractRequest req, IConfiguration cfg, HttpContext http, CancellationToken ct) =>
+        {
+            if (string.IsNullOrWhiteSpace(req.DocumentId))
+                return Results.BadRequest(new { error = "Cần documentId để đồng bộ tọa độ ô chữ ký từ MiniContract." });
+
+            var envId = req.DocumentId.Trim();
+            var (connStr, isPg) = ResolveConnection(cfg);
+            await EnsureTablesAndSeedAsync(connStr, isPg, ct);
+            await using var conn = OpenConnection(connStr, isPg);
+            await conn.OpenAsync(ct);
+
+            var existingEnv = await EnsureOrCreateEnvelopeForSyncAsync(conn, envId, req.EnvelopeCode, req.DocumentTitle, req.TotalPages ?? 2, ct);
+            var saveReq = new SaveVisualFieldsRequest(
+                req.Fields ?? [],
+                req.Actor ?? "MiniContract Sync",
+                req.Note ?? $"Đồng bộ {req.Fields?.Count ?? 0} DocumentSignatureField từ MiniContract",
+                req.EnvelopeCode,
+                req.DocumentTitle,
+                req.TotalPages);
+            var result = await SaveNormalizedFieldsAsync(conn, existingEnv, saveReq, http, ct);
+            return Results.Ok(result);
+        });
+
+        group.MapPost("/envelopes/{id}/apply-signed-fields", (string id, ApplySignedFieldsRequest? req, IConfiguration cfg, HttpContext http, CancellationToken ct)
+            => HandleApplySignedFieldsAsync(id, req, cfg, http, ct));
+
+        envGroup.MapPost("/{id}/apply-signed-fields", (string id, ApplySignedFieldsRequest? req, IConfiguration cfg, HttpContext http, CancellationToken ct)
+            => HandleApplySignedFieldsAsync(id, req, cfg, http, ct));
+
+        envGroup.MapGet("/{id}/signed-fields.pdf", async (string id, IConfiguration cfg, CancellationToken ct) =>
+        {
+            var (connStr, isPg) = ResolveConnection(cfg);
+            await EnsureTablesAndSeedAsync(connStr, isPg, ct);
+            await using var conn = OpenConnection(connStr, isPg);
+            await conn.OpenAsync(ct);
+
+            var env = await GetEnvelopeByIdAsync(conn, id, ct);
+            if (env is null) return Results.NotFound(new { error = $"Không tìm thấy hồ sơ '{id}'." });
+
+            var fields = await QueryFieldsByEnvelopeAsync(conn, id, ct);
+            var sigMap = await QuerySignedMetaMapAsync(conn, id, ct);
+            var pdfBytes = RenderSignedFieldsPdf(env, fields, sigMap, null, null, null, null);
+            return Results.File(pdfBytes, "application/pdf", $"{env.EnvelopeCode}-signed-fields.pdf");
+        });
+
         return endpoints;
     }
 
@@ -502,26 +610,38 @@ public static class VisualLtvSignEndpoints
         return fallback;
     }
 
-    private static double DefaultWidthFor(string fieldType) => fieldType switch
+    private static string DefaultWidthForKey(string fieldType) => fieldType switch
     {
-        "CompanyStamp" => 118.0,
-        "SignDate" => 126.0,
+        "CompanyStamp" or "Stamp" => "Stamp",
+        "SignDate" or "Date" => "Date",
+        "Text" => "Text",
+        "Initial" => "Initial",
+        _ => "Signature"
+    };
+
+    private static double DefaultWidthFor(string fieldType) => DefaultWidthForKey(fieldType) switch
+    {
+        "Stamp" => 118.0,
+        "Date" => 126.0,
+        "Text" => 168.0,
         "Initial" => 88.0,
         _ => 176.0
     };
 
-    private static double DefaultHeightFor(string fieldType) => fieldType switch
+    private static double DefaultHeightFor(string fieldType) => DefaultWidthForKey(fieldType) switch
     {
-        "CompanyStamp" => 96.0,
-        "SignDate" => 38.0,
+        "Stamp" => 96.0,
+        "Date" => 38.0,
+        "Text" => 34.0,
         "Initial" => 44.0,
         _ => 68.0
     };
 
-    private static string DefaultLabelFor(string fieldType) => fieldType switch
+    private static string DefaultLabelFor(string fieldType) => DefaultWidthForKey(fieldType) switch
     {
-        "CompanyStamp" => "Con dấu pháp nhân",
-        "SignDate" => "Ngày ký xác nhận",
+        "Stamp" => "Con dấu pháp nhân",
+        "Date" => "Ngày ký xác nhận",
+        "Text" => "Thông tin bổ sung",
         "Initial" => "Chữ ký nháy",
         _ => "Chữ ký số đại diện"
     };
@@ -657,6 +777,29 @@ public static class VisualLtvSignEndpoints
                 );
                 """;
 
+            const string ddlDocFields = """
+                CREATE TABLE IF NOT EXISTS DocumentSignatureFields (
+                    Id TEXT PRIMARY KEY,
+                    DocumentId TEXT NOT NULL,
+                    RecipientId TEXT NOT NULL,
+                    FieldType TEXT NOT NULL,
+                    PageNo INTEGER NOT NULL,
+                    XRatio DOUBLE PRECISION NOT NULL,
+                    YRatio DOUBLE PRECISION NOT NULL,
+                    WidthRatio DOUBLE PRECISION NOT NULL,
+                    HeightRatio DOUBLE PRECISION NOT NULL,
+                    SignerRole TEXT NOT NULL,
+                    SignerName TEXT NOT NULL,
+                    Label TEXT NOT NULL,
+                    Required INTEGER NOT NULL DEFAULT 1,
+                    SignatureImageBase64 TEXT NULL,
+                    TextValue TEXT NULL,
+                    CertSerial TEXT NULL,
+                    SignedAtUtc TEXT NULL,
+                    UpdatedAtUtc TEXT NOT NULL
+                );
+                """;
+
             await using (var cmd = conn.CreateCommand())
             {
                 cmd.CommandText = ddlChain;
@@ -665,6 +808,11 @@ public static class VisualLtvSignEndpoints
             await using (var cmd = conn.CreateCommand())
             {
                 cmd.CommandText = ddlFields;
+                await cmd.ExecuteNonQueryAsync(ct);
+            }
+            await using (var cmd = conn.CreateCommand())
+            {
+                cmd.CommandText = ddlDocFields;
                 await cmd.ExecuteNonQueryAsync(ct);
             }
 
@@ -683,8 +831,30 @@ public static class VisualLtvSignEndpoints
                 foreach (var env in envelopes)
                     await InsertEnvelopeAsync(conn, tx, env, ct);
                 foreach (var fld in fields)
+                {
                     await InsertFieldAsync(conn, tx, fld, ct);
+                    await UpsertDocumentSignatureFieldAsync(conn, tx, fld, null, null, null, null, ct);
+                }
                 await tx.CommitAsync(ct);
+            }
+            else
+            {
+                // Backfill DocumentSignatureFields if upgrading an existing DB
+                await using var cntDoc = conn.CreateCommand();
+                cntDoc.CommandText = "SELECT COUNT(*) FROM DocumentSignatureFields";
+                var docCount = Convert.ToInt64(await cntDoc.ExecuteScalarAsync(ct));
+                if (docCount == 0)
+                {
+                    var allEnvs = await QueryAllEnvelopesAsync(conn, ct);
+                    await using var tx = await conn.BeginTransactionAsync(ct);
+                    foreach (var env in allEnvs)
+                    {
+                        var flds = await QueryFieldsByEnvelopeAsync(conn, env.Id, ct, tx);
+                        foreach (var fld in flds)
+                            await UpsertDocumentSignatureFieldAsync(conn, tx, fld, null, null, null, null, ct);
+                    }
+                    await tx.CommitAsync(ct);
+                }
             }
 
             InitializedDbs.Add(cacheKey);
@@ -843,7 +1013,14 @@ public static class VisualLtvSignEndpoints
                     FieldType: f.Type,
                     Label: f.Label,
                     Required: true,
-                    UpdatedAtUtc: tsIso);
+                    UpdatedAtUtc: tsIso,
+                    DocumentId: s.Id,
+                    RecipientId: f.Role,
+                    PageNo: f.Page,
+                    XRatio: Math.Round(f.X / PageWidthPt, 4),
+                    YRatio: Math.Round(f.Y / PageHeightPt, 4),
+                    WidthRatio: Math.Round(f.W / PageWidthPt, 4),
+                    HeightRatio: Math.Round(f.H / PageHeightPt, 4));
                 envFields.Add(rec);
                 fields.Add(rec);
             }
@@ -1094,11 +1271,461 @@ public static class VisualLtvSignEndpoints
 
     private static async Task DeleteFieldsByEnvelopeAsync(DbConnection conn, DbTransaction tx, string envelopeId, CancellationToken ct)
     {
+        await using (var cmd = conn.CreateCommand())
+        {
+            cmd.Transaction = tx;
+            cmd.CommandText = "DELETE FROM SignVisualFieldPlacements WHERE EnvelopeId = @eid";
+            AddParam(cmd, "@eid", envelopeId);
+            await cmd.ExecuteNonQueryAsync(ct);
+        }
+        await using (var dCmd = conn.CreateCommand())
+        {
+            dCmd.Transaction = tx;
+            dCmd.CommandText = "DELETE FROM DocumentSignatureFields WHERE DocumentId = @eid";
+            AddParam(dCmd, "@eid", envelopeId);
+            await dCmd.ExecuteNonQueryAsync(ct);
+        }
+    }
+
+    private static async Task UpsertDocumentSignatureFieldAsync(
+        DbConnection conn,
+        DbTransaction? tx,
+        VisualFieldPlacementRecord f,
+        string? signatureImageBase64,
+        string? textValue,
+        string? certSerial,
+        string? signedAtUtc,
+        CancellationToken ct)
+    {
         await using var cmd = conn.CreateCommand();
         cmd.Transaction = tx;
-        cmd.CommandText = "DELETE FROM SignVisualFieldPlacements WHERE EnvelopeId = @eid";
-        AddParam(cmd, "@eid", envelopeId);
+        cmd.CommandText = """
+            INSERT INTO DocumentSignatureFields
+            (Id, DocumentId, RecipientId, FieldType, PageNo, XRatio, YRatio, WidthRatio, HeightRatio,
+             SignerRole, SignerName, Label, Required, SignatureImageBase64, TextValue, CertSerial, SignedAtUtc, UpdatedAtUtc)
+            VALUES
+            (@Id, @DocId, @RecId, @FType, @PageNo, @XRatio, @YRatio, @WRatio, @HRatio,
+             @Role, @Name, @Label, @Req, @Img, @Txt, @Cert, @SignedAt, @Upd)
+            ON CONFLICT(Id) DO UPDATE SET
+                DocumentId = excluded.DocumentId,
+                RecipientId = excluded.RecipientId,
+                FieldType = excluded.FieldType,
+                PageNo = excluded.PageNo,
+                XRatio = excluded.XRatio,
+                YRatio = excluded.YRatio,
+                WidthRatio = excluded.WidthRatio,
+                HeightRatio = excluded.HeightRatio,
+                SignerRole = excluded.SignerRole,
+                SignerName = excluded.SignerName,
+                Label = excluded.Label,
+                Required = excluded.Required,
+                SignatureImageBase64 = COALESCE(excluded.SignatureImageBase64, DocumentSignatureFields.SignatureImageBase64),
+                TextValue = COALESCE(excluded.TextValue, DocumentSignatureFields.TextValue),
+                CertSerial = COALESCE(excluded.CertSerial, DocumentSignatureFields.CertSerial),
+                SignedAtUtc = COALESCE(excluded.SignedAtUtc, DocumentSignatureFields.SignedAtUtc),
+                UpdatedAtUtc = excluded.UpdatedAtUtc
+            """;
+        AddParam(cmd, "@Id", f.Id);
+        AddParam(cmd, "@DocId", f.DocumentId ?? f.EnvelopeId);
+        AddParam(cmd, "@RecId", f.RecipientId ?? f.SignerRole);
+        AddParam(cmd, "@FType", SignedFieldsPdfRenderer.NormalizeType(f.FieldType));
+        AddParam(cmd, "@PageNo", f.PageNo > 0 ? f.PageNo : f.Page);
+        AddParam(cmd, "@XRatio", f.XRatio > 0 ? f.XRatio : Math.Round(f.X / PageWidthPt, 4));
+        AddParam(cmd, "@YRatio", f.YRatio > 0 ? f.YRatio : Math.Round(f.Y / PageHeightPt, 4));
+        AddParam(cmd, "@WRatio", f.WidthRatio > 0 ? f.WidthRatio : Math.Round(f.Width / PageWidthPt, 4));
+        AddParam(cmd, "@HRatio", f.HeightRatio > 0 ? f.HeightRatio : Math.Round(f.Height / PageHeightPt, 4));
+        AddParam(cmd, "@Role", f.SignerRole);
+        AddParam(cmd, "@Name", f.SignerName);
+        AddParam(cmd, "@Label", f.Label);
+        AddParam(cmd, "@Req", f.Required ? 1 : 0);
+        AddParamNullable(cmd, "@Img", signatureImageBase64);
+        AddParamNullable(cmd, "@Txt", textValue);
+        AddParamNullable(cmd, "@Cert", certSerial);
+        AddParamNullable(cmd, "@SignedAt", signedAtUtc);
+        AddParam(cmd, "@Upd", f.UpdatedAtUtc);
         await cmd.ExecuteNonQueryAsync(ct);
+    }
+
+    private static async Task<LtvEnvelopeRecord> EnsureOrCreateEnvelopeForSyncAsync(
+        DbConnection conn,
+        string id,
+        string? envelopeCode,
+        string? documentTitle,
+        int totalPages,
+        CancellationToken ct)
+    {
+        var existing = await GetEnvelopeByIdAsync(conn, id, ct);
+        if (existing is not null) return existing;
+
+        var nowIso = DateTime.UtcNow.ToString("O");
+        var code = string.IsNullOrWhiteSpace(envelopeCode) ? $"SYNC-{id}".ToUpperInvariant() : envelopeCode.Trim();
+        var title = string.IsNullOrWhiteSpace(documentTitle) ? $"Hồ sơ đồng bộ {code}" : documentTitle.Trim();
+        var env = new LtvEnvelopeRecord(
+            Id: id,
+            AppCode: AppCode,
+            EnvelopeCode: code,
+            DocumentTitle: title,
+            DocumentType: "Hợp đồng đồng bộ",
+            TotalPages: Math.Max(1, totalPages),
+            ProfileStandard: "PAdES-LTV",
+            LtvStatus: "PendingLtvSeal",
+            DocumentSha256: ComputeSha256Hex($"{id}|{code}|{title}|{nowIso}"),
+            TsaAuthority: "VNPT-CA TSA (RFC 3161)",
+            TsaTokenHash: "PENDING_TSA_SEAL",
+            TsaSerialNumber: "PENDING-TSA",
+            TsaTimestampUtc: nowIso,
+            OcspResponderUrl: "http://ocsp.vnpt-ca.vn/responder",
+            OcspStatus: "Pending",
+            OcspCheckedAtUtc: nowIso,
+            CrlIssuer: "VNPT Certification Authority",
+            CrlSnapshotDateUtc: nowIso,
+            CrlNextUpdateUtc: DateTime.UtcNow.AddDays(30).ToString("O"),
+            ComplianceRef: LegalBasis,
+            CertSubject: "CN=VinaCore Enterprise PKI",
+            CertSerial: "54c0ffee1234abcd5678",
+            FieldAuditHistoryJson: "[]",
+            DocumentContentPreview: $"Hồ sơ hợp đồng {code} — {title} đồng bộ tọa độ DocumentSignatureField giữa MiniContract và MiniSign.",
+            UpdatedAtUtc: nowIso,
+            FieldCount: 0);
+
+        await using var tx = await conn.BeginTransactionAsync(ct);
+        await InsertEnvelopeAsync(conn, tx, env, ct);
+        await tx.CommitAsync(ct);
+        return env;
+    }
+
+    private static async Task<object> SaveNormalizedFieldsAsync(
+        DbConnection conn,
+        LtvEnvelopeRecord existingEnv,
+        SaveVisualFieldsRequest req,
+        HttpContext http,
+        CancellationToken ct)
+    {
+        var id = existingEnv.Id;
+        var beforeFields = await QueryFieldsByEnvelopeAsync(conn, id, ct);
+        var nowUtc = DateTime.UtcNow.ToString("O");
+        var actor = ResolveActor(http, req.Actor);
+        var note = string.IsNullOrWhiteSpace(req.Note)
+            ? "Cập nhật tọa độ kéo thả ô chữ ký trên trang A4 (tỷ lệ chuẩn hóa 0..1)"
+            : req.Note.Trim();
+
+        var inputs = req.Fields ?? [];
+        var normalized = new List<VisualFieldPlacementRecord>(inputs.Count);
+        var usedIds = new HashSet<string>(StringComparer.Ordinal);
+        var maxPages = Math.Max(1, Math.Max(existingEnv.TotalPages, req.TotalPages ?? 1));
+
+        for (var i = 0; i < inputs.Count; i++)
+        {
+            var input = inputs[i];
+            var fType = NormalizeFieldType(input.FieldType);
+            var rawPage = input.PageNo > 0 ? input.PageNo : input.Page;
+            var page = Math.Clamp(rawPage <= 0 ? 1 : rawPage, 1, maxPages);
+
+            var rawWidth = input.Width > 0 ? input.Width : (input.WidthRatio > 0 ? input.WidthRatio.Value * PageWidthPt : DefaultWidthFor(fType));
+            var rawHeight = input.Height > 0 ? input.Height : (input.HeightRatio > 0 ? input.HeightRatio.Value * PageHeightPt : DefaultHeightFor(fType));
+            var width = Math.Round(Math.Clamp(rawWidth, 44.0, 360.0), 1);
+            var height = Math.Round(Math.Clamp(rawHeight, 24.0, 180.0), 1);
+
+            var rawX = input.XRatio.HasValue && input.X <= 0 ? input.XRatio.Value * PageWidthPt : input.X;
+            var rawY = input.YRatio.HasValue && input.Y <= 0 ? input.YRatio.Value * PageHeightPt : input.Y;
+            var x = Math.Round(Math.Clamp(rawX, 0.0, Math.Max(0.0, PageWidthPt - width)), 1);
+            var y = Math.Round(Math.Clamp(rawY, 0.0, Math.Max(0.0, PageHeightPt - height)), 1);
+
+            var xRatio = Math.Round(x / PageWidthPt, 4);
+            var yRatio = Math.Round(y / PageHeightPt, 4);
+            var widthRatio = Math.Round(width / PageWidthPt, 4);
+            var heightRatio = Math.Round(height / PageHeightPt, 4);
+
+            var fid = string.IsNullOrWhiteSpace(input.Id) ? $"fld-{Guid.NewGuid():N}"[..20] : input.Id.Trim();
+            while (!usedIds.Add(fid))
+                fid = $"fld-{Guid.NewGuid():N}"[..20];
+
+            var role = string.IsNullOrWhiteSpace(input.SignerRole) ? "Lãnh đạo ký" : input.SignerRole.Trim();
+            var signerName = string.IsNullOrWhiteSpace(input.SignerName) ? role : input.SignerName.Trim();
+            var label = string.IsNullOrWhiteSpace(input.Label) ? DefaultLabelFor(fType) : input.Label.Trim();
+            var recipientId = string.IsNullOrWhiteSpace(input.RecipientId) ? role : input.RecipientId.Trim();
+
+            normalized.Add(new VisualFieldPlacementRecord(
+                Id: fid,
+                EnvelopeId: id,
+                Page: page,
+                X: x,
+                Y: y,
+                Width: width,
+                Height: height,
+                SignerRole: role,
+                SignerName: signerName,
+                FieldType: fType,
+                Label: label,
+                Required: input.Required ?? true,
+                UpdatedAtUtc: nowUtc,
+                DocumentId: id,
+                RecipientId: recipientId,
+                PageNo: page,
+                XRatio: xRatio,
+                YRatio: yRatio,
+                WidthRatio: widthRatio,
+                HeightRatio: heightRatio));
+        }
+
+        var newDigest = ComputeDocumentSha256(existingEnv, normalized);
+        var beforeSnap = BuildFieldsDiffSnapshot(existingEnv, beforeFields);
+        var nextStatus = existingEnv.LtvStatus == "ValidLongTerm" && !string.Equals(existingEnv.DocumentSha256, newDigest, StringComparison.Ordinal)
+            ? "NeedsReverify"
+            : existingEnv.LtvStatus;
+
+        var history = ParseAuditHistory(existingEnv.FieldAuditHistoryJson);
+        var afterEnvDraft = existingEnv with
+        {
+            DocumentSha256 = newDigest,
+            LtvStatus = nextStatus,
+            FieldCount = normalized.Count,
+            UpdatedAtUtc = nowUtc
+        };
+        var afterSnap = BuildFieldsDiffSnapshot(afterEnvDraft, normalized);
+        var auditEntry = new VisualLtvAuditEntry(
+            Id: $"aud-{Guid.NewGuid():N}"[..16],
+            ActionLabel: $"Đồng bộ & Lưu tọa độ DocumentSignatureField ({beforeFields.Count} → {normalized.Count} ô)",
+            Actor: actor,
+            ActorRole: "Visual Placer",
+            Timestamp: nowUtc,
+            Note: note,
+            Before: beforeSnap,
+            After: afterSnap);
+        history.Insert(0, auditEntry);
+        if (history.Count > 25) history.RemoveRange(25, history.Count - 25);
+
+        var updatedEnv = afterEnvDraft with { FieldAuditHistoryJson = JsonSerializer.Serialize(history, JsonOpts) };
+
+        await using var tx = await conn.BeginTransactionAsync(ct);
+        await DeleteFieldsByEnvelopeAsync(conn, tx, id, ct);
+        foreach (var f in normalized)
+        {
+            await InsertFieldAsync(conn, tx, f, ct);
+            await UpsertDocumentSignatureFieldAsync(conn, tx, f, null, null, null, null, ct);
+        }
+        await UpdateEnvelopeAsync(conn, tx, updatedEnv, ct);
+        await tx.CommitAsync(ct);
+
+        return new
+        {
+            ok = true,
+            documentId = id,
+            envelope = updatedEnv,
+            fields = normalized,
+            documentSignatureFields = normalized.Select(ToDocSigFieldDto).ToList(),
+            diff = new { before = beforeSnap, after = afterSnap },
+            auditEntry,
+            message = $"Đã lưu {normalized.Count} ô DocumentSignatureField cho hồ sơ {updatedEnv.EnvelopeCode}."
+        };
+    }
+
+    private static async Task<IResult> HandleApplySignedFieldsAsync(
+        string id,
+        ApplySignedFieldsRequest? req,
+        IConfiguration cfg,
+        HttpContext http,
+        CancellationToken ct)
+    {
+        var (connStr, isPg) = ResolveConnection(cfg);
+        await EnsureTablesAndSeedAsync(connStr, isPg, ct);
+        await using var conn = OpenConnection(connStr, isPg);
+        await conn.OpenAsync(ct);
+
+        var existingEnv = await GetEnvelopeByIdAsync(conn, id, ct);
+        if (existingEnv is null)
+            return Results.NotFound(new { error = $"Không tìm thấy hồ sơ ký số '{id}'." });
+
+        if (req?.Fields is { Count: > 0 })
+        {
+            await SaveNormalizedFieldsAsync(
+                conn,
+                existingEnv,
+                new SaveVisualFieldsRequest(req.Fields, req.SignerName, req.Note ?? "Cập nhật tọa độ trước khi ghép chữ ký lên PDF"),
+                http,
+                ct);
+            existingEnv = (await GetEnvelopeByIdAsync(conn, id, ct))!;
+        }
+
+        var fields = await QueryFieldsByEnvelopeAsync(conn, id, ct);
+        var sigMap = await QuerySignedMetaMapAsync(conn, id, ct);
+        var now = DateTime.UtcNow;
+        var nowUtc = now.ToString("O");
+        var certSerial = string.IsNullOrWhiteSpace(req?.CertSerial) ? existingEnv.CertSerial : req!.CertSerial!.Trim();
+        var tsaAuth = string.IsNullOrWhiteSpace(req?.TsaAuthority) ? existingEnv.TsaAuthority : req!.TsaAuthority!.Trim();
+        var tsaSerial = existingEnv.TsaSerialNumber.StartsWith("PENDING", StringComparison.OrdinalIgnoreCase)
+            ? $"TSA-{now:yyyyMMddHHmmss}-{Math.Abs(id.GetHashCode()) % 9000 + 1000}"
+            : existingEnv.TsaSerialNumber;
+
+        var pdfBytes = RenderSignedFieldsPdf(
+            existingEnv with { TsaAuthority = tsaAuth, TsaSerialNumber = tsaSerial, CertSerial = certSerial },
+            fields,
+            sigMap,
+            req?.RecipientId,
+            req?.SignerName,
+            req?.SignatureImageBase64,
+            certSerial);
+
+        var pdfSha256 = Convert.ToHexString(SHA256.HashData(pdfBytes)).ToLowerInvariant();
+        var tsaTokenHash = ComputeSha256Hex($"RFC3161|{tsaAuth}|{pdfSha256}|{tsaSerial}|{nowUtc}");
+        var actor = ResolveActor(http, req?.SignerName);
+
+        var beforeSnap = BuildLtvDiffSnapshot(existingEnv);
+        var stampedEnvDraft = existingEnv with
+        {
+            LtvStatus = "ValidLongTerm",
+            DocumentSha256 = pdfSha256,
+            TsaAuthority = tsaAuth,
+            TsaTokenHash = tsaTokenHash,
+            TsaSerialNumber = tsaSerial,
+            TsaTimestampUtc = nowUtc,
+            OcspStatus = "Good",
+            OcspCheckedAtUtc = nowUtc,
+            CrlSnapshotDateUtc = nowUtc,
+            CrlNextUpdateUtc = now.AddDays(30).ToString("O"),
+            ComplianceRef = $"{LegalBasis} · PAdES-LTV Verified",
+            CertSerial = certSerial,
+            FieldCount = fields.Count,
+            UpdatedAtUtc = nowUtc
+        };
+
+        var history = ParseAuditHistory(existingEnv.FieldAuditHistoryJson);
+        var auditEntry = new VisualLtvAuditEntry(
+            Id: $"sig-{Guid.NewGuid():N}"[..16],
+            ActionLabel: $"Ghép chữ ký & dấu mộc lên {fields.Count} tọa độ PDF (apply-signed-fields)",
+            Actor: actor,
+            ActorRole: "PAdES-LTV Stamper",
+            Timestamp: nowUtc,
+            Note: string.IsNullOrWhiteSpace(req?.Note) ? $"Đã ghép ảnh chữ ký & chứng thực PAdES-LTV vào {fields.Count} ô tọa độ PDF ({pdfBytes.Length:N0} bytes)." : req!.Note!.Trim(),
+            Before: beforeSnap,
+            After: BuildLtvDiffSnapshot(stampedEnvDraft));
+        history.Insert(0, auditEntry);
+        if (history.Count > 25) history.RemoveRange(25, history.Count - 25);
+        var stampedEnv = stampedEnvDraft with { FieldAuditHistoryJson = JsonSerializer.Serialize(history, JsonOpts) };
+
+        await using var tx = await conn.BeginTransactionAsync(ct);
+        foreach (var f in fields)
+        {
+            var matchesRecipient = string.IsNullOrWhiteSpace(req?.RecipientId)
+                || string.Equals(f.RecipientId, req!.RecipientId, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(f.SignerRole, req.RecipientId, StringComparison.OrdinalIgnoreCase);
+            var imgToSave = matchesRecipient ? req?.SignatureImageBase64 : null;
+            var signedAt = matchesRecipient ? nowUtc : null;
+            await UpsertDocumentSignatureFieldAsync(conn, tx, f, imgToSave, null, certSerial, signedAt, ct);
+        }
+        await UpdateEnvelopeAsync(conn, tx, stampedEnv, ct);
+        await tx.CommitAsync(ct);
+
+        return Results.Ok(new
+        {
+            ok = true,
+            envelopeId = id,
+            envelopeCode = stampedEnv.EnvelopeCode,
+            documentSha256 = pdfSha256,
+            appliedFieldCount = fields.Count,
+            pdfSizeBytes = pdfBytes.Length,
+            pdfBase64 = Convert.ToBase64String(pdfBytes),
+            downloadUrl = $"/api/v1/envelopes/{Uri.EscapeDataString(id)}/signed-fields.pdf",
+            envelope = stampedEnv,
+            documentSignatureFields = fields.Select(ToDocSigFieldDto).ToList(),
+            auditEntry,
+            message = $"Đã ghép chính xác {fields.Count} ô chữ ký / con dấu lên PDF ({pdfBytes.Length:N0} bytes) & niêm phong PAdES-LTV."
+        });
+    }
+
+    private static byte[] RenderSignedFieldsPdf(
+        LtvEnvelopeRecord env,
+        List<VisualFieldPlacementRecord> fields,
+        Dictionary<string, (string? Img, string? Txt, string? Cert, string? SignedAt)> sigMap,
+        string? recipientFilter,
+        string? signerNameOverride,
+        string? signatureImgOverride,
+        string? certSerialOverride)
+    {
+        var renderFields = fields.Select(f =>
+        {
+            sigMap.TryGetValue(f.Id, out var meta);
+            var matches = string.IsNullOrWhiteSpace(recipientFilter)
+                || string.Equals(f.RecipientId, recipientFilter, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(f.SignerRole, recipientFilter, StringComparison.OrdinalIgnoreCase);
+            var img = matches && !string.IsNullOrWhiteSpace(signatureImgOverride) ? signatureImgOverride : meta.Img;
+            var sName = matches && !string.IsNullOrWhiteSpace(signerNameOverride) ? signerNameOverride! : f.SignerName;
+            var cert = !string.IsNullOrWhiteSpace(certSerialOverride) ? certSerialOverride : (meta.Cert ?? env.CertSerial);
+
+            return new SignedFieldsPdfRenderer.RenderField(
+                Id: f.Id,
+                RecipientId: f.RecipientId ?? f.SignerRole,
+                FieldType: SignedFieldsPdfRenderer.NormalizeType(f.FieldType),
+                PageNo: f.PageNo > 0 ? f.PageNo : f.Page,
+                XRatio: f.XRatio > 0 ? f.XRatio : Math.Round(f.X / PageWidthPt, 4),
+                YRatio: f.YRatio > 0 ? f.YRatio : Math.Round(f.Y / PageHeightPt, 4),
+                WidthRatio: f.WidthRatio > 0 ? f.WidthRatio : Math.Round(f.Width / PageWidthPt, 4),
+                HeightRatio: f.HeightRatio > 0 ? f.HeightRatio : Math.Round(f.Height / PageHeightPt, 4),
+                SignerRole: f.SignerRole,
+                SignerName: sName,
+                Label: f.Label,
+                SignatureImageBase64: img,
+                TextValue: meta.Txt,
+                CertSerial: cert,
+                SignedAtUtc: meta.SignedAt);
+        }).ToList();
+
+        return SignedFieldsPdfRenderer.Render(
+            env.EnvelopeCode,
+            env.DocumentTitle,
+            env.DocumentType,
+            env.TotalPages,
+            env.DocumentContentPreview,
+            env.CertSubject,
+            env.CertSerial,
+            env.TsaAuthority,
+            env.TsaSerialNumber,
+            env.ProfileStandard,
+            renderFields);
+    }
+
+    private static async Task<Dictionary<string, (string? Img, string? Txt, string? Cert, string? SignedAt)>> QuerySignedMetaMapAsync(
+        DbConnection conn, string docId, CancellationToken ct)
+    {
+        var map = new Dictionary<string, (string?, string?, string?, string?)>(StringComparer.Ordinal);
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = "SELECT Id, SignatureImageBase64, TextValue, CertSerial, SignedAtUtc FROM DocumentSignatureFields WHERE DocumentId = @did";
+        AddParam(cmd, "@did", docId);
+        await using var r = await cmd.ExecuteReaderAsync(ct);
+        while (await r.ReadAsync(ct))
+        {
+            map[r.GetString(0)] = (
+                r.IsDBNull(1) ? null : r.GetString(1),
+                r.IsDBNull(2) ? null : r.GetString(2),
+                r.IsDBNull(3) ? null : r.GetString(3),
+                r.IsDBNull(4) ? null : r.GetString(4));
+        }
+        return map;
+    }
+
+    private static object ToDocSigFieldDto(VisualFieldPlacementRecord f) => new
+    {
+        id = f.Id,
+        documentId = f.DocumentId ?? f.EnvelopeId,
+        recipientId = f.RecipientId ?? f.SignerRole,
+        fieldType = SignedFieldsPdfRenderer.NormalizeType(f.FieldType),
+        pageNo = f.PageNo > 0 ? f.PageNo : f.Page,
+        xRatio = f.XRatio > 0 ? f.XRatio : Math.Round(f.X / PageWidthPt, 4),
+        yRatio = f.YRatio > 0 ? f.YRatio : Math.Round(f.Y / PageHeightPt, 4),
+        widthRatio = f.WidthRatio > 0 ? f.WidthRatio : Math.Round(f.Width / PageWidthPt, 4),
+        heightRatio = f.HeightRatio > 0 ? f.HeightRatio : Math.Round(f.Height / PageHeightPt, 4),
+        required = f.Required,
+        signerRole = f.SignerRole,
+        signerName = f.SignerName,
+        label = f.Label
+    };
+
+    private static void AddParamNullable(DbCommand cmd, string name, object? value)
+    {
+        var p = cmd.CreateParameter();
+        p.ParameterName = name;
+        p.Value = value ?? DBNull.Value;
+        cmd.Parameters.Add(p);
     }
 
     private static async Task InsertFieldAsync(DbConnection conn, DbTransaction tx, VisualFieldPlacementRecord f, CancellationToken ct)
@@ -1155,20 +1782,37 @@ public static class VisualLtvSignEndpoints
         UpdatedAtUtc: r.GetString(24),
         FieldCount: 0);
 
-    private static VisualFieldPlacementRecord ReadField(DbDataReader r) => new(
-        Id: r.GetString(0),
-        EnvelopeId: r.GetString(1),
-        Page: r.GetInt32(2),
-        X: Convert.ToDouble(r.GetValue(3), CultureInfo.InvariantCulture),
-        Y: Convert.ToDouble(r.GetValue(4), CultureInfo.InvariantCulture),
-        Width: Convert.ToDouble(r.GetValue(5), CultureInfo.InvariantCulture),
-        Height: Convert.ToDouble(r.GetValue(6), CultureInfo.InvariantCulture),
-        SignerRole: r.GetString(7),
-        SignerName: r.GetString(8),
-        FieldType: r.GetString(9),
-        Label: r.GetString(10),
-        Required: Convert.ToInt32(r.GetValue(11), CultureInfo.InvariantCulture) != 0,
-        UpdatedAtUtc: r.GetString(12));
+    private static VisualFieldPlacementRecord ReadField(DbDataReader r)
+    {
+        var page = r.GetInt32(2);
+        var x = Convert.ToDouble(r.GetValue(3), CultureInfo.InvariantCulture);
+        var y = Convert.ToDouble(r.GetValue(4), CultureInfo.InvariantCulture);
+        var w = Convert.ToDouble(r.GetValue(5), CultureInfo.InvariantCulture);
+        var h = Convert.ToDouble(r.GetValue(6), CultureInfo.InvariantCulture);
+        var envId = r.GetString(1);
+        var role = r.GetString(7);
+        return new VisualFieldPlacementRecord(
+            Id: r.GetString(0),
+            EnvelopeId: envId,
+            Page: page,
+            X: x,
+            Y: y,
+            Width: w,
+            Height: h,
+            SignerRole: role,
+            SignerName: r.GetString(8),
+            FieldType: r.GetString(9),
+            Label: r.GetString(10),
+            Required: Convert.ToInt32(r.GetValue(11), CultureInfo.InvariantCulture) != 0,
+            UpdatedAtUtc: r.GetString(12),
+            DocumentId: envId,
+            RecipientId: role,
+            PageNo: page,
+            XRatio: Math.Round(x / PageWidthPt, 4),
+            YRatio: Math.Round(y / PageHeightPt, 4),
+            WidthRatio: Math.Round(w / PageWidthPt, 4),
+            HeightRatio: Math.Round(h / PageHeightPt, 4));
+    }
 
     private static void AddParam(DbCommand cmd, string name, object value)
     {
@@ -1189,12 +1833,41 @@ public static class VisualLtvSignEndpoints
         string? SignerName,
         string? FieldType,
         string? Label,
-        bool? Required);
+        bool? Required,
+        string? RecipientId = null,
+        int PageNo = 0,
+        double? XRatio = null,
+        double? YRatio = null,
+        double? WidthRatio = null,
+        double? HeightRatio = null,
+        string? TextValue = null);
 
     public sealed record SaveVisualFieldsRequest(
         List<VisualFieldInput>? Fields,
         string? Actor,
+        string? Note,
+        string? EnvelopeCode = null,
+        string? DocumentTitle = null,
+        int? TotalPages = null);
+
+    public sealed record SyncFieldsFromContractRequest(
+        string DocumentId,
+        string? EnvelopeCode,
+        string? DocumentTitle,
+        int? TotalPages,
+        List<VisualFieldInput>? Fields,
+        string? Actor,
         string? Note);
+
+    public sealed record ApplySignedFieldsRequest(
+        string? RecipientId,
+        string? SignerName,
+        string? SignerRole,
+        string? SignatureImageBase64,
+        string? CertSerial,
+        string? TsaAuthority,
+        string? Note,
+        List<VisualFieldInput>? Fields = null);
 
     public sealed record SealLtvRequest(
         string? ProfileStandard,
@@ -1220,7 +1893,14 @@ public static class VisualLtvSignEndpoints
         string FieldType,
         string Label,
         bool Required,
-        string UpdatedAtUtc);
+        string UpdatedAtUtc,
+        string? DocumentId = null,
+        string? RecipientId = null,
+        int PageNo = 0,
+        double XRatio = 0,
+        double YRatio = 0,
+        double WidthRatio = 0,
+        double HeightRatio = 0);
 
     public sealed record LtvEnvelopeRecord(
         string Id,

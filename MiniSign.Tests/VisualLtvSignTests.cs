@@ -152,6 +152,56 @@ public sealed class VisualLtvSignTests
 
             var badBatch = await client.PostAsJsonAsync("/api/v1/visual-ltv/envelopes/batch-verify-ltv", new { ids = Array.Empty<string>() });
             Assert.Equal(HttpStatusCode.BadRequest, badBatch.StatusCode);
+
+            // 7. Normalized DocumentSignatureField (XRatio/YRatio/WidthRatio/HeightRatio) + sync-fields + apply-signed-fields PDF
+            var syncResp = await client.PostAsJsonAsync("/api/v1/envelopes/sync-fields", new
+            {
+                documentId = "mc-ctr-901",
+                envelopeCode = "HDLD-2026-901",
+                documentTitle = "Hợp đồng Lao động Đồng bộ MiniContract",
+                totalPages = 2,
+                actor = "MiniContract Sync",
+                fields = new object[]
+                {
+                    new { id = "dsf-1", recipientId = "PARTY_A", fieldType = "Signature", pageNo = 2, xRatio = 0.12, yRatio = 0.72, widthRatio = 0.30, heightRatio = 0.08, signerRole = "PARTY_A", signerName = "Trịnh Minh Quân", label = "Chữ ký Bên A", required = true },
+                    new { id = "dsf-2", recipientId = "PARTY_A", fieldType = "Stamp", pageNo = 2, xRatio = 0.34, yRatio = 0.70, widthRatio = 0.18, heightRatio = 0.11, signerRole = "Văn thư đóng dấu", signerName = "VinaCore JSC", label = "Con dấu", required = true },
+                    new { id = "dsf-3", recipientId = "PARTY_B", fieldType = "Date", pageNo = 2, xRatio = 0.60, yRatio = 0.82, widthRatio = 0.22, heightRatio = 0.045, signerRole = "PARTY_B", signerName = "Nguyễn Văn An", label = "Ngày ký", required = true },
+                    new { id = "dsf-4", recipientId = "PARTY_B", fieldType = "Text", pageNo = 1, xRatio = 0.10, yRatio = 0.45, widthRatio = 0.35, heightRatio = 0.04, signerRole = "PARTY_B", signerName = "Nguyễn Văn An", label = "Số CCCD", textValue = "001093001122", required = false }
+                }
+            });
+            Assert.Equal(HttpStatusCode.OK, syncResp.StatusCode);
+            var syncJson = await syncResp.Content.ReadFromJsonAsync<JsonElement>();
+            Assert.True(syncJson.GetProperty("ok").GetBoolean());
+            Assert.Equal(4, syncJson.GetProperty("documentSignatureFields").GetArrayLength());
+
+            var getSharedResp = await client.GetAsync("/api/v1/envelopes/mc-ctr-901/fields");
+            Assert.Equal(HttpStatusCode.OK, getSharedResp.StatusCode);
+            var getSharedJson = await getSharedResp.Content.ReadFromJsonAsync<JsonElement>();
+            var firstField = getSharedJson.GetProperty("documentSignatureFields").EnumerateArray().First(x => x.GetProperty("id").GetString() == "dsf-1");
+            Assert.Equal("Signature", firstField.GetProperty("fieldType").GetString());
+            Assert.Equal(2, firstField.GetProperty("pageNo").GetInt32());
+            Assert.True(firstField.GetProperty("xRatio").GetDouble() > 0.1);
+
+            var applyResp = await client.PostAsJsonAsync("/api/v1/envelopes/mc-ctr-901/apply-signed-fields", new
+            {
+                recipientId = "PARTY_A",
+                signerName = "Trịnh Minh Quân",
+                certSerial = "54c0ffee1234abcd5678",
+                note = "Ghép chữ ký số lên PDF"
+            });
+            Assert.Equal(HttpStatusCode.OK, applyResp.StatusCode);
+            var applyJson = await applyResp.Content.ReadFromJsonAsync<JsonElement>();
+            Assert.True(applyJson.GetProperty("ok").GetBoolean());
+            Assert.Equal(4, applyJson.GetProperty("appliedFieldCount").GetInt32());
+            Assert.True(applyJson.GetProperty("pdfSizeBytes").GetInt32() > 500);
+            var pdfBytes = Convert.FromBase64String(applyJson.GetProperty("pdfBase64").GetString()!);
+            Assert.Equal("%PDF-", System.Text.Encoding.ASCII.GetString(pdfBytes, 0, 5));
+
+            var pdfStreamResp = await client.GetAsync("/api/v1/envelopes/mc-ctr-901/signed-fields.pdf");
+            Assert.Equal(HttpStatusCode.OK, pdfStreamResp.StatusCode);
+            Assert.Equal("application/pdf", pdfStreamResp.Content.Headers.ContentType?.MediaType);
+            var streamBytes = await pdfStreamResp.Content.ReadAsByteArrayAsync();
+            Assert.Equal("%PDF-", System.Text.Encoding.ASCII.GetString(streamBytes, 0, 5));
         }
         finally
         {
