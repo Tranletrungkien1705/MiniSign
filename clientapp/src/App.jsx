@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Routes, Route, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { api } from './api'
 import { Flash, Icon, Modal } from './components/Ui'
@@ -9,6 +9,8 @@ import { Verify, Sign, Logs } from './pages/VerifySignLogs'
 import { ReportsBi, OrgsMaster } from './pages/ReportsOrgs'
 import { SignGateConsolePage } from './pages/SignGateConsolePage'
 import { UsbTokenStudioPage } from './pages/UsbTokenStudioPage'
+import { WebhookDlqPage } from './pages/WebhookDlqPage'
+const VisualLtvSignPage = lazy(() => import('./pages/VisualLtvSignPage'))
 import './vinacore-ui/styles/vinacore-responsive.css'
 import {
   VinaNotifBell,
@@ -43,8 +45,9 @@ const MODULES = [
   },
   {
     key: 'signing', label: 'Luồng Ký & TSA', icon: 'pen', path: '/envelopes',
-    match: (p, s = '') => (p.startsWith('/envelopes') && !s.includes('tab=governance')) || p.startsWith('/sign') || p.startsWith('/signgate'),
+    match: (p, s = '') => (p.startsWith('/envelopes') && !s.includes('tab=governance')) || p.startsWith('/sign') || p.startsWith('/signgate') || p.startsWith('/visual-ltv'),
     subs: [
+      { to: '/visual-ltv', label: 'Kéo thả Chữ ký & LTV', icon: 'pen', group: 'Trình ký & Ký số' },
       { to: '/envelopes?tab=routing', label: 'Thứ tự người ký', icon: 'doc', group: 'Trình ký & Ký số' },
       { to: '/sign', label: 'Ký nhanh & ký công khai', icon: 'pen', group: 'Trình ký & Ký số' },
       { to: '/signgate?tab=tsa', label: 'Ký XML/PDF & dấu thời gian', icon: 'org', group: 'Trình ký & Ký số' },
@@ -53,11 +56,12 @@ const MODULES = [
   },
   {
     key: 'control', label: 'Ủy quyền & Xác thực', icon: 'shield', path: '/envelopes?tab=governance',
-    match: (p, s = '') => (p.startsWith('/envelopes') && s.includes('tab=governance')) || p.toLowerCase().startsWith('/verify') || p.startsWith('/logs'),
+    match: (p, s = '') => (p.startsWith('/envelopes') && s.includes('tab=governance')) || p.toLowerCase().startsWith('/verify') || p.startsWith('/logs') || p.startsWith('/webhook-dlq'),
     subs: [
       { to: '/envelopes?tab=governance', label: 'Ủy quyền, Trả sửa & Thu hồi', icon: 'shield', group: 'Kiểm soát & Xác thực' },
       { to: '/verify', label: 'Xác thực tài liệu & chữ ký', icon: 'shield', group: 'Kiểm soát & Xác thực' },
-      { to: '/logs', label: 'Nhật ký Ký số Toàn hệ thống', icon: 'list', group: 'Kiểm soát & Xác thực' }
+      { to: '/logs', label: 'Nhật ký Ký số Toàn hệ thống', icon: 'list', group: 'Kiểm soát & Xác thực' },
+      { to: '/webhook-dlq', label: 'Sổ Webhook & DLQ', icon: 'shield', group: 'Kiểm soát & Xác thực' }
     ]
   }
 ]
@@ -240,12 +244,14 @@ function Layout({ orgState, reloadOrgs }) {
     const all = [
       { label: 'Bảng điều khiển tổng quan', cat: 'Điều hành', to: '/' },
       { label: 'Báo cáo Signing Turnaround SLA BI', cat: 'Điều hành', to: '/reports' },
+      { label: 'Kéo thả Chữ ký & LTV (PAdES-LTV / XAdES-T)', cat: 'Luồng ký số', to: '/visual-ltv' },
       { label: 'Hồ sơ trình ký đa bước & Ký hàng loạt', cat: 'Luồng ký số', to: '/envelopes' },
       { label: 'Ký tài liệu nhanh', cat: 'Luồng ký số', to: '/sign' },
       { label: 'SignGate Gateway Console (HSM Vault / TSA / OCSP)', cat: 'Cổng SignGate', to: '/signgate' },
       { label: 'Ký số USB Token / HSM Bridge PKCS#11', cat: 'Cổng SignGate', to: '/usb-token' },
       { label: 'Xác thực tài liệu & chữ ký', cat: 'Kiểm chứng', to: '/verify' },
       { label: 'Nhật ký ký số toàn hệ thống', cat: 'Kiểm chứng', to: '/logs' },
+      { label: 'Sổ Webhook & DLQ (HMAC-SHA256)', cat: 'Kiểm chứng', to: '/webhook-dlq' },
       { label: 'Kho Chứng thư số & Giám sát hết hạn', cat: 'Master Data', to: '/certs' },
       { label: 'Danh bạ Người ký & Đối tác', cat: 'Master Data', to: '/contacts' },
       { label: 'Quản trị Tổ chức & Đơn vị', cat: 'Master Data', to: '/masters/orgs' }
@@ -558,11 +564,13 @@ export default function App() {
           <Route path="contacts" element={<Contacts />} />
           <Route path="masters/contacts" element={<Contacts />} />
           <Route path="sign" element={<Sign />} />
+          <Route path="visual-ltv" element={<Suspense fallback={<div className="card" style={{ padding: 20 }}>Đang tải trình kéo thả Chữ ký &amp; LTV...</div>}><VisualLtvSignPage /></Suspense>} />
           <Route path="signgate" element={<SignGateConsolePage />} />
           <Route path="usb-token" element={<UsbTokenStudioPage />} />
           <Route path="verify" element={<Verify />} />
           <Route path="Verify" element={<Verify />} />
           <Route path="logs" element={<Logs />} />
+          <Route path="webhook-dlq" element={<WebhookDlqPage />} />
           <Route path="reports" element={<ReportsBi />} />
           <Route path="masters/orgs" element={<OrgsMaster onOrgChanged={loadOrgs} />} />
           <Route path="*" element={<Dashboard />} />

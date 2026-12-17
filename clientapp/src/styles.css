@@ -133,7 +133,6 @@ tbody tr.clickable:hover .row-arrow { color: var(--brand); transform: translateX
 .badge.danger  { background: var(--err-bg); color: var(--err); border-color: var(--err-border); }
 .badge.info    { background: var(--info-bg); color: var(--info); border-color: var(--info-border); }
 .badge.primary { background: var(--brand-soft); color: var(--brand); border-color: var(--brand-border); }
-.badge.dark    { background: #e2e8f0; color: #334155; }
 .badge.secondary, .pill { background: #f1f5f9; color: #475569; border-color: #e2e8f0; }
 
 .flash { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 14px; border-radius: 9px; margin-bottom: 14px; font-size: 13px; font-weight: 500; border: 1px solid transparent; }

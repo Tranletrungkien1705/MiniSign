@@ -11,6 +11,7 @@ using VinaCore.Core.Consent;
 using VinaCore.Core.Copilot;
 using VinaCore.Core.Data;
 using VinaCore.Core.Media;
+using VinaCore.Core.Mesh;
 using VinaCore.Core.Pdf;
 using VinaCore.Core.SavedViews;
 using VinaCore.Core.Security;
@@ -110,6 +111,17 @@ public static class VinaCoreServiceExtensions
         services.AddSingleton(sp => new VinaConsentStore(options.ConnectionString, options.SystemCode));
         services.AddSingleton(sp => new VinaSavedViewStore(options.ConnectionString, options.SystemCode));
         services.TryAddSingleton(_ => new VinaMediaVaultStore(options.MediaStorageDir, options.SystemCode));
+        services.TryAddSingleton(_ => new VinaEventMeshStore(options.SystemCode));
+
+        // Cookieless, redirect-disabled HttpClient for Cross-App Live HMAC Event Mesh & MiniGeo lookup
+        services.AddHttpClient(VinaEventMeshHeaders.HttpClientName, client =>
+        {
+            client.Timeout = TimeSpan.FromSeconds(10);
+        }).ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler
+        {
+            UseCookies = false,
+            AllowAutoRedirect = false
+        });
 
         services.AddHttpClient<VinaGeminiOpenAiClient>(client =>
         {
@@ -187,7 +199,8 @@ public static class VinaCoreServiceExtensions
         string consentPrefix = "/api/v1/consent",
         string copilotPrefix = "/api/v1/copilot",
         string savedViewsPrefix = "/api/v1/saved-views",
-        string mediaPrefix = "/api/v1/vina-media")
+        string mediaPrefix = "/api/v1/vina-media",
+        string meshPrefix = "/api/v1/mesh")
     {
         var options = app.ServiceProvider.GetService<VinaCoreOptions>();
         if (app is IApplicationBuilder appBuilder)
@@ -196,6 +209,7 @@ public static class VinaCoreServiceExtensions
         }
 
         app.MapVinaConsentEndpoints(consentPrefix);
+        app.MapVinaEventMesh(meshPrefix);
         app.MapVinaCopilotEndpoints(copilotPrefix, options?.ResolveActor);
         app.MapVinaSavedViews(savedViewsPrefix);
         app.MapVinaMediaVault(mediaPrefix);

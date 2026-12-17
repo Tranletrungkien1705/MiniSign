@@ -6,6 +6,7 @@ using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
 using MiniSign.Data;
+using MiniSign.Endpoints;
 using MiniSign.Models;
 using MiniSign.Services;
 using Serilog;
@@ -260,6 +261,8 @@ app.MapPost("/api/v1/auth/workspace-session", (
 });
 
 app.MapControllers();
+app.MapWebhookDlqEndpoints();
+app.MapVisualLtvSignEndpoints();
 app.UseVinaCorePlatform();
 app.MapFallbackToFile("index.html").AllowAnonymous();
 app.Run();

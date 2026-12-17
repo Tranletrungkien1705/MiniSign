@@ -20,9 +20,14 @@
 
   <ItemGroup>
     <PackageReference Include="ClosedXML" Version="0.104.2" />
-    <PackageReference Include="Microsoft.Data.Sqlite" Version="8.0.11" />
+    <PackageReference Include="Microsoft.Data.Sqlite" Version="8.0.34" />
     <PackageReference Include="Npgsql" Version="8.0.5" />
     <PackageReference Include="PdfSharpCore" Version="1.3.65" />
+    <!--
+      Override vulnerable transitive SixLabors.ImageSharp 1.0.4 pulled by PdfSharpCore 1.3.x to 2.1.13 (latest Apache-2.0).
+      ImageSharp 3.x+ breaks PdfSharpCore 1.3.65 XImage.FromStream ABI (MissingMethodException) and 3.2+ fails Release builds without a commercial SixLaborsLicenseKey.
+    -->
+    <PackageReference Include="SixLabors.ImageSharp" Version="2.1.13" />
   </ItemGroup>
 
 </Project>

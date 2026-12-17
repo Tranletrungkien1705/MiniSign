@@ -6,6 +6,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 using VinaCore.Core.Media;
+using VinaCore.Core.Mesh;
 using VinaCore.Core.SavedViews;
 
 namespace VinaCore.Core.Copilot;
@@ -17,9 +18,10 @@ public static class VinaCopilotEndpoints
         string prefix = "/api/v1/copilot",
         Func<HttpContext, CopilotActorContext>? resolveActor = null)
     {
-        // Auto-wire idempotent universal Media Vault (PNG/PDF/MP4) & Saved Views for apps that map Copilot directly
+        // Auto-wire idempotent universal Media Vault (PNG/PDF/MP4), Saved Views & Cross-App Event Mesh for apps that map Copilot directly
         endpoints.MapVinaMediaVault();
         endpoints.MapVinaSavedViews();
+        endpoints.MapVinaEventMesh();
 
         var group = endpoints.MapGroup(prefix).WithTags("VinaCore Actionable Copilot");
 

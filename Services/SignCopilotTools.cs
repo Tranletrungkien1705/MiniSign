@@ -97,9 +97,10 @@ public static partial class SignCopilotPlatformExtensions
                         IpAddress: http.Connection.RemoteIpAddress?.ToString());
                 }
             }
-            catch
+            catch (Exception ex)
             {
                 // Ignore tampered cookie
+                Console.Error.WriteLine($"[MiniSign] Session cookie parse skipped ({ex.GetType().Name})");
             }
         }
 

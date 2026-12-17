@@ -79,10 +79,10 @@ public class SignService(AppDbContext db) : ISignService
         return new PagedResult<T>(items, total, p, ps, totalPages);
     }
 
-    public Task<List<Certificate>> CertsAsync() => db.Certificates.OrderByDescending(c => c.Id).ToListAsync();
-    public Task<Certificate?> GetCertAsync(int id) => db.Certificates.FirstOrDefaultAsync(c => c.Id == id);
+    public Task<List<Certificate>> CertsAsync() => db.Certificates.AsNoTracking().OrderByDescending(c => c.Id).ToListAsync();
+    public Task<Certificate?> GetCertAsync(int id) => db.Certificates.AsNoTracking().FirstOrDefaultAsync(c => c.Id == id);
     public Task<Certificate?> GetBySerialAsync(string serial) =>
-        db.Certificates.IgnoreQueryFilters().FirstOrDefaultAsync(c => c.Serial == serial);
+        db.Certificates.IgnoreQueryFilters().AsNoTracking().FirstOrDefaultAsync(c => c.Serial == serial);
 
     public Task<(bool ok, string msg, int id)> CreateCertAsync(string subject, int years)
         => CreateCertAsync(subject, years, "Internal PKI", null, 2048, null);
@@ -168,7 +168,7 @@ public class SignService(AppDbContext db) : ISignService
 
     public async Task<object> CertMonitorAsync()
     {
-        var certs = await db.Certificates.OrderBy(c => c.NotAfter).ToListAsync();
+        var certs = await db.Certificates.AsNoTracking().OrderBy(c => c.NotAfter).ToListAsync();
         var today = DateTime.UtcNow.Date;
         var revoked = certs.Where(c => c.Status == CertStatus.Revoked).ToList();
         var expired = certs.Where(c => c.Status != CertStatus.Revoked && (c.Status == CertStatus.Expired || c.NotAfter.Date < today)).ToList();
@@ -205,7 +205,7 @@ public class SignService(AppDbContext db) : ISignService
 
     private async Task<SignResult> SignInternalAsync(int certId, string docName, string content, int? envelopeId, string? envelopeCode, string? signerName, string actionType, string authMethod)
     {
-        var c = await db.Certificates.FirstOrDefaultAsync(x => x.Id == certId);
+        var c = await db.Certificates.AsNoTracking().FirstOrDefaultAsync(x => x.Id == certId);
         if (c == null) return new(false, "Không tìm thấy chứng thư.", null, null, null, null);
         if (!c.IsUsable) return new(false, "Chứng thư không hợp lệ (đã thu hồi/hết hạn).", null, null, null, null);
         if (string.IsNullOrEmpty(content)) return new(false, "Nội dung rỗng.", null, null, null, null);
@@ -309,13 +309,13 @@ public class SignService(AppDbContext db) : ISignService
         SignEnvelope? env = null;
         if (!string.IsNullOrEmpty(envCodeInput))
         {
-            env = await db.SignEnvelopes.IgnoreQueryFilters()
+            env = await db.SignEnvelopes.IgnoreQueryFilters().AsNoTracking()
                 .Include(e => e.Signers.OrderBy(s => s.StepOrder)).ThenInclude(s => s.Certificate)
                 .FirstOrDefaultAsync(e => e.Code.ToLower() == envCodeInput.ToLower());
         }
         if (env == null && !string.IsNullOrEmpty(hashInput))
         {
-            env = await db.SignEnvelopes.IgnoreQueryFilters()
+            env = await db.SignEnvelopes.IgnoreQueryFilters().AsNoTracking()
                 .Include(e => e.Signers.OrderBy(s => s.StepOrder)).ThenInclude(s => s.Certificate)
                 .OrderByDescending(e => e.Id)
                 .FirstOrDefaultAsync(e => e.ContentHash.ToLower() == hashInput);
@@ -324,13 +324,13 @@ public class SignService(AppDbContext db) : ISignService
         var logs = new List<SignLog>();
         if (!string.IsNullOrEmpty(hashInput))
         {
-            logs = await db.SignLogs.IgnoreQueryFilters().Include(l => l.Certificate)
+            logs = await db.SignLogs.IgnoreQueryFilters().AsNoTracking().Include(l => l.Certificate)
                 .Where(l => l.Hash.ToLower() == hashInput)
                 .OrderByDescending(l => l.Id).Take(20).ToListAsync();
         }
         else if (env != null)
         {
-            logs = await db.SignLogs.IgnoreQueryFilters().Include(l => l.Certificate)
+            logs = await db.SignLogs.IgnoreQueryFilters().AsNoTracking().Include(l => l.Certificate)
                 .Where(l => l.EnvelopeId == env.Id || l.Hash == env.ContentHash)
                 .OrderByDescending(l => l.Id).Take(20).ToListAsync();
         }
@@ -341,7 +341,7 @@ public class SignService(AppDbContext db) : ISignService
             matchedCert = await GetBySerialAsync(serialInput);
             if (matchedCert != null && logs.Count == 0)
             {
-                logs = await db.SignLogs.IgnoreQueryFilters().Include(l => l.Certificate)
+                logs = await db.SignLogs.IgnoreQueryFilters().AsNoTracking().Include(l => l.Certificate)
                     .Where(l => l.CertificateId == matchedCert.Id)
                     .OrderByDescending(l => l.Id).Take(10).ToListAsync();
             }
@@ -520,7 +520,11 @@ public class SignService(AppDbContext db) : ISignService
             });
             await db.SaveChangesAsync();
         }
-        catch { /* non-blocking audit log */ }
+        catch (Exception ex)
+        {
+            /* non-blocking audit log */
+            Console.Error.WriteLine($"[MiniSign] Verify audit log write skipped ({ex.GetType().Name})");
+        }
     }
 
     private static object MapCertPublic(Certificate c) => new
@@ -538,6 +542,7 @@ public class SignService(AppDbContext db) : ISignService
     {
         await ExpireOverdueEnvelopesAsync();
         return await db.SignEnvelopes
+            .AsNoTracking()
             .Include(e => e.Signers.OrderBy(s => s.StepOrder)).ThenInclude(s => s.Certificate)
             .OrderByDescending(e => e.Id).ToListAsync();
     }
@@ -592,7 +597,7 @@ public class SignService(AppDbContext db) : ISignService
         foreach (var s in signers)
         {
             if (string.IsNullOrWhiteSpace(s.SignerName)) return (false, "Thiếu tên người ký.", 0);
-            var cert = await db.Certificates.FirstOrDefaultAsync(c => c.Id == s.CertificateId);
+            var cert = await db.Certificates.AsNoTracking().FirstOrDefaultAsync(c => c.Id == s.CertificateId);
             if (cert == null || !cert.IsUsable) return (false, $"Chứng thư của {s.SignerName} không hợp lệ.", 0);
         }
 
@@ -664,7 +669,7 @@ public class SignService(AppDbContext db) : ISignService
             foreach (var s in signers)
             {
                 if (string.IsNullOrWhiteSpace(s.SignerName)) return (false, "Thiếu tên người ký.");
-                var cert = await db.Certificates.FirstOrDefaultAsync(c => c.Id == s.CertificateId);
+                var cert = await db.Certificates.AsNoTracking().FirstOrDefaultAsync(c => c.Id == s.CertificateId);
                 if (cert == null || !cert.IsUsable) return (false, $"Chứng thư của {s.SignerName} không hợp lệ.");
             }
             db.EnvelopeSigners.RemoveRange(env.Signers);
@@ -922,7 +927,7 @@ public class SignService(AppDbContext db) : ISignService
         Certificate? chosenCert = null;
         if (certificateId > 0)
         {
-            chosenCert = await db.Certificates.FirstOrDefaultAsync(c => c.Id == certificateId);
+            chosenCert = await db.Certificates.AsNoTracking().FirstOrDefaultAsync(c => c.Id == certificateId);
             if (chosenCert == null)
                 return new BulkSignResult(false, "Không tìm thấy chứng thư số được chọn.", 0, envelopeIds.Count, new());
             if (!chosenCert.IsUsable)
@@ -967,14 +972,14 @@ public class SignService(AppDbContext db) : ISignService
 
     public Task<List<SignLog>> SignLogsAsync(int? certId)
     {
-        var q = db.SignLogs.Include(l => l.Certificate).AsQueryable();
+        var q = db.SignLogs.AsNoTracking().Include(l => l.Certificate).AsQueryable();
         if (certId.HasValue) q = q.Where(l => l.CertificateId == certId.Value);
         return q.OrderByDescending(l => l.Id).Take(300).ToListAsync();
     }
 
     // ── Signer Contacts Master CRUD ─────────────────────────────────────────
     public Task<List<SignerContact>> ContactsAsync() =>
-        db.SignerContacts.OrderBy(c => c.ContactCode).ThenBy(c => c.FullName).ToListAsync();
+        db.SignerContacts.AsNoTracking().OrderBy(c => c.ContactCode).ThenBy(c => c.FullName).ToListAsync();
 
     public async Task<(bool ok, string msg, int id)> CreateContactAsync(SignerContact contact)
     {
@@ -1031,7 +1036,7 @@ public class SignService(AppDbContext db) : ISignService
     }
 
     // ── Orgs & Multi-Tenant CRUD ────────────────────────────────────────────
-    public Task<List<Org>> OrgsAsync() => db.Orgs.IgnoreQueryFilters().OrderBy(o => o.CreatedAt).ToListAsync();
+    public Task<List<Org>> OrgsAsync() => db.Orgs.IgnoreQueryFilters().AsNoTracking().OrderBy(o => o.CreatedAt).ToListAsync();
 
     public async Task<(bool ok, string msg, Org? org)> CreateOrgAsync(Org o)
     {
@@ -1097,16 +1102,16 @@ public class SignService(AppDbContext db) : ISignService
         await db.Certificates.CountAsync(),
         await db.Certificates.CountAsync(c => c.Status == CertStatus.Active),
         await db.SignLogs.CountAsync(),
-        await db.Certificates.OrderByDescending(c => c.Id).Take(5).ToListAsync(),
-        await db.SignLogs.Include(l => l.Certificate).OrderByDescending(l => l.Id).Take(6).ToListAsync());
+        await db.Certificates.AsNoTracking().OrderByDescending(c => c.Id).Take(5).ToListAsync(),
+        await db.SignLogs.AsNoTracking().Include(l => l.Certificate).OrderByDescending(l => l.Id).Take(6).ToListAsync());
 
     public async Task<object> SigningSlaBiAsync()
     {
         await ExpireOverdueEnvelopesAsync();
-        var envs = await db.SignEnvelopes.Include(e => e.Signers).ThenInclude(s => s.Certificate).ToListAsync();
-        var certs = await db.Certificates.ToListAsync();
-        var logs = await db.SignLogs.ToListAsync();
-        var verifyLogs = await db.VerifyAuditLogs.OrderByDescending(v => v.VerifiedAt).Take(10).ToListAsync();
+        var envs = await db.SignEnvelopes.AsNoTracking().Include(e => e.Signers).ThenInclude(s => s.Certificate).ToListAsync();
+        var certs = await db.Certificates.AsNoTracking().ToListAsync();
+        var logs = await db.SignLogs.AsNoTracking().ToListAsync();
+        var verifyLogs = await db.VerifyAuditLogs.AsNoTracking().OrderByDescending(v => v.VerifiedAt).Take(10).ToListAsync();
 
         var issued = envs.Where(e => e.Status != EnvelopeStatus.Draft).ToList();
         var completed = envs.Where(e => e.Status == EnvelopeStatus.Completed).ToList();
