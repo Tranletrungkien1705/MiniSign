@@ -6,6 +6,144 @@ import { SignaturePad } from '../components/SignaturePad'
 import { SignLogDrawer } from './DashboardEnvelopes'
 import { VinaImageLightbox, useVinaPageExport } from '../vinacore-ui/index.js'
 
+const SIGN_MEDIA_SPLIT_RE = /(?:\r?\n|;\s*(?=https?:|data:|\/)|,\s*(?=https?:|data:|\/))/i
+
+function splitSignMediaUrls(raw) {
+  if (!raw) return []
+  if (Array.isArray(raw)) return raw.map(x => String(x || '').trim()).filter(Boolean)
+  const s = String(raw).trim()
+  if (!s) return []
+  return s.split(SIGN_MEDIA_SPLIT_RE).map(x => x.trim()).filter(Boolean)
+}
+
+function escapeSignSvg(str = '') {
+  return String(str).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
+}
+
+function buildSignSealSvgDataUrl(subject = 'MiniSign PKI', serial = '') {
+  const s = escapeSignSvg(String(subject || 'MiniSign PKI').slice(0, 26))
+  const sr = escapeSignSvg(String(serial || 'RSA-2048').slice(0, 20))
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="320" height="140" viewBox="0 0 320 140">
+  <rect width="320" height="140" rx="12" fill="#ecfdf5" stroke="#059669" stroke-width="2"/>
+  <rect x="12" y="12" width="296" height="116" rx="8" fill="#ffffff" stroke="#a7f3d0" stroke-dasharray="4 3"/>
+  <text x="24" y="42" fill="#059669" font-family="Segoe UI, Arial, sans-serif" font-size="12" font-weight="700">✓ CHỮ KÝ SỐ HỢP LỆ · MINISIGN</text>
+  <text x="24" y="72" fill="#0f172a" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="700">${s}</text>
+  <text x="24" y="98" fill="#475569" font-family="Consolas, monospace" font-size="11.5">Serial: ${sr}</text>
+</svg>`
+  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`
+}
+
+async function uploadSignMediaFile(file, title = 'minisign') {
+  if (!file) throw new Error('Chưa chọn tệp.')
+  const fd = new FormData()
+  fd.append('file', file)
+  fd.append('title', title || file.name)
+  try {
+    const res = await fetch('/api/v1/vina-media/upload', { method: 'POST', credentials: 'include', body: fd })
+    if (res.ok) {
+      const json = await res.json().catch(() => ({}))
+      if (json?.url) {
+        const mediaType = json.mediaType || (file.type.startsWith('video/') ? 'video' : file.type.includes('pdf') ? 'pdf' : 'image')
+        return { url: json.url, mediaType }
+      }
+    }
+  } catch {}
+  const dataUrl = await new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onerror = () => reject(new Error('Không đọc được tệp.'))
+    reader.onload = () => resolve(String(reader.result || ''))
+    reader.readAsDataURL(file)
+  })
+  const mediaType = file.type.startsWith('video/') ? 'video' : (file.type.includes('pdf') || /\.pdf$/i.test(file.name)) ? 'pdf' : 'image'
+  return { url: dataUrl, mediaType }
+}
+
+function SignInlineMediaBox({ title, subject, serial, storageKey }) {
+  const [bundle, setBundle] = useState(() => {
+    try {
+      const raw = window.localStorage.getItem(storageKey)
+      if (raw) return JSON.parse(raw)
+    } catch {}
+    return { images: '', videos: '', pdfs: '' }
+  })
+  const [busy, setBusy] = useState(false)
+  const [uploadErr, setUploadErr] = useState('')
+
+  const updateBundle = (next) => {
+    setBundle(next)
+    try { window.localStorage.setItem(storageKey, JSON.stringify(next)) } catch {}
+  }
+
+  const onFile = async (file) => {
+    if (!file) return
+    setBusy(true); setUploadErr('')
+    try {
+      const up = await uploadSignMediaFile(file, title || 'minisign-evidence')
+      const next = { ...bundle }
+      if (up.mediaType === 'video') next.videos = [...splitSignMediaUrls(bundle.videos), up.url].join('\n')
+      else if (up.mediaType === 'pdf') next.pdfs = [...splitSignMediaUrls(bundle.pdfs), up.url].join('\n')
+      else next.images = [...splitSignMediaUrls(bundle.images), up.url].join('\n')
+      updateBundle(next)
+    } catch (ex) {
+      setUploadErr(ex?.message || 'Tải tệp thất bại.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const imgs = splitSignMediaUrls(bundle.images)
+  const vids = splitSignMediaUrls(bundle.videos)
+  const pdfs = splitSignMediaUrls(bundle.pdfs)
+  const fallbackThumb = buildSignSealSvgDataUrl(subject || title, serial)
+
+  return (
+    <div style={{ marginTop: 14, padding: 12, border: '1px solid var(--border)', borderRadius: 10, background: 'var(--surface-subtle, #f8fafc)' }}>
+      <div className="row" style={{ justifyContent: 'space-between', marginBottom: 8, flexWrap: 'wrap', gap: 8 }}>
+        <strong style={{ fontSize: 13 }}>{title || 'Tài liệu PDF / Ảnh con dấu / Video eKYC xác thực'}</strong>
+        <label className="btn ghost xs" style={{ cursor: 'pointer', margin: 0 }}>
+          {busy ? 'Đang tải...' : '+ Tải Ảnh / Video / PDF'}
+          <input
+            type="file"
+            accept="image/*,video/mp4,video/webm,application/pdf"
+            style={{ display: 'none' }}
+            disabled={busy}
+            onChange={e => { const f = e.target.files?.[0]; e.target.value = ''; if (f) onFile(f) }}
+          />
+        </label>
+      </div>
+      {uploadErr && <div className="muted" style={{ color: 'var(--err)', fontSize: 12, marginBottom: 6 }}>{uploadErr}</div>}
+      <div className="form-grid" style={{ marginBottom: 10 }}>
+        <Field label="URL Ảnh con dấu / CCCD">
+          <textarea rows={2} value={bundle.images} onChange={e => updateBundle({ ...bundle, images: e.target.value })} placeholder="https://... hoặc data:image/..." />
+        </Field>
+        <Field label="URL Video ký số / eKYC">
+          <textarea rows={2} value={bundle.videos} onChange={e => updateBundle({ ...bundle, videos: e.target.value })} placeholder="https://...mp4 hoặc /api/v1/vina-media/file/..." />
+        </Field>
+        <Field label="URL Tài liệu PDF đã ký">
+          <textarea rows={2} value={bundle.pdfs} onChange={e => updateBundle({ ...bundle, pdfs: e.target.value })} placeholder="https://...pdf" />
+        </Field>
+      </div>
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'flex-start' }}>
+        <img
+          src={imgs[0] || fallbackThumb}
+          alt={subject || 'Con dấu chứng thư'}
+          style={{ width: 120, height: 64, objectFit: 'cover', borderRadius: 8, border: '1px solid var(--border)', background: '#fff' }}
+          onError={(e) => { e.currentTarget.onerror = null; e.currentTarget.src = fallbackThumb }}
+        />
+        {imgs.slice(1, 5).map((u, idx) => (
+          <img key={idx} src={u} alt={`Ảnh #${idx + 2}`} style={{ width: 96, height: 64, objectFit: 'cover', borderRadius: 8, border: '1px solid var(--border)', background: '#fff' }} onError={(e) => { e.currentTarget.onerror = null; e.currentTarget.src = fallbackThumb }} />
+        ))}
+        {vids.map((v, idx) => (
+          <video key={idx} src={v} controls preload="metadata" style={{ width: 220, maxHeight: 130, borderRadius: 8, border: '1px solid var(--border)', background: '#0f172a' }} />
+        ))}
+        {pdfs.map((p, idx) => (
+          <a key={idx} href={p} target="_blank" rel="noreferrer" className="btn ghost xs">📄 Tài liệu PDF #{idx + 1}</a>
+        ))}
+      </div>
+    </div>
+  )
+}
+
 async function sha256FileHex(file) {
   const buf = await file.arrayBuffer()
   const hashBuf = await crypto.subtle.digest('SHA-256', buf)
@@ -208,7 +346,12 @@ export function Verify() {
                       subtitle: `${res.certificate.providerName} · Serial: ${res.certificate.serial} · ${res.certificate.statusText}`
                     })}
                   >
-                    <img src={res.certificate.sealPreviewUrl} alt={`Con dấu ${res.certificate.subject}`} className="cert-seal-thumb-img" />
+                    <img
+                      src={res.certificate.sealPreviewUrl || buildSignSealSvgDataUrl(res.certificate.subject, res.certificate.serial)}
+                      alt={`Con dấu ${res.certificate.subject}`}
+                      className="cert-seal-thumb-img"
+                      onError={(e) => { e.currentTarget.onerror = null; e.currentTarget.src = buildSignSealSvgDataUrl(res.certificate.subject, res.certificate.serial) }}
+                    />
                     <span className="cert-seal-thumb-zoom"><Icon name="zoom-in" size={16} /></span>
                   </button>
                 )}
@@ -273,6 +416,12 @@ export function Verify() {
               </div>
             </>
           )}
+          <SignInlineMediaBox
+            title="Hồ sơ Ảnh / Video eKYC / Tài liệu PDF đối chứng xác thực"
+            subject={res.certificate?.subject || res.matchedEnvelope?.docName || 'Xác thực PKI'}
+            serial={res.certificate?.serial || query || 'VERIFY'}
+            storageKey={`minisign_verify_media:${res.matchedEnvelope?.code || res.certificate?.serial || 'public'}`}
+          />
         </div>
       )}
     </>
@@ -555,7 +704,12 @@ export function Sign() {
                   {drawnSig ? (
                     <img src={drawnSig} alt="Chữ ký tay đã vẽ" className="sig-stamp-drawn-img" />
                   ) : (
-                    <img src={activeCert.sealPreviewUrl || `/api/v1/certs/${activeCert.id}/seal.svg`} alt="Mẫu con dấu chứng thư" className="sig-stamp-drawn-img" />
+                    <img
+                      src={activeCert.sealPreviewUrl || `/api/v1/certs/${activeCert.id}/seal.svg`}
+                      alt="Mẫu con dấu chứng thư"
+                      className="sig-stamp-drawn-img"
+                      onError={(e) => { e.currentTarget.onerror = null; e.currentTarget.src = buildSignSealSvgDataUrl(activeCert.subject, activeCert.serial) }}
+                    />
                   )}
                 </button>
                 <div className="sig-stamp-meta">
@@ -567,6 +721,12 @@ export function Sign() {
               </div>
             </div>
           )}
+          <SignInlineMediaBox
+            title="Đính kèm Tài liệu PDF / Ảnh mẫu ký / Video eKYC phiên ký"
+            subject={activeCert?.subject || f.docName}
+            serial={activeCert?.serial || 'SIGN'}
+            storageKey={`minisign_sign_media:${activeCert?.id || 'default'}`}
+          />
         </div>
       </div>
 
@@ -653,10 +813,17 @@ export function Logs() {
         </div>
         <div className="table-wrap">
           <table>
-            <thead><tr><th>Tài liệu</th><th>Chủ thể</th><th>Serial CTS</th><th>Thao tác</th><th>SHA-256</th><th>Kích thước</th><th>Thời điểm</th><th></th></tr></thead>
+            <thead><tr><th style={{ width: 64 }}>Con dấu</th><th>Tài liệu</th><th>Chủ thể</th><th>Serial CTS</th><th>Thao tác</th><th>SHA-256</th><th>Kích thước</th><th>Thời điểm</th><th></th></tr></thead>
             <tbody>
               {paged.items.map(l => (
                 <tr key={l.id} className="clickable" onClick={() => setSelected(l)}>
+                  <td>
+                    <img
+                      src={buildSignSealSvgDataUrl(l.cert || l.docName, l.serial)}
+                      alt={l.cert || l.docName}
+                      style={{ width: 52, height: 28, objectFit: 'cover', borderRadius: 4, border: '1px solid var(--border)', display: 'block' }}
+                    />
+                  </td>
                   <td><div className="cell-ellipsis"><strong>{l.docName}</strong></div></td>
                   <td><div className="cell-ellipsis">{l.cert}</div></td>
                   <td className="mono">{l.serial}</td>
@@ -667,7 +834,7 @@ export function Logs() {
                   <td className="right"><span className="row-arrow">›</span></td>
                 </tr>
               ))}
-              {paged.items.length === 0 && <tr><td colSpan={8} className="muted" style={{ padding: 20 }}>Chưa có nhật ký nào.</td></tr>}
+              {paged.items.length === 0 && <tr><td colSpan={9} className="muted" style={{ padding: 20 }}>Chưa có nhật ký nào.</td></tr>}
             </tbody>
           </table>
         </div>

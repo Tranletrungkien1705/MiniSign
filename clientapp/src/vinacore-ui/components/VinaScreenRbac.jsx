@@ -51,7 +51,8 @@ function hasIgnoreCase(arr, val) {
 }
 
 export function canUserAccessScreen(perms, group, item) {
-  if (!perms || !perms.authenticated || perms.isAdmin || perms.allowAll) return true;
+  if (!perms || !perms.authenticated) return false;
+  if (perms.isAdmin || perms.allowAll) return true;
 
   const normPath = normalizeRbacPath(item?.to || '');
   const gId = String(group?.id || '').trim();
@@ -260,7 +261,7 @@ export function VinaScreenAccessOverlay({ perms, allGroups = [], activePath = ''
       };
     }
     if (perms.allowAll) return null;
-    if (currentNorm === '/' || currentNorm === '/dashboard' || currentNorm.startsWith('/login') || currentNorm.startsWith('/sso-') || currentNorm.startsWith('/portal') || currentNorm.startsWith('/public') || currentNorm.startsWith('/lookup') || currentNorm.startsWith('/verify')) {
+    if (currentNorm === '/' || currentNorm === '/dashboard' || currentNorm.startsWith('/login') || currentNorm.startsWith('/sso-') || currentNorm.startsWith('/portal') || currentNorm.startsWith('/public-verify') || currentNorm.startsWith('/trace')) {
       return null;
     }
 

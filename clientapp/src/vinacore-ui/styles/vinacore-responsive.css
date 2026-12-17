@@ -1831,6 +1831,46 @@ svg.vc-chart {
   border-color: #94a3b8;
   color: #0e223d;
 }
+.vc-wf-step-col {
+  display: inline-flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+.vc-wf-branch-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding-left: 2px;
+}
+.vc-wf-branch-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  border: 1px solid transparent;
+  cursor: pointer;
+  white-space: nowrap;
+  font-family: inherit;
+  transition: filter 0.14s ease, transform 0.12s ease;
+}
+.vc-wf-branch-pill:hover {
+  filter: brightness(0.95);
+  transform: translateY(-1px);
+}
+.vc-wf-branch-pill.is-pass {
+  background: #ecfdf5;
+  color: #047857;
+  border-color: #a7f3d0;
+}
+.vc-wf-branch-pill.is-fail {
+  background: #fef2f2;
+  color: #dc2626;
+  border-color: #fecaca;
+}
 .vc-wf-step-links {
   display: flex;
   flex-direction: column;

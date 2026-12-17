@@ -120,22 +120,51 @@ export function VinaWorkflowMap({
             const isDone = idx < activeIndex;
             const countVal = step.count ?? step.pendingCount;
             const hasCount = countVal !== undefined && countVal !== null && countVal !== '' && Number(countVal) > 0;
+            const failRoute = step.failRoute || step.onFail?.route;
+            const failLabel = step.failLabel || step.onFail?.label || 'Thất bại / Xử lý lỗi';
+            const passLabel = step.passLabel || step.onPass?.label;
             return (
               <React.Fragment key={step.id || step.title || idx}>
-                <button
-                  type="button"
-                  className={`vc-wf-chain-node ${isCurrent ? 'active' : ''} ${isDone ? 'done' : ''}`}
-                  style={{ '--wf-accent': phase.accent }}
-                  onClick={() => onSelectStep?.(step)}
-                  title={step.subtitle || step.title}
-                >
-                  <span className="vc-wf-chain-no">B{step.stepNo || idx + 1}</span>
-                  <span className="vc-wf-chain-body">
-                    <span className="vc-wf-chain-title">{step.title}</span>
-                    {step.subtitle && <span className="vc-wf-chain-sub">{step.subtitle}</span>}
-                  </span>
-                  {hasCount && <span className="vc-wf-chain-badge">{countVal}</span>}
-                </button>
+                <div className="vc-wf-step-col">
+                  <button
+                    type="button"
+                    className={`vc-wf-chain-node ${isCurrent ? 'active' : ''} ${isDone ? 'done' : ''}`}
+                    style={{ '--wf-accent': phase.accent }}
+                    onClick={() => onSelectStep?.(step)}
+                    title={step.subtitle || step.title}
+                  >
+                    <span className="vc-wf-chain-no">B{step.stepNo || idx + 1}</span>
+                    <span className="vc-wf-chain-body">
+                      <span className="vc-wf-chain-title">{step.title}</span>
+                      {step.subtitle && <span className="vc-wf-chain-sub">{step.subtitle}</span>}
+                    </span>
+                    {hasCount && <span className="vc-wf-chain-badge">{countVal}</span>}
+                  </button>
+                  {(passLabel || failRoute) && (
+                    <div className="vc-wf-branch-row">
+                      {passLabel && (
+                        <button
+                          type="button"
+                          className="vc-wf-branch-pill is-pass"
+                          onClick={() => onSelectStep?.({ ...step, route: step.onPass?.route || step.passRoute || step.route })}
+                          title={`Khi Đạt: ${passLabel}`}
+                        >
+                          ✓ Đạt: {passLabel}
+                        </button>
+                      )}
+                      {failRoute && (
+                        <button
+                          type="button"
+                          className="vc-wf-branch-pill is-fail"
+                          onClick={() => onSelectStep?.({ ...step, route: failRoute })}
+                          title={`Khi Thất bại / Không đạt: chuyển sang ${failRoute}`}
+                        >
+                          ✕ Thất bại → {failLabel}
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
                 {idx < visibleSteps.length - 1 && (
                   <span className="vc-wf-chain-arrow" aria-hidden="true">→</span>
                 )}

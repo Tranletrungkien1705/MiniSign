@@ -83,7 +83,7 @@ export function VinaSkyTopbar({
   rightSlot = null,
   showAppSwitcher = true,
   appSwitcherProps = {},
-  showMediaHub = true,
+  showMediaHub = false,
   mediaHubProps = {},
   extraBrandSlot = null,
 }) {
@@ -123,7 +123,10 @@ export function VinaSkyTopbar({
 
   // Tự động lọc Nhóm màn hình & Màn hình theo Ma trận Phân quyền RBAC hiệu lực của user hiện tại
   const normalizedGroups = useMemo(() => {
-    if (!rbacPerms || !rbacPerms.authenticated || rbacPerms.isAdmin || rbacPerms.allowAll) {
+    if (!rbacPerms || !rbacPerms.authenticated) {
+      return [];
+    }
+    if (rbacPerms.isAdmin || rbacPerms.allowAll) {
       return allNormalizedGroups;
     }
     return allNormalizedGroups
@@ -143,8 +146,8 @@ export function VinaSkyTopbar({
       }
       const totalW = topbarRef.current?.clientWidth || window.innerWidth;
       const leftW = brandClusterRef.current?.offsetWidth || 240;
-      const rightW = rightControlsRef.current?.offsetWidth || 280;
-      const available = Math.max(0, totalW - leftW - rightW - 56);
+      const rightW = rightControlsRef.current?.offsetWidth || 320;
+      const available = Math.max(0, totalW - leftW - rightW - 64);
 
       const widths = normalizedGroups.map((g) => estimateTabWidth(g.label, !g.isDirectSingle));
       const totalNeeded = widths.reduce((a, b) => a + b, 0);
@@ -162,22 +165,33 @@ export function VinaSkyTopbar({
           break;
         }
       }
-      setVisibleCount(Math.max(2, count));
+      setVisibleCount(Math.max(0, count));
     };
 
     computeVisible();
+    const rafTimer = window.requestAnimationFrame(computeVisible);
+    const postMountTimer = window.setTimeout(computeVisible, 120);
     const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(computeVisible) : null;
     if (ro) {
       if (topbarRef.current) ro.observe(topbarRef.current);
       if (brandClusterRef.current) ro.observe(brandClusterRef.current);
       if (rightControlsRef.current) ro.observe(rightControlsRef.current);
     }
+    const mo = typeof MutationObserver !== 'undefined' && rightControlsRef.current
+      ? new MutationObserver(computeVisible)
+      : null;
+    if (mo && rightControlsRef.current) {
+      mo.observe(rightControlsRef.current, { childList: true, subtree: true, characterData: true });
+    }
     window.addEventListener('resize', computeVisible);
     return () => {
+      window.cancelAnimationFrame(rafTimer);
+      window.clearTimeout(postMountTimer);
       if (ro) ro.disconnect();
+      if (mo) mo.disconnect();
       window.removeEventListener('resize', computeVisible);
     };
-  }, [normalizedGroups]);
+  }, [normalizedGroups, rbacPerms]);
 
   // Close menus on outside click or ESC
   useEffect(() => {

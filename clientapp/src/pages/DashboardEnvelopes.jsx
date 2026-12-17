@@ -72,7 +72,11 @@ export function Dashboard() {
       role: 'Quản trị',
       count: `${d.certs} CTS`,
       status: warnCount > 0 ? 'warn' : 'ok',
-      to: '/certs'
+      to: '/certs',
+      passLabel: 'Mở Hồ sơ Ký',
+      passRoute: '/envelopes',
+      failLabel: 'Gia hạn / Kiểm tra CTS',
+      failRoute: '/certs'
     },
     {
       id: 'b2', stepNo: 2, phase: 'input',
@@ -92,7 +96,11 @@ export function Dashboard() {
       count: envs.length,
       countLabel: 'hồ sơ',
       status: 'ok',
-      to: '/envelopes?tab=routing'
+      to: '/envelopes?tab=routing',
+      passLabel: 'Vào Cổng Ký',
+      passRoute: '/sign',
+      failLabel: 'Xử lý Thu hồi / Trả sửa',
+      failRoute: '/envelopes?tab=governance'
     },
     {
       id: 'b4', stepNo: 4, phase: 'approve',
@@ -103,7 +111,11 @@ export function Dashboard() {
       countLabel: 'chờ ký',
       pendingCount: pendingEnvs,
       status: pendingEnvs > 0 ? 'warn' : 'ok',
-      to: '/sign'
+      to: '/sign',
+      passLabel: 'Đóng dấu TSA / LTV',
+      passRoute: '/signgate?tab=tsa',
+      failLabel: 'Từ chối / Quá hạn ký',
+      failRoute: '/envelopes?tab=governance'
     },
     {
       id: 'b5', stepNo: 5, phase: 'process',
@@ -112,7 +124,11 @@ export function Dashboard() {
       role: 'Hệ thống',
       count: `${extra.tsaCount} TSA`,
       status: 'ok',
-      to: '/signgate?tab=tsa'
+      to: '/signgate?tab=tsa',
+      passLabel: 'Xác thực Công khai',
+      passRoute: '/verify',
+      failLabel: 'Hàng đợi Lỗi Webhook',
+      failRoute: '/webhook-dlq'
     },
     {
       id: 'b6', stepNo: 6, phase: 'finance',
@@ -123,7 +139,11 @@ export function Dashboard() {
       countLabel: 'xử lý',
       pendingCount: governanceIssues,
       status: governanceIssues > 0 ? 'warn' : 'ok',
-      to: '/envelopes?tab=governance'
+      to: '/envelopes?tab=governance',
+      passLabel: 'Báo cáo SLA BI',
+      passRoute: '/reports',
+      failLabel: 'Nhật ký Ký số & CRL',
+      failRoute: '/logs'
     },
     {
       id: 'b7', stepNo: 7, phase: 'done',
@@ -143,7 +163,10 @@ export function Dashboard() {
         subtitle="Chọn vai trò phụ trách hoặc bấm vào từng bước để mở trực tiếp Chứng thư số, Luồng ký, Cổng TSA hay Bàn xử lý Thu hồi."
         steps={workflowSteps}
         activeStepId="b1"
-        onSelectStep={(step) => step?.to && nav(step.to)}
+        onSelectStep={(step) => {
+          const target = step?.route || step?.to
+          if (target) nav(target)
+        }}
       />
 
       <div className="kpi-grid">

@@ -245,7 +245,7 @@ public static class VinaCoreServiceExtensions
         app.MapVinaCopilotEndpoints(copilotPrefix, options?.ResolveActor);
         app.MapVinaSavedViews(savedViewsPrefix);
         app.MapVinaMediaVault(mediaPrefix);
-        if (options?.SystemCode is not ("MiniSSO" or "MiniCopilotHub" or "MiniNotify"))
+        if (options?.SystemCode is not ("MiniSSO" or "MiniCopilotHub" or "MiniNotify" or "MiniCSKH"))
         {
             app.MapGet("/api/v1/notifications/feed", () => Results.Ok(new
             {

@@ -8,6 +8,7 @@
 
 const PRESET_STORAGE_KEY = 'vc_effects_preset';
 const MICRO_STORAGE_KEY = 'vc_effects_micro';
+const OVERRIDE_STORAGE_KEY = 'vc_effects_user_override';
 const GLOBAL_STORE_KEY = '__VINACORE_EFFECTS_STORE__';
 
 export const VINA_EFFECT_PRESETS = Object.freeze([
@@ -26,14 +27,16 @@ const VALID_PRESET_IDS = new Set(VINA_EFFECT_PRESETS.map((p) => p.id));
 
 function readInitialState() {
   if (typeof window === 'undefined') {
-    return { preset: 'clean', microEnabled: true, reducedMotion: false };
+    return { preset: 'clean', microEnabled: true, reducedMotion: false, userOverride: false };
   }
   let preset = 'clean';
   let microEnabled = true;
+  let userOverride = false;
   try {
     const savedPreset = window.localStorage?.getItem(PRESET_STORAGE_KEY);
     if (savedPreset && VALID_PRESET_IDS.has(savedPreset)) {
       preset = savedPreset;
+      userOverride = savedPreset !== 'clean' && window.localStorage?.getItem(OVERRIDE_STORAGE_KEY) !== '0';
     }
     const savedMicro = window.localStorage?.getItem(MICRO_STORAGE_KEY);
     if (savedMicro === 'off' || savedMicro === 'false') {
@@ -42,17 +45,17 @@ function readInitialState() {
   } catch {
     // Ignore storage restriction
   }
-  const reducedMotion = Boolean(
+  const osReduced = Boolean(
     typeof window.matchMedia === 'function' &&
     window.matchMedia('(prefers-reduced-motion: reduce)')?.matches
   );
-  return { preset, microEnabled, reducedMotion };
+  return { preset, microEnabled, reducedMotion: osReduced && !userOverride, osReducedMotion: osReduced, userOverride };
 }
 
 function getSingletonStore() {
   if (typeof window === 'undefined') {
     return {
-      state: { preset: 'clean', microEnabled: true, reducedMotion: false },
+      state: { preset: 'clean', microEnabled: true, reducedMotion: false, osReducedMotion: false, userOverride: false },
       listeners: new Set(),
       installed: false,
     };
@@ -71,9 +74,9 @@ function syncDomAttributes(state) {
   if (typeof document === 'undefined') return;
   const root = document.documentElement;
   if (!root) return;
-  const activePreset = state.reducedMotion ? 'clean' : state.preset;
+  const activePreset = (state.reducedMotion && !state.userOverride) ? 'clean' : state.preset;
   root.setAttribute('data-vc-effect', activePreset);
-  root.setAttribute('data-vc-micro', state.microEnabled && !state.reducedMotion ? 'on' : 'off');
+  root.setAttribute('data-vc-micro', state.microEnabled && (!state.reducedMotion || state.userOverride) ? 'on' : 'off');
 }
 
 export function getEffectsConfig() {
@@ -87,14 +90,24 @@ export function setEffectsConfig(patch = {}) {
   const next = { ...store.state };
   if (typeof patch.preset === 'string' && VALID_PRESET_IDS.has(patch.preset)) {
     next.preset = patch.preset;
-    try { window.localStorage?.setItem(PRESET_STORAGE_KEY, next.preset); } catch {}
+    next.userOverride = patch.preset !== 'clean';
+    next.reducedMotion = Boolean(next.osReducedMotion) && !next.userOverride;
+    try {
+      window.localStorage?.setItem(PRESET_STORAGE_KEY, next.preset);
+      window.localStorage?.setItem(OVERRIDE_STORAGE_KEY, next.userOverride ? '1' : '0');
+    } catch {}
   }
   if (typeof patch.microEnabled === 'boolean') {
     next.microEnabled = patch.microEnabled;
+    if (next.microEnabled) {
+      next.userOverride = true;
+      next.reducedMotion = false;
+    }
     try { window.localStorage?.setItem(MICRO_STORAGE_KEY, next.microEnabled ? 'on' : 'off'); } catch {}
   }
   if (typeof patch.reducedMotion === 'boolean') {
-    next.reducedMotion = patch.reducedMotion;
+    next.osReducedMotion = patch.reducedMotion;
+    next.reducedMotion = patch.reducedMotion && !next.userOverride;
   }
   store.state = next;
   syncDomAttributes(next);

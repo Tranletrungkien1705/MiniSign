@@ -235,7 +235,7 @@ export function VinaLedMatrixTicker({
  */
 export function VinaEffectsBackdrop({ preset: overridePreset = null, mode = 'global' }) {
   const cfg = useVinaEffects();
-  const activePreset = overridePreset || (cfg.reducedMotion ? 'clean' : cfg.preset);
+  const activePreset = overridePreset || ((cfg.reducedMotion && !cfg.userOverride) ? 'clean' : cfg.preset);
   if (!activePreset || activePreset === 'clean') return null;
 
   const contained = mode === 'contained';
@@ -280,7 +280,7 @@ export function VinaEffectsButton({ brandName = 'VinaCore' }) {
   }, [open]);
 
   const currentObj = VINA_EFFECT_PRESETS.find((p) => p.id === cfg.preset) || VINA_EFFECT_PRESETS[0];
-  const hasBackdrop = cfg.preset !== 'clean' && !cfg.reducedMotion;
+  const hasBackdrop = cfg.preset !== 'clean' && (!cfg.reducedMotion || cfg.userOverride);
 
   return (
     <>

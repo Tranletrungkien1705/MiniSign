@@ -3,11 +3,13 @@ using System.Runtime.CompilerServices;
 using System.Security.Claims;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using System.Data;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using VinaCore.Core.Data;
 using VinaCore.Core.Security;
 
 namespace VinaCore.Core.Security;
@@ -31,7 +33,10 @@ public static class VinaScreenRbacEndpoints
     };
 
     private static volatile ScreenRbacPolicy? _cachedPolicy;
+    private static DateTimeOffset _cachedAtUtc = DateTimeOffset.MinValue;
     private static string? _cachedFilePath;
+    private static string? _postgresConnectionString;
+    private static volatile bool _pgTableEnsured;
 
     // Nhóm từ khóa nhạy cảm bị chặn mặc định theo vai trò khi strictMode = true (trừ khi được cấp tường minh)
     private static readonly string[] ReportKeywords = ["report", "reports", "bao-cao", "baocao", "báo cáo", "bi", "analytics", "thong-ke"];
@@ -59,18 +64,123 @@ public static class VinaScreenRbacEndpoints
         lock (PolicyLock)
         {
             _cachedPolicy = null;
+            _cachedAtUtc = DateTimeOffset.MinValue;
             _cachedFilePath = customPath;
+            _postgresConnectionString = null;
+            _pgTableEnsured = false;
         }
+    }
+
+    private static string? ResolvePostgresConnectionString()
+    {
+        if (!string.IsNullOrWhiteSpace(_postgresConnectionString)) return _postgresConnectionString;
+        var env = Environment.GetEnvironmentVariable("CONNECTION_STRING") ?? Environment.GetEnvironmentVariable("DATABASE_URL");
+        return VinaDbUtil.IsPostgreSql(env) ? env : null;
+    }
+
+    private static string ResolveAppKeyForDb()
+    {
+        var code = ResolveAppCode();
+        return string.IsNullOrWhiteSpace(code) ? "VINACORE" : code;
+    }
+
+    private static ScreenRbacPolicy? TryLoadPolicyFromPostgres(string connStr, string appCode)
+    {
+        try
+        {
+            using var conn = VinaDbUtil.OpenConnectionAsync(connStr).GetAwaiter().GetResult();
+            if (!_pgTableEnsured)
+            {
+                using var ddl = conn.CreateCommand();
+                ddl.CommandText = """
+                    CREATE TABLE IF NOT EXISTS public.vina_screen_rbac_policies (
+                        app_code text PRIMARY KEY,
+                        policy_json text NOT NULL,
+                        policy_version integer NOT NULL DEFAULT 1,
+                        updated_by text NOT NULL DEFAULT '',
+                        updated_at_utc timestamptz NOT NULL DEFAULT now()
+                    )
+                    """;
+                ddl.ExecuteNonQuery();
+                _pgTableEnsured = true;
+            }
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = "SELECT policy_json FROM public.vina_screen_rbac_policies WHERE app_code = @app LIMIT 1";
+            VinaDbUtil.AddParameter(cmd, "@app", appCode);
+            var raw = cmd.ExecuteScalar() as string;
+            if (string.IsNullOrWhiteSpace(raw)) return null;
+            var loaded = JsonSerializer.Deserialize<ScreenRbacPolicy>(raw, JsonOpts);
+            if (loaded is not null) EnsureDefaultPresets(loaded);
+            return loaded;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static void TrySavePolicyToPostgres(string connStr, string appCode, ScreenRbacPolicy policy)
+    {
+        try
+        {
+            using var conn = VinaDbUtil.OpenConnectionAsync(connStr).GetAwaiter().GetResult();
+            if (!_pgTableEnsured)
+            {
+                using var ddl = conn.CreateCommand();
+                ddl.CommandText = """
+                    CREATE TABLE IF NOT EXISTS public.vina_screen_rbac_policies (
+                        app_code text PRIMARY KEY,
+                        policy_json text NOT NULL,
+                        policy_version integer NOT NULL DEFAULT 1,
+                        updated_by text NOT NULL DEFAULT '',
+                        updated_at_utc timestamptz NOT NULL DEFAULT now()
+                    )
+                    """;
+                ddl.ExecuteNonQuery();
+                _pgTableEnsured = true;
+            }
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = """
+                INSERT INTO public.vina_screen_rbac_policies (app_code, policy_json, policy_version, updated_by, updated_at_utc)
+                VALUES (@app, @json, @ver, @by, @at)
+                ON CONFLICT (app_code) DO UPDATE
+                SET policy_json = EXCLUDED.policy_json,
+                    policy_version = EXCLUDED.policy_version,
+                    updated_by = EXCLUDED.updated_by,
+                    updated_at_utc = EXCLUDED.updated_at_utc
+                """;
+            VinaDbUtil.AddParameter(cmd, "@app", appCode);
+            VinaDbUtil.AddParameter(cmd, "@json", JsonSerializer.Serialize(policy, JsonOpts));
+            VinaDbUtil.AddParameter(cmd, "@ver", policy.Version);
+            VinaDbUtil.AddParameter(cmd, "@by", policy.UpdatedBy ?? "");
+            VinaDbUtil.AddParameter(cmd, "@at", policy.UpdatedAtUtc.UtcDateTime);
+            cmd.ExecuteNonQuery();
+        }
+        catch { }
     }
 
     public static ScreenRbacPolicy GetPolicy()
     {
-        var existing = _cachedPolicy;
-        if (existing is not null) return existing;
+        var pgConn = ResolvePostgresConnectionString();
+        var cacheTtlOk = _cachedPolicy is not null && (pgConn is null || (DateTimeOffset.UtcNow - _cachedAtUtc).TotalSeconds < 15);
+        if (cacheTtlOk) return _cachedPolicy!;
 
         lock (PolicyLock)
         {
-            if (_cachedPolicy is not null) return _cachedPolicy;
+            cacheTtlOk = _cachedPolicy is not null && (pgConn is null || (DateTimeOffset.UtcNow - _cachedAtUtc).TotalSeconds < 15);
+            if (cacheTtlOk) return _cachedPolicy!;
+
+            if (!string.IsNullOrWhiteSpace(pgConn))
+            {
+                var fromPg = TryLoadPolicyFromPostgres(pgConn, ResolveAppKeyForDb());
+                if (fromPg is not null)
+                {
+                    _cachedPolicy = fromPg;
+                    _cachedAtUtc = DateTimeOffset.UtcNow;
+                    return fromPg;
+                }
+            }
+
             var file = ResolvePolicyFilePath();
             if (File.Exists(file))
             {
@@ -82,6 +192,9 @@ public static class VinaScreenRbacEndpoints
                     {
                         EnsureDefaultPresets(loaded);
                         _cachedPolicy = loaded;
+                        _cachedAtUtc = DateTimeOffset.UtcNow;
+                        if (!string.IsNullOrWhiteSpace(pgConn))
+                            TrySavePolicyToPostgres(pgConn, ResolveAppKeyForDb(), loaded);
                         return loaded;
                     }
                 }
@@ -90,6 +203,9 @@ public static class VinaScreenRbacEndpoints
 
             var created = CreateDefaultPolicy();
             _cachedPolicy = created;
+            _cachedAtUtc = DateTimeOffset.UtcNow;
+            if (!string.IsNullOrWhiteSpace(pgConn))
+                TrySavePolicyToPostgres(pgConn, ResolveAppKeyForDb(), created);
             return created;
         }
     }
@@ -103,11 +219,16 @@ public static class VinaScreenRbacEndpoints
             incoming.UpdatedBy = updatedBy;
             incoming.UpdatedAtUtc = DateTimeOffset.UtcNow;
 
+            var pgConn = ResolvePostgresConnectionString();
+            if (!string.IsNullOrWhiteSpace(pgConn))
+                TrySavePolicyToPostgres(pgConn, ResolveAppKeyForDb(), incoming);
+
             var file = ResolvePolicyFilePath();
             var dir = Path.GetDirectoryName(file);
             if (!string.IsNullOrWhiteSpace(dir)) Directory.CreateDirectory(dir);
             File.WriteAllText(file, JsonSerializer.Serialize(incoming, JsonOpts));
             _cachedPolicy = incoming;
+            _cachedAtUtc = DateTimeOffset.UtcNow;
             return incoming;
         }
     }
@@ -524,12 +645,14 @@ public static class VinaScreenRbacEndpoints
                 return (false, $"Đường dẫn {dp} đã bị thu hồi quyền truy cập cho vai trò của bạn.");
         }
 
-        // 2. Nếu là nhóm API Báo cáo (/api/reports, /api/v1/reports, /api/eqr/reports, /api/bi)
+        // 2. Nếu là nhóm API Báo cáo (/api/reports, /api/v1/reports, /api/eqr/reports, /api/bi, fraud-bi)
         var isReportApi = path.StartsWith("/api/reports") ||
                           path.StartsWith("/api/v1/reports") ||
                           path.StartsWith("/api/eqr/reports") ||
                           path.StartsWith("/api/v1/bi") ||
-                          path.StartsWith("/api/bi/");
+                          path.StartsWith("/api/bi/") ||
+                          path.StartsWith("/api/v1/stamp-pro/bi") ||
+                          path.StartsWith("/api/v1/stamp-pro/fraud-alerts");
         if (isReportApi)
         {
             var explicitlyGranted = eff.AllowedGroups.Any(g => MatchesAny(g, ReportKeywords)) ||
@@ -551,7 +674,35 @@ public static class VinaScreenRbacEndpoints
                 return (false, "Vai trò hiện tại không có quyền truy cập nhóm Quản trị & An ninh hệ thống.");
         }
 
-        // 4. Chặn hành động ghi/xóa nếu vai trò là chỉ xem (Viewer không có create/edit/delete)
+        // 4. Nếu là nhóm API Tài chính, Công nợ, Hóa đơn
+        var isFinanceApi = path.StartsWith("/api/v1/finance") ||
+                             path.StartsWith("/api/finance") ||
+                             path.StartsWith("/api/v1/payment") ||
+                             path.StartsWith("/api/payment") ||
+                             path.StartsWith("/api/v1/invoice") ||
+                             path.StartsWith("/api/invoices") ||
+                             path.StartsWith("/api/v1/accounting");
+        if (isFinanceApi)
+        {
+            var explicitlyGranted = eff.AllowedGroups.Any(g => MatchesAny(g, FinanceKeywords)) ||
+                                    eff.AllowedPaths.Any(p => MatchesAny(p, FinanceKeywords));
+            if (!explicitlyGranted && eff.DeniedCategories.Contains("finance", StringComparer.OrdinalIgnoreCase))
+                return (false, "Vai trò hiện tại không có quyền truy cập nhóm Tài chính / Hóa đơn.");
+        }
+
+        // 5. Nếu là nhóm API Danh mục Master
+        var isMasterApi = path.StartsWith("/api/v1/catalog/mst_") ||
+                            path.StartsWith("/api/v1/masters") ||
+                            path.StartsWith("/api/masters");
+        if (isMasterApi)
+        {
+            var explicitlyGranted = eff.AllowedGroups.Any(g => MatchesAny(g, MasterKeywords)) ||
+                                    eff.AllowedPaths.Any(p => MatchesAny(p, MasterKeywords));
+            if (!explicitlyGranted && eff.DeniedCategories.Contains("masters", StringComparer.OrdinalIgnoreCase))
+                return (false, "Vai trò hiện tại không có quyền truy cập nhóm Danh mục dùng chung.");
+        }
+
+        // 6. Chặn hành động ghi/xóa nếu vai trò là chỉ xem (Viewer không có create/edit/delete)
         var method = ctx.Request.Method;
         if (HttpMethods.IsDelete(method) && !eff.Actions.Contains("delete", StringComparer.OrdinalIgnoreCase) && !eff.Actions.Contains("edit", StringComparer.OrdinalIgnoreCase))
         {
@@ -642,6 +793,9 @@ public static class VinaScreenRbacEndpoints
 
         if (string.IsNullOrWhiteSpace(DefaultAppCode))
             DefaultAppCode = app.ServiceProvider.GetService<VinaCoreOptions>()?.SystemCode;
+        var optConn = app.ServiceProvider.GetService<VinaCoreOptions>()?.ConnectionString;
+        if (string.IsNullOrWhiteSpace(_postgresConnectionString) && VinaDbUtil.IsPostgreSql(optConn))
+            _postgresConnectionString = optConn;
 
         var g = app.MapGroup("/api/v1/rbac");
 
