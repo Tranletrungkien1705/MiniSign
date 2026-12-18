@@ -360,3 +360,46 @@ public class UsbTokenSession : IOrgOwned
     public DateTime CreatedAtUtc { get; set; } = DateTime.UtcNow;
     public DateTime? FinalizedAtUtc { get; set; }
 }
+
+public class WebhookEndpointEntity
+{
+    public string Id { get; set; } = "";
+    public string AppCode { get; set; } = "MiniSign";
+    public string Name { get; set; } = "";
+    public string TargetUrl { get; set; } = "";
+    public string SecretHint { get; set; } = "";
+    public string SigningSecret { get; set; } = "";
+    public string SubscribedEventsJson { get; set; } = "[]";
+    public int IsActive { get; set; } = 1;
+    public int? LastPingStatusCode { get; set; }
+    public int? LastPingLatencyMs { get; set; }
+    public int? LastPingOk { get; set; }
+    public string? LastPingMessage { get; set; }
+    public string? LastPingAtUtc { get; set; }
+    public string CreatedAtUtc { get; set; } = "";
+    public string UpdatedAtUtc { get; set; } = "";
+}
+
+public class WebhookDeliveryEntity
+{
+    public string Id { get; set; } = "";
+    public string AppCode { get; set; } = "MiniSign";
+    public string DeliveryCode { get; set; } = "";
+    public string EventType { get; set; } = "";
+    public string TargetUrl { get; set; } = "";
+    public string Status { get; set; } = "";
+    public int HttpStatusCode { get; set; }
+    public int LatencyMs { get; set; }
+    public int RetryCount { get; set; }
+    public int MaxRetries { get; set; }
+    public string SigningSecretHint { get; set; } = "";
+    public string SignatureHeader { get; set; } = "";
+    public string RequestPayloadJson { get; set; } = "";
+    public string ResponsePayloadJson { get; set; } = "";
+    public string AttemptHistoryJson { get; set; } = "[]";
+    public string LastError { get; set; } = "";
+    public string CreatedAtUtc { get; set; } = "";
+    public string LastAttemptAtUtc { get; set; } = "";
+    public string? ReplayedAtUtc { get; set; }
+    public string? EndpointId { get; set; }
+}
