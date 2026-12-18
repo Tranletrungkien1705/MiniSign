@@ -86,9 +86,9 @@ export function EnvelopeDetailPage() {
 
       const allTsa = rTsa.data?.items || rTsa.data || []
       setTsaStamps(allTsa.filter(t =>
-        (env.contentHash && String(t.documentHash || t.hash || '').toLowerCase() === String(env.contentHash).toLowerCase()) ||
-        String(t.documentName || t.refCode || '').includes(env.code) ||
-        String(t.documentName || '').includes(env.docName)
+        (env.contentHash && String(t.hashHex || t.documentHash || t.hash || '').toLowerCase() === String(env.contentHash).toLowerCase()) ||
+        (env.code && String(t.requestCode || t.documentName || t.refCode || '').includes(env.code)) ||
+        (env.docName && String(t.documentName || '').includes(env.docName))
       ))
 
       if (editMode) {
@@ -239,9 +239,8 @@ export function EnvelopeDetailPage() {
     setTsaBusy(true)
     try {
       const r = await api.signgateTsaStamp({
-        documentName: `${e.code} - ${e.docName}`,
-        documentHash: e.contentHash,
-        hashAlgorithm: 'SHA-256'
+        hashHex: e.contentHash,
+        requestCode: e.code
       })
       flash(true, r.data?.msg || 'Đã đóng dấu thời gian RFC-3161 TSA thành công.')
       await load()
@@ -252,7 +251,7 @@ export function EnvelopeDetailPage() {
   const doVerifyIntegrity = async () => {
     if (!e) return
     try {
-      const r = await api.verifyPublic({ code: e.code, content: e.content, hash: e.contentHash })
+      const r = await api.verifyPublic({ envelopeCode: e.code, documentHash: e.contentHash, content: e.content })
       setVerifyRes(r.data)
       flash(true, 'Đã hoàn tất đối chiếu toàn vẹn mã băm & chữ ký số.')
     } catch (ex) { flash(false, ex.message) }
@@ -733,10 +732,10 @@ export function EnvelopeDetailPage() {
                   <tbody>
                     {tsaStamps.map((t, idx) => (
                       <tr key={t.id || idx}>
-                        <td className="mono" style={{ fontWeight: 700 }}>{t.tokenSerial || t.stampCode || `TSA-${t.id}`}</td>
-                        <td>{t.documentName || e.docName}</td>
-                        <td className="mono">{t.hashAlgorithm || 'SHA-256'}</td>
-                        <td className="tnum muted">{fmtDateTime(t.stampedAt || t.createdAt)}</td>
+                        <td className="mono" style={{ fontWeight: 700 }}>{t.stampToken || t.tokenSerial || t.stampCode || `TSA-${t.id}`}</td>
+                        <td>{t.requestCode || t.documentName || e.docName}</td>
+                        <td className="mono">{t.digestAlgorithm || t.hashAlgorithm || 'SHA-256'}</td>
+                        <td className="tnum muted">{fmtDateTime(t.genTimeUtc || t.stampedAt || t.createdAt)}</td>
                         <td><Badge text={t.status || 'Valid'} css="success" /></td>
                       </tr>
                     ))}

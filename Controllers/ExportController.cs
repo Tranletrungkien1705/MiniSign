@@ -51,6 +51,7 @@ public sealed class ExportController(ISignExportService exportService) : Control
         return File(bytes, PdfContentType);
     }
 
+    [AllowAnonymous]
     [HttpGet("verify-report.pdf")]
     public async Task<IActionResult> ExportVerifyReport([FromQuery] string? q, [FromQuery] string? hash, [FromQuery] string? code, [FromQuery] string? serial, CancellationToken ct)
     {
