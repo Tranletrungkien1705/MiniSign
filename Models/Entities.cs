@@ -84,6 +84,9 @@ public class SignEnvelope : IOrgOwned
     public EnvelopeStatus Status { get; set; } = EnvelopeStatus.Pending;
     public WorkflowStage WorkflowStage { get; set; } = WorkflowStage.Sent;
     public int SlaHours { get; set; } = 72;
+    public int AutoRemindHours { get; set; } = 24;
+    public int? TemplateId { get; set; }
+    public int? BulkSendBatchId { get; set; }
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
     public DateTime? SentAt { get; set; }
     public DateTime? ExpiresAt { get; set; }
@@ -91,6 +94,7 @@ public class SignEnvelope : IOrgOwned
     public DateTime? DeclinedAt { get; set; }
     public string? DeclineReason { get; set; }
     public List<EnvelopeSigner> Signers { get; set; } = new();
+    public List<EnvelopeField> Fields { get; set; } = new();
 }
 
 // Người ký theo thứ tự định tuyến trong hồ sơ trình ký
@@ -101,9 +105,11 @@ public class EnvelopeSigner : IOrgOwned
     public int EnvelopeId { get; set; }
     public SignEnvelope? Envelope { get; set; }
     public int StepOrder { get; set; }
+    public int RoutingOrder { get; set; } = 1;
     public string SignerName { get; set; } = "";
     public string SignerEmail { get; set; } = "";
-    public string RoleName { get; set; } = "Signer";    // Signer / Approver / Seal
+    public string Role { get; set; } = "Signer";        // Signer | Approver | CC
+    public string RoleName { get; set; } = "Signer";    // Nhãn hiển thị (VD: Giám đốc, Pháp chế, CC)
     public string AuthMethod { get; set; } = "EmailOTP";
     public int CertificateId { get; set; }
     public Certificate? Certificate { get; set; }
@@ -114,8 +120,101 @@ public class EnvelopeSigner : IOrgOwned
     public DateTime? ActivatedAt { get; set; }
     public DateTime? SignedAt { get; set; }
     public DateTime? LastRemindedAt { get; set; }
+    public DateTime? LastRemindedAtUtc { get; set; }
     public int ReminderCount { get; set; }
     public string? RejectReason { get; set; }
+}
+
+// Tọa độ ô ký trực quan gắn theo từng hồ sơ (Signature | Initial | Date | Text | TaxStamp)
+public class EnvelopeField : IOrgOwned
+{
+    public int Id { get; set; }
+    public Guid OrgId { get; set; }
+    public int EnvelopeId { get; set; }
+    public SignEnvelope? Envelope { get; set; }
+    public int PageNumber { get; set; } = 1;
+    public double X { get; set; }
+    public double Y { get; set; }
+    public double Width { get; set; } = 176;
+    public double Height { get; set; } = 68;
+    public string FieldType { get; set; } = "Signature"; // Signature | Initial | Date | Text | TaxStamp
+    public string? RecipientId { get; set; }
+    public string? SignerName { get; set; }
+    public string? SignerRole { get; set; }
+    public string Label { get; set; } = "Chữ ký số";
+    public bool Required { get; set; } = true;
+    public string? TextValue { get; set; }
+    public DateTime UpdatedAtUtc { get; set; } = DateTime.UtcNow;
+}
+
+// Mẫu hợp đồng trình ký chuẩn hóa (dùng tạo nhanh & gửi hàng loạt từ CSV)
+public class SigningTemplate : IOrgOwned
+{
+    public int Id { get; set; }
+    public Guid OrgId { get; set; }
+    public string Code { get; set; } = "";
+    public string Name { get; set; } = "";
+    public string Category { get; set; } = "Hợp đồng";
+    public string DocNamePattern { get; set; } = "HopDong_{{HoTen}}.pdf";
+    public string ContentTemplate { get; set; } = "";
+    public string DefaultRoutingMode { get; set; } = "Sequential";
+    public int SlaHours { get; set; } = 72;
+    public string RolesJson { get; set; } = "[]";
+    public string FieldsJson { get; set; } = "[]";
+    public bool IsActive { get; set; } = true;
+    public DateTime CreatedAtUtc { get; set; } = DateTime.UtcNow;
+}
+
+// Lô gửi hồ sơ hàng loạt từ mẫu & CSV
+public class BulkSendBatch : IOrgOwned
+{
+    public int Id { get; set; }
+    public Guid OrgId { get; set; }
+    public string BatchCode { get; set; } = "";
+    public int TemplateId { get; set; }
+    public string TemplateName { get; set; } = "";
+    public string RoutingMode { get; set; } = "Sequential";
+    public int TotalCount { get; set; }
+    public int SuccessCount { get; set; }
+    public int FailedCount { get; set; }
+    public string CreatedBy { get; set; } = "Operator";
+    public DateTime CreatedAtUtc { get; set; } = DateTime.UtcNow;
+    public List<BulkSendEnvelope> Items { get; set; } = new();
+}
+
+// Theo dõi từng hồ sơ được phát hành qua gửi hàng loạt CSV
+public class BulkSendEnvelope : IOrgOwned
+{
+    public int Id { get; set; }
+    public Guid OrgId { get; set; }
+    public int BatchId { get; set; }
+    public BulkSendBatch? Batch { get; set; }
+    public int TemplateId { get; set; }
+    public int? EnvelopeId { get; set; }
+    public string EnvelopeCode { get; set; } = "";
+    public string DocName { get; set; } = "";
+    public string RecipientName { get; set; } = "";
+    public string RecipientEmail { get; set; } = "";
+    public int RowIndex { get; set; }
+    public string Status { get; set; } = "Sent"; // Sent | Failed
+    public string? ErrorMessage { get; set; }
+    public DateTime DispatchedAtUtc { get; set; } = DateTime.UtcNow;
+}
+
+// Nhật ký gửi nhắc người ký chưa hoàn tất
+public class SignerReminderLog : IOrgOwned
+{
+    public int Id { get; set; }
+    public Guid OrgId { get; set; }
+    public int EnvelopeId { get; set; }
+    public string EnvelopeCode { get; set; } = "";
+    public int SignerId { get; set; }
+    public string SignerName { get; set; } = "";
+    public string SignerEmail { get; set; } = "";
+    public int RoutingOrder { get; set; } = 1;
+    public string Channel { get; set; } = "Email";
+    public string Message { get; set; } = "";
+    public DateTime SentAtUtc { get; set; } = DateTime.UtcNow;
 }
 
 // Danh bạ Người ký & Đối tác (Master Data)

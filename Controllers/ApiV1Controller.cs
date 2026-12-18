@@ -16,8 +16,11 @@ namespace MiniSign.Controllers;
 [ApiController]
 [Route("api/v1")]
 [Produces("application/json")]
-public class ApiV1Controller(ISignService svc, ICache cache, ITenantContext tenant) : ControllerBase
+public class ApiV1Controller(ISignService svc, ICache cache, ITenantContext tenant, ISigningOrderService? orderSvc = null) : ControllerBase
 {
+    private ISigningOrderService OrderSvc => orderSvc
+        ?? HttpContext?.RequestServices?.GetService<ISigningOrderService>()
+        ?? throw new InvalidOperationException("SigningOrderService is not registered.");
     [HttpGet("dashboard")]
     public async Task<IActionResult> Dashboard()
     {
@@ -270,7 +273,7 @@ public class ApiV1Controller(ISignService svc, ICache cache, ITenantContext tena
     [HttpPost("envelopes")]
     public async Task<IActionResult> CreateEnvelope([FromBody] EnvelopeReq r)
     {
-        var signers = (r.Signers ?? new()).Select(s => new CreateSignerInput(s.SignerName ?? "", s.SignerEmail ?? "", s.CertificateId, s.RoleName, s.AuthMethod)).ToList();
+        var signers = (r.Signers ?? new()).Select(s => new CreateSignerInput(s.SignerName ?? "", s.SignerEmail ?? "", s.CertificateId, s.RoleName, s.AuthMethod, s.Role, s.RoutingOrder)).ToList();
         var (ok, msg, id) = await svc.CreateEnvelopeAsync(r.DocName ?? "", r.Content ?? "", signers, r.IsDraft, r.Category, r.RoutingMode, r.SlaHours);
         if (ok) await cache.RemoveByPrefixAsync($"sign:dash:{tenant.OrgId}");
         return ok ? Ok(new { id, msg }) : BadRequest(new { error = msg });
@@ -279,7 +282,7 @@ public class ApiV1Controller(ISignService svc, ICache cache, ITenantContext tena
     [HttpPut("envelopes/{id:int}")]
     public async Task<IActionResult> UpdateEnvelope(int id, [FromBody] EnvelopeReq r)
     {
-        var signers = r.Signers?.Select(s => new CreateSignerInput(s.SignerName ?? "", s.SignerEmail ?? "", s.CertificateId, s.RoleName, s.AuthMethod)).ToList();
+        var signers = r.Signers?.Select(s => new CreateSignerInput(s.SignerName ?? "", s.SignerEmail ?? "", s.CertificateId, s.RoleName, s.AuthMethod, s.Role, s.RoutingOrder)).ToList();
         var (ok, msg) = await svc.UpdateEnvelopeAsync(id, r.DocName ?? "", r.Content ?? "", r.Category, r.RoutingMode, r.SlaHours > 0 ? r.SlaHours : null, signers);
         if (ok) await cache.RemoveByPrefixAsync($"sign:dash:{tenant.OrgId}");
         return ok ? Ok(new { ok, msg }) : BadRequest(new { error = msg });
@@ -347,6 +350,88 @@ public class ApiV1Controller(ISignService svc, ICache cache, ITenantContext tena
         var (ok, msg) = await svc.RejectEnvelopeStepAsync(id, signerId, r.Reason);
         return ok ? Ok(new { ok, msg }) : BadRequest(new { ok, error = msg });
     }
+
+    // ── Signing Order, Visual PDF Fields, Templates & Bulk Send, Reminders ──
+    [HttpGet("envelopes/{id:int}/routing-order")]
+    public async Task<IActionResult> GetRoutingOrder(int id, CancellationToken ct)
+    {
+        var (ok, msg, data) = await OrderSvc.GetRoutingOrderAsync(id, ct);
+        return ok ? Ok(data) : NotFound(new { error = msg });
+    }
+
+    [HttpPut("envelopes/{id:int}/routing-order")]
+    public async Task<IActionResult> UpdateRoutingOrder(int id, [FromBody] RoutingOrderReq r, CancellationToken ct)
+    {
+        var recipients = (r.Recipients ?? new())
+            .Select(x => new RoutingRecipientInput(x.RecipientId, x.Role, x.RoutingOrder, x.SignerName, x.SignerEmail, x.RoleName, x.CertificateId))
+            .ToList();
+        var (ok, msg, data) = await OrderSvc.UpdateRoutingOrderAsync(id, r.RoutingMode, recipients, r.AutoRemindHours, ct);
+        if (ok) await cache.RemoveByPrefixAsync($"sign:dash:{tenant.OrgId}");
+        return ok ? Ok(data) : BadRequest(new { error = msg });
+    }
+
+    [HttpGet("envelopes/{id:int}/fields")]
+    public async Task<IActionResult> GetEnvelopeFields(int id, CancellationToken ct)
+    {
+        var (ok, msg, data) = await OrderSvc.GetFieldsAsync(id, ct);
+        return ok ? Ok(data) : NotFound(new { error = msg });
+    }
+
+    [HttpPut("envelopes/{id:int}/fields")]
+    public async Task<IActionResult> SaveEnvelopeFields(int id, [FromBody] SaveEnvelopeFieldsReq r, CancellationToken ct)
+    {
+        var items = (r.Fields ?? new())
+            .Select(f => new EnvelopeFieldInput(
+                f.PageNumber > 0 ? f.PageNumber : (f.Page > 0 ? f.Page : 1),
+                f.X,
+                f.Y,
+                f.Width,
+                f.Height,
+                f.FieldType ?? "Signature",
+                f.RecipientId,
+                f.Label,
+                f.Required ?? true,
+                f.SignerName,
+                f.SignerRole,
+                f.TextValue))
+            .ToList();
+        var (ok, msg, data) = await OrderSvc.SaveFieldsAsync(id, items, ct);
+        return ok ? Ok(data) : BadRequest(new { error = msg });
+    }
+
+    [HttpPost("envelopes/{id:int}/remind-pending")]
+    public async Task<IActionResult> RemindPending(int id, [FromBody] RemindPendingReq? r = null, CancellationToken ct = default)
+    {
+        var (ok, msg, data) = await OrderSvc.RemindPendingSignersAsync(id, r?.Channel, r?.Note, ct);
+        return ok ? Ok(data) : BadRequest(new { ok = false, error = msg });
+    }
+
+    [HttpGet("envelopes/{id:int}/reminders")]
+    public async Task<IActionResult> GetEnvelopeReminders(int id, CancellationToken ct)
+        => Ok(await OrderSvc.GetRemindersAsync(id, ct));
+
+    [HttpGet("templates")]
+    public async Task<IActionResult> GetTemplates(CancellationToken ct)
+        => Ok(await OrderSvc.GetTemplatesAsync(ct));
+
+    [HttpPost("templates")]
+    public async Task<IActionResult> CreateTemplate([FromBody] CreateTemplateRequest r, CancellationToken ct)
+    {
+        var (ok, msg, id) = await OrderSvc.CreateTemplateAsync(r, ct);
+        return ok ? Ok(new { ok, id, msg }) : BadRequest(new { error = msg });
+    }
+
+    [HttpPost("templates/{id:int}/bulk-send")]
+    public async Task<IActionResult> BulkSendFromTemplate(int id, [FromBody] BulkSendTemplateRequest r, CancellationToken ct)
+    {
+        var (ok, msg, data) = await OrderSvc.BulkSendFromTemplateAsync(id, r, ct);
+        if (ok) await cache.RemoveByPrefixAsync($"sign:dash:{tenant.OrgId}");
+        return ok ? Ok(data) : BadRequest(new { ok = false, error = msg });
+    }
+
+    [HttpGet("templates/bulk-batches")]
+    public async Task<IActionResult> GetBulkBatches(CancellationToken ct)
+        => Ok(await OrderSvc.GetBulkBatchesAsync(ct));
 
     // ── Signer Contacts Master CRUD ─────────────────────────────────────────
     [HttpGet("contacts")]
@@ -484,15 +569,19 @@ public class ApiV1Controller(ISignService svc, ICache cache, ITenantContext tena
         e.Id, e.Code, e.DocName, e.Category, e.RoutingMode, e.Content, e.ContentHash,
         status = (int)e.Status, statusText = Ui.Envelope(e.Status).text, statusCss = Ui.Envelope(e.Status).css,
         workflowStage = (int)e.WorkflowStage, workflowStageText = Ui.Stage(e.WorkflowStage).text, workflowStageCss = Ui.Stage(e.WorkflowStage).css,
-        e.SlaHours, e.CreatedAt, e.SentAt, e.ExpiresAt, e.CompletedAt, e.DeclinedAt, e.DeclineReason,
-        signers = e.Signers.OrderBy(s => s.StepOrder).Select(s => new
+        e.SlaHours, e.AutoRemindHours, e.TemplateId, e.BulkSendBatchId, e.CreatedAt, e.SentAt, e.ExpiresAt, e.CompletedAt, e.DeclinedAt, e.DeclineReason,
+        signers = e.Signers.OrderBy(s => s.RoutingOrder > 0 ? s.RoutingOrder : s.StepOrder).ThenBy(s => s.StepOrder).Select(s => new
         {
-            s.Id, s.StepOrder, s.SignerName, s.SignerEmail, s.RoleName, s.AuthMethod, s.CertificateId,
+            s.Id, s.StepOrder, routingOrder = s.RoutingOrder > 0 ? s.RoutingOrder : s.StepOrder,
+            role = string.IsNullOrWhiteSpace(s.Role) ? SigningOrderService.NormalizeRecipientRole(null, s.RoleName) : s.Role,
+            s.SignerName, s.SignerEmail, s.RoleName, s.AuthMethod, s.CertificateId,
             certSubject = s.Certificate?.Subject, certSerial = s.Certificate?.Serial,
             hasActiveOtp = !string.IsNullOrEmpty(s.OtpCode) && (!s.OtpExpiresAt.HasValue || s.OtpExpiresAt.Value > DateTime.UtcNow),
             otpExpiresAt = s.OtpExpiresAt,
             status = (int)s.Status, statusText = Ui.Signer(s.Status).text, statusCss = Ui.Signer(s.Status).css,
-            s.Signature, s.ActivatedAt, s.SignedAt, s.LastRemindedAt, s.ReminderCount, s.RejectReason
+            s.Signature, s.ActivatedAt, s.SignedAt, s.LastRemindedAt,
+            lastRemindedAtUtc = s.LastRemindedAtUtc ?? s.LastRemindedAt,
+            s.ReminderCount, s.RejectReason
         })
     };
 }
@@ -505,8 +594,13 @@ public class RenewReq { public int Years { get; set; } = 1; }
 public class SignReq { public int CertId { get; set; } public string? DocName { get; set; } public string? Content { get; set; } }
 public class VerifyReq { public string? Serial { get; set; } public string? Content { get; set; } public string? Signature { get; set; } }
 public class PublicVerifyReq { public string? Query { get; set; } public string? DocumentHash { get; set; } public string? EnvelopeCode { get; set; } public string? Serial { get; set; } public string? Content { get; set; } public string? Signature { get; set; } }
-public class EnvelopeSignerReq { public string? SignerName { get; set; } public string? SignerEmail { get; set; } public int CertificateId { get; set; } public string? RoleName { get; set; } public string? AuthMethod { get; set; } }
+public class EnvelopeSignerReq { public string? SignerName { get; set; } public string? SignerEmail { get; set; } public int CertificateId { get; set; } public string? RoleName { get; set; } public string? AuthMethod { get; set; } public string? Role { get; set; } public int? RoutingOrder { get; set; } }
 public class EnvelopeReq { public string? DocName { get; set; } public string? Content { get; set; } public bool IsDraft { get; set; } public string? Category { get; set; } public string? RoutingMode { get; set; } public int SlaHours { get; set; } = 72; public List<EnvelopeSignerReq>? Signers { get; set; } }
+public class RoutingRecipientReq { public int RecipientId { get; set; } public string? Role { get; set; } public int RoutingOrder { get; set; } = 1; public string? SignerName { get; set; } public string? SignerEmail { get; set; } public string? RoleName { get; set; } public int? CertificateId { get; set; } }
+public class RoutingOrderReq { public string? RoutingMode { get; set; } public int? AutoRemindHours { get; set; } public List<RoutingRecipientReq>? Recipients { get; set; } }
+public class EnvelopeFieldReq { public int PageNumber { get; set; } = 1; public int Page { get; set; } public double X { get; set; } public double Y { get; set; } public double Width { get; set; } = 176; public double Height { get; set; } = 68; public string? FieldType { get; set; } public string? RecipientId { get; set; } public string? Label { get; set; } public bool? Required { get; set; } = true; public string? SignerName { get; set; } public string? SignerRole { get; set; } public string? TextValue { get; set; } }
+public class SaveEnvelopeFieldsReq { public List<EnvelopeFieldReq>? Fields { get; set; } }
+public class RemindPendingReq { public string? Channel { get; set; } public string? Note { get; set; } }
 public class OtpReq { public string? Otp { get; set; } public string? AuthMode { get; set; } public int? CertificateId { get; set; } public string? ConfirmPin { get; set; } }
 public class RejectReq { public string? Reason { get; set; } }
 public class BulkSignReq { public List<int>? EnvelopeIds { get; set; } public int CertificateId { get; set; } public string? ConfirmPin { get; set; } }

@@ -99,7 +99,7 @@ export const api = {
   qrSvgUrl: (text) => `${base}/public/qr.svg?text=${encodeURIComponent(text || 'MINISIGN')}`,
   signlogs: (p) => req(typeof p === 'number' ? `/signlogs?certId=${p}` : `/signlogs${qs(p)}`),
 
-  // Envelopes & Bulk Signing
+  // Envelopes & Bulk Signing & Routing Order / Visual Fields / Templates
   envelopes: (p) => req(`/envelopes${qs(p)}`),
   envelope: (id) => req(`/envelopes/${id}`),
   createEnvelope: (b) => req('/envelopes', { method: 'POST', body: b }),
@@ -107,6 +107,16 @@ export const api = {
   deleteEnvelope: (id) => req(`/envelopes/${id}`, { method: 'DELETE' }),
   publishEnvelope: (id) => req(`/envelopes/${id}/publish`, { method: 'POST' }),
   remindEnvelope: (id) => req(`/envelopes/${id}/remind`, { method: 'POST' }),
+  remindPending: (id, b) => req(`/envelopes/${id}/remind-pending`, { method: 'POST', body: b || {} }),
+  envelopeReminders: (id) => req(`/envelopes/${id}/reminders`),
+  getRoutingOrder: (id) => req(`/envelopes/${id}/routing-order`),
+  updateRoutingOrder: (id, b) => req(`/envelopes/${id}/routing-order`, { method: 'PUT', body: b }),
+  getEnvelopeFields: (id) => req(`/envelopes/${id}/fields`),
+  saveEnvelopeFields: (id, b) => req(`/envelopes/${id}/fields`, { method: 'PUT', body: b }),
+  templates: () => req('/templates'),
+  createTemplate: (b) => req('/templates', { method: 'POST', body: b }),
+  bulkSendTemplate: (id, b) => req(`/templates/${id}/bulk-send`, { method: 'POST', body: b }),
+  bulkBatches: () => req('/templates/bulk-batches'),
   expireOverdue: () => req('/envelopes/expire-overdue', { method: 'POST' }),
   bulkSign: (b) => req('/envelopes/bulk-sign', { method: 'POST', body: b }),
   sendEnvelopeOtp: (id, signerId) => req(`/envelopes/${id}/signers/${signerId}/send-otp`, { method: 'POST' }),

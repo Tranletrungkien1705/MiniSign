@@ -3,6 +3,8 @@ import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { api, fmtDateTime } from '../api'
 import { Badge, Field, Flash, Icon, QrImg } from '../components/Ui'
 import { SignaturePad } from '../components/SignaturePad'
+import { SigningOrderStepper } from '../components/SigningOrderStepper'
+import { PdfFieldPlacer } from '../components/PdfFieldPlacer'
 import { useVinaPageExport } from '../vinacore-ui/index.js'
 
 export function EnvelopeDetailPage() {
@@ -63,8 +65,8 @@ export function EnvelopeDetailPage() {
       if (isNewMode) {
         setE(null)
         setSigners(prev => prev.length ? prev : [
-          { signerName: 'Lê Quang Minh', signerEmail: 'minh.lq@vietnhattrade.vn', roleName: 'Giám đốc', certificateId: String(usable[0]?.id || '') },
-          { signerName: 'Trần Bảo Ngọc', signerEmail: 'ngoc.tb@vietnhattrade.vn', roleName: 'Kế toán trưởng', certificateId: String(usable[1]?.id || usable[0]?.id || '') }
+          { signerName: 'Lê Quang Minh', signerEmail: 'minh.lq@vietnhattrade.vn', role: 'Approver', routingOrder: 1, roleName: 'Giám đốc', certificateId: String(usable[0]?.id || '') },
+          { signerName: 'Trần Bảo Ngọc', signerEmail: 'ngoc.tb@vietnhattrade.vn', role: 'Signer', routingOrder: 2, roleName: 'Kế toán trưởng', certificateId: String(usable[1]?.id || usable[0]?.id || '') }
         ])
         return
       }
@@ -95,9 +97,11 @@ export function EnvelopeDetailPage() {
         setRoutingMode(env.routingMode || 'Sequential')
         setSlaHours(env.slaHours || 72)
         setContent(env.content || '')
-        setSigners((env.signers || []).map(s => ({
+        setSigners((env.signers || []).map((s, idx) => ({
           signerName: s.signerName,
           signerEmail: s.signerEmail,
+          role: s.role || 'Signer',
+          routingOrder: s.routingOrder || s.stepOrder || (idx + 1),
           roleName: s.roleName || 'Người ký',
           certificateId: String(s.certificateId)
         })))
@@ -122,7 +126,7 @@ export function EnvelopeDetailPage() {
 
   // --- New / Edit Mode Helpers ---
   const updateSigner = (idx, patch) => setSigners(prev => prev.map((s, i) => i === idx ? { ...s, ...patch } : s))
-  const addSigner = () => setSigners(prev => [...prev, { signerName: '', signerEmail: '', roleName: `Người ký #${prev.length + 1}`, certificateId: String(certs[0]?.id || '') }])
+  const addSigner = () => setSigners(prev => [...prev, { signerName: '', signerEmail: '', role: 'Signer', routingOrder: prev.length + 1, roleName: `Người ký #${prev.length + 1}`, certificateId: String(certs[0]?.id || '') }])
   const removeSigner = (idx) => setSigners(prev => prev.length > 1 ? prev.filter((_, i) => i !== idx) : prev)
   const pickContact = (idx, contactId) => {
     const c = contacts.find(x => String(x.id) === String(contactId))
@@ -145,7 +149,12 @@ export function EnvelopeDetailPage() {
         slaHours: Number(slaHours || 72),
         content,
         isDraft,
-        signers: signers.map(s => ({ ...s, certificateId: Number(s.certificateId) }))
+        signers: signers.map((s, idx) => ({
+          ...s,
+          role: s.role || 'Signer',
+          routingOrder: Number(s.routingOrder || (idx + 1)),
+          certificateId: Number(s.certificateId)
+        }))
       }
       if (!isNewMode && e) {
         await api.updateEnvelope(e.id, payload)
@@ -364,7 +373,17 @@ export function EnvelopeDetailPage() {
                 <div className="form-grid">
                   <Field label="Họ tên *"><input value={s.signerName} onChange={ev => updateSigner(idx, { signerName: ev.target.value })} /></Field>
                   <Field label="Email"><input value={s.signerEmail} onChange={ev => updateSigner(idx, { signerEmail: ev.target.value })} /></Field>
-                  <Field label="Vai trò"><input value={s.roleName} onChange={ev => updateSigner(idx, { roleName: ev.target.value })} /></Field>
+                  <Field label="Phân loại vai trò">
+                    <select value={s.role || 'Signer'} onChange={ev => updateSigner(idx, { role: ev.target.value })}>
+                      <option value="Approver">Người duyệt (Approver)</option>
+                      <option value="Signer">Người ký (Signer)</option>
+                      <option value="CC">Nhận bản sao (CC)</option>
+                    </select>
+                  </Field>
+                  <Field label="Thứ tự định tuyến">
+                    <input type="number" min="1" max="20" value={s.routingOrder || (idx + 1)} onChange={ev => updateSigner(idx, { routingOrder: Number(ev.target.value) || 1 })} />
+                  </Field>
+                  <Field label="Chức danh hiển thị"><input value={s.roleName} onChange={ev => updateSigner(idx, { roleName: ev.target.value })} /></Field>
                   <Field label="Chứng thư RSA *">
                     <select value={s.certificateId} onChange={ev => updateSigner(idx, { certificateId: ev.target.value })}>
                       {certs.map(c => <option key={c.id} value={c.id}>{c.subject}</option>)}
@@ -423,15 +442,7 @@ export function EnvelopeDetailPage() {
           </div>
         </div>
 
-        <div className="stepper">
-          {(e.signers || []).map((s, i) => (
-            <div key={s.id} className={`step-node ${s.status === 2 ? 'done' : s.status === 1 ? 'active' : s.status === 3 ? 'err' : ''}`}>
-              <div className="step-dot">{s.status === 2 ? '✓' : s.status === 3 ? '✕' : s.stepOrder}</div>
-              <span className="step-label">{s.signerName}</span>
-              {i < e.signers.length - 1 && <div className="step-line" />}
-            </div>
-          ))}
-        </div>
+        <SigningOrderStepper envelope={e} onChanged={load} onFlash={flash} />
       </div>
 
       {/* Split Workspace: Left Document Preview + Right 4 Tabs */}
@@ -515,6 +526,9 @@ export function EnvelopeDetailPage() {
             </button>
             <button type="button" className={`tab-btn ${tab === 'sla' ? 'active' : ''}`} onClick={() => setTab('sla')}>
               4. Nhắc ký / SLA ({totalReminders})
+            </button>
+            <button type="button" className={`tab-btn ${tab === 'placer' ? 'active' : ''}`} onClick={() => setTab('placer')}>
+              5. Tọa độ PDF (Placer)
             </button>
           </div>
 
@@ -742,7 +756,21 @@ export function EnvelopeDetailPage() {
                   <div className="muted">Theo dõi số lần gửi nhắc ký theo từng người ký và cảnh báo hồ sơ quá hạn</div>
                 </div>
                 <div className="row">
-                  {e.status === 1 && <button type="button" className="btn sm" onClick={doRemind}><Icon name="bell" size={14} /> Gửi nhắc ký ngay</button>}
+                  {e.status === 1 && (
+                    <button
+                      type="button"
+                      className="btn warning sm"
+                      onClick={async () => {
+                        try {
+                          const r = await api.remindPending(e.id, { channel: 'Email' })
+                          flash(true, r.data?.msg || 'Đã gửi nhắc người ký chưa hoàn tất.')
+                          await load()
+                        } catch (ex) { flash(false, ex.message) }
+                      }}
+                    >
+                      <Icon name="bell" size={14} /> Nhắc người ký chưa hoàn tất
+                    </button>
+                  )}
                   <button type="button" className="btn ghost sm" onClick={doExpireCheck}>Quét quá hạn SLA</button>
                 </div>
               </div>
@@ -772,6 +800,11 @@ export function EnvelopeDetailPage() {
                 </table>
               </div>
             </div>
+          )}
+
+          {/* TAB 5: Interactive PDF Field Placer */}
+          {tab === 'placer' && (
+            <PdfFieldPlacer envelope={e} onFlash={flash} onSaved={load} />
           )}
         </div>
       </div>

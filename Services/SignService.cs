@@ -9,7 +9,7 @@ namespace MiniSign.Services;
 public record SignResult(bool ok, string msg, string? hash, string? signature, string? serial, string? algo);
 public record VerifyResult(bool valid, string msg, string? subject, string? serial, DateTime? signedAt, string? certStatus = null, string? verdictCode = null);
 public record SignDash(int Certs, int Active, int Signs, List<Certificate> RecentCerts, List<SignLog> RecentSigns);
-public record CreateSignerInput(string SignerName, string SignerEmail, int CertificateId, string? RoleName = null, string? AuthMethod = null);
+public record CreateSignerInput(string SignerName, string SignerEmail, int CertificateId, string? RoleName = null, string? AuthMethod = null, string? Role = null, int? RoutingOrder = null);
 public record BulkSignItemResult(int EnvelopeId, string Code, bool Ok, string Msg);
 public record BulkSignResult(bool Ok, string Msg, int SignedCount, int FailedCount, List<BulkSignItemResult> Results);
 
@@ -628,11 +628,14 @@ public class SignService(AppDbContext db) : ISignService
         for (int i = 0; i < signers.Count; i++)
         {
             var s = signers[i];
-            var activeAtCreate = !isDraft && (i == 0 || isParallel);
-            db.EnvelopeSigners.Add(new EnvelopeSigner
+            var order = s.RoutingOrder is > 0 ? s.RoutingOrder.Value : (i + 1);
+            var role = SigningOrderService.NormalizeRecipientRole(s.Role, s.RoleName);
+            env.Signers.Add(new EnvelopeSigner
             {
                 EnvelopeId = env.Id,
                 StepOrder = i + 1,
+                RoutingOrder = order,
+                Role = role,
                 SignerName = s.SignerName.Trim(),
                 SignerEmail = (s.SignerEmail ?? "").Trim(),
                 RoleName = string.IsNullOrWhiteSpace(s.RoleName) ? $"Người ký #{i + 1}" : s.RoleName.Trim(),
@@ -640,10 +643,11 @@ public class SignService(AppDbContext db) : ISignService
                 CertificateId = s.CertificateId,
                 OtpCode = RandomNumberGenerator.GetInt32(100000, 999999).ToString(),
                 OtpExpiresAt = now.AddMinutes(15),
-                ActivatedAt = activeAtCreate ? now : null,
-                Status = activeAtCreate ? SignerStatus.Pending : SignerStatus.Waiting
+                Status = SignerStatus.Waiting
             });
         }
+        if (!isDraft)
+            SigningOrderService.ApplyTurnProgression(env, now);
         await db.SaveChangesAsync();
         return (true, isDraft ? "Đã lưu bản nháp hồ sơ trình ký." : "Đã phát hành hồ sơ trình ký.", env.Id);
     }
@@ -676,17 +680,20 @@ public class SignService(AppDbContext db) : ISignService
                 if (cert == null || !cert.IsUsable) return (false, $"Chứng thư của {s.SignerName} không hợp lệ.");
             }
             db.EnvelopeSigners.RemoveRange(env.Signers);
+            env.Signers.Clear();
             var now = DateTime.UtcNow;
             var isDraft = env.Status == EnvelopeStatus.Draft;
-            var isParallel = string.Equals(env.RoutingMode, "Parallel", StringComparison.OrdinalIgnoreCase);
             for (int i = 0; i < signers.Count; i++)
             {
                 var s = signers[i];
-                var active = !isDraft && (i == 0 || isParallel);
-                db.EnvelopeSigners.Add(new EnvelopeSigner
+                var order = s.RoutingOrder is > 0 ? s.RoutingOrder.Value : (i + 1);
+                var role = SigningOrderService.NormalizeRecipientRole(s.Role, s.RoleName);
+                var item = new EnvelopeSigner
                 {
                     EnvelopeId = env.Id,
                     StepOrder = i + 1,
+                    RoutingOrder = order,
+                    Role = role,
                     SignerName = s.SignerName.Trim(),
                     SignerEmail = (s.SignerEmail ?? "").Trim(),
                     RoleName = string.IsNullOrWhiteSpace(s.RoleName) ? $"Người ký #{i + 1}" : s.RoleName.Trim(),
@@ -694,10 +701,13 @@ public class SignService(AppDbContext db) : ISignService
                     CertificateId = s.CertificateId,
                     OtpCode = RandomNumberGenerator.GetInt32(100000, 999999).ToString(),
                     OtpExpiresAt = now.AddMinutes(15),
-                    ActivatedAt = active ? now : null,
-                    Status = active ? SignerStatus.Pending : SignerStatus.Waiting
-                });
+                    Status = SignerStatus.Waiting
+                };
+                env.Signers.Add(item);
+                db.EnvelopeSigners.Add(item);
             }
+            if (!isDraft)
+                SigningOrderService.ApplyTurnProgression(env, now);
         }
 
         await db.SaveChangesAsync();
@@ -717,22 +727,11 @@ public class SignService(AppDbContext db) : ISignService
         env.SentAt = now;
         env.ExpiresAt = now.AddHours(env.SlaHours > 0 ? env.SlaHours : 72);
 
-        var isParallel = string.Equals(env.RoutingMode, "Parallel", StringComparison.OrdinalIgnoreCase);
-        var ordered = env.Signers.OrderBy(s => s.StepOrder).ToList();
-        for (int i = 0; i < ordered.Count; i++)
-        {
-            var s = ordered[i];
-            if (i == 0 || isParallel)
-            {
-                s.Status = SignerStatus.Pending;
-                s.ActivatedAt = now;
-                if (string.IsNullOrEmpty(s.OtpCode)) s.OtpCode = RandomNumberGenerator.GetInt32(100000, 999999).ToString();
-                s.OtpExpiresAt = now.AddMinutes(15);
-            }
-        }
+        SigningOrderService.ApplyTurnProgression(env, now);
+        var firstActive = env.Signers.Where(s => s.Status == SignerStatus.Pending).OrderBy(s => s.RoutingOrder).ThenBy(s => s.StepOrder).FirstOrDefault();
 
         await db.SaveChangesAsync();
-        return (true, $"Đã phát hành hồ sơ {env.Code} tới {ordered[0].SignerName}.");
+        return (true, $"Đã phát hành hồ sơ {env.Code} tới {firstActive?.SignerName ?? env.Signers.First().SignerName}.");
     }
 
     public async Task<(bool ok, string msg)> DeleteEnvelopeAsync(int id)
@@ -760,8 +759,22 @@ public class SignService(AppDbContext db) : ISignService
         {
             s.ReminderCount++;
             s.LastRemindedAt = now;
+            s.LastRemindedAtUtc = now;
             if (string.IsNullOrEmpty(s.OtpCode)) s.OtpCode = RandomNumberGenerator.GetInt32(100000, 999999).ToString();
             s.OtpExpiresAt = now.AddMinutes(15);
+            db.SignerReminderLogs.Add(new SignerReminderLog
+            {
+                OrgId = env.OrgId,
+                EnvelopeId = env.Id,
+                EnvelopeCode = env.Code,
+                SignerId = s.Id,
+                SignerName = s.SignerName,
+                SignerEmail = s.SignerEmail,
+                RoutingOrder = s.RoutingOrder > 0 ? s.RoutingOrder : s.StepOrder,
+                Channel = "Email",
+                Message = $"Nhắc ký hồ sơ {env.Code} ({env.DocName})",
+                SentAtUtc = now
+            });
         }
         await db.SaveChangesAsync();
         var names = string.Join(", ", active.Select(s => s.SignerName));
@@ -816,7 +829,8 @@ public class SignService(AppDbContext db) : ISignService
         if (env.Status != EnvelopeStatus.Pending) return (false, "Hồ sơ không ở trạng thái chờ ký.");
         var signer = env.Signers.FirstOrDefault(s => s.Id == signerId);
         if (signer == null) return (false, "Không tìm thấy người ký.");
-        if (signer.Status != SignerStatus.Pending) return (false, "Chưa đến lượt ký hoặc đã xử lý.");
+        var (gateOk, gateMsg) = SigningOrderService.ValidateTurnGate(env, signer);
+        if (!gateOk) return (false, gateMsg);
         if (string.IsNullOrEmpty(signer.OtpCode))
             return (false, "Chưa có mã OTP hiệu lực. Vui lòng gửi mã OTP mới.");
         if (signer.OtpExpiresAt.HasValue && signer.OtpExpiresAt.Value < DateTime.UtcNow)
@@ -841,7 +855,8 @@ public class SignService(AppDbContext db) : ISignService
         if (env.Status != EnvelopeStatus.Pending) return (false, "Hồ sơ không ở trạng thái chờ ký.");
         var signer = env.Signers.FirstOrDefault(s => s.Id == signerId);
         if (signer == null) return (false, "Không tìm thấy người ký.");
-        if (signer.Status != SignerStatus.Pending) return (false, "Chưa đến lượt ký hoặc đã xử lý.");
+        var (gateOk, gateMsg) = SigningOrderService.ValidateTurnGate(env, signer);
+        if (!gateOk) return (false, gateMsg);
         if (string.IsNullOrWhiteSpace(confirmPin) || confirmPin.Trim().Length < 4)
             return (false, "Cần mã PIN / Xác nhận chứng thư tối thiểu 4 ký tự.");
 
@@ -863,36 +878,12 @@ public class SignService(AppDbContext db) : ISignService
         signer.OtpCode = "";
         signer.OtpExpiresAt = null;
 
-        var next = env.Signers.Where(s => s.StepOrder > signer.StepOrder && s.Status == SignerStatus.Waiting)
-            .OrderBy(s => s.StepOrder).FirstOrDefault();
-        var anyPending = env.Signers.Any(s => s.Id != signer.Id && s.Status == SignerStatus.Pending);
-
-        if (next != null)
-        {
-            next.Status = SignerStatus.Pending;
-            next.ActivatedAt ??= now;
-            if (string.IsNullOrEmpty(next.OtpCode))
-                next.OtpCode = RandomNumberGenerator.GetInt32(100000, 999999).ToString();
-            next.OtpExpiresAt = now.AddMinutes(15);
-            env.WorkflowStage = signer.StepOrder == 1 ? WorkflowStage.Signer1Signed : WorkflowStage.Signer2Signed;
-        }
-        else if (anyPending)
-        {
-            env.WorkflowStage = signer.StepOrder == 1 ? WorkflowStage.Signer1Signed : WorkflowStage.Signer2Signed;
-        }
-        else
-        {
-            env.Status = EnvelopeStatus.Completed;
-            env.WorkflowStage = WorkflowStage.Completed;
-            env.CompletedAt = now;
-        }
+        var (allDone, msg) = SigningOrderService.ApplyTurnProgression(env, now);
 
         await db.SaveChangesAsync();
-        return (true, next != null
-            ? $"Đã ký bước {signer.StepOrder}, chuyển sang {next.SignerName}."
-            : anyPending
-                ? $"Đã ký bước {signer.StepOrder}, đang chờ thành viên song song còn lại."
-                : "Đã hoàn tất toàn bộ chữ ký trên hồ sơ.");
+        return (true, allDone
+            ? "Đã hoàn tất toàn bộ chữ ký trên hồ sơ."
+            : $"Đã ký bước {signer.StepOrder}, {msg}");
     }
 
     public async Task<(bool ok, string msg)> RejectEnvelopeStepAsync(int envelopeId, int signerId, string? reason)

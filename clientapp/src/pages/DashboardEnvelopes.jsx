@@ -3,6 +3,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom'
 import { api, fmtDateTime, fmtNum } from '../api'
 import { Badge, Drawer, Field, Flash, Icon, Modal, Pager, QrImg } from '../components/Ui'
 import { SignaturePad } from '../components/SignaturePad'
+import { BulkEnvelopeCsvModal } from '../components/BulkEnvelopeCsvModal'
 import { VinaWorkflowMap, useVinaPageExport } from '../vinacore-ui/index.js'
 
 export function Dashboard() {
@@ -327,6 +328,7 @@ export function Envelopes() {
   const [editEnv, setEditEnv] = useState(null)
   const [showCreate, setShowCreate] = useState(false)
   const [showBulkModal, setShowBulkModal] = useState(false)
+  const [showCsvBulkModal, setShowCsvBulkModal] = useState(false)
   const [msg, setMsg] = useState(null)
 
   const load = async (p = page, ps = pageSize) => {
@@ -473,9 +475,14 @@ export function Envelopes() {
               <h1 className="card-title">Cấu hình &amp; Giám sát Luồng Ký Tuần tự / Song song (B3)</h1>
               <div className="muted">So sánh hồ sơ định tuyến Sequential (theo thứ tự #1 → #2 → #3) vs Parallel (đồng thời) và điều chỉnh bước ký</div>
             </div>
-            <button type="button" className="btn sm" onClick={() => nav('/envelopes/new')}>
-              <Icon name="plus" size={14} /> Thiết lập Hồ sơ &amp; Luồng mới
-            </button>
+            <div className="row" style={{ gap: 8 }}>
+              <button type="button" className="btn ghost sm" onClick={() => setShowCsvBulkModal(true)}>
+                <Icon name="send" size={14} /> Gửi hàng loạt từ Mẫu (CSV)
+              </button>
+              <button type="button" className="btn sm" onClick={() => nav('/envelopes/new')}>
+                <Icon name="plus" size={14} /> Thiết lập Hồ sơ &amp; Luồng mới
+              </button>
+            </div>
           </div>
           <div className="kpi-grid">
             <div className="kpi"><div className="kpi-label">Luồng Tuần tự (Sequential)</div><div className="kpi-val">{seqEnvs.length}</div><div className="kpi-sub"><span>Ký chặt chẽ từng cấp duyệt</span></div></div>
@@ -586,6 +593,9 @@ export function Envelopes() {
                 <Icon name="pen" size={14} /> Ký hàng loạt ({selectedIds.length})
               </button>
             )}
+            <button type="button" className="btn ghost sm" onClick={() => setShowCsvBulkModal(true)}>
+              <Icon name="send" size={14} /> Gửi hàng loạt CSV
+            </button>
             <button type="button" className="btn ghost sm" onClick={doExpireCheck}>Kiểm tra quá hạn SLA</button>
             <button type="button" className="btn sm" onClick={() => nav('/envelopes/new')}><Icon name="plus" size={14} /> Tạo hồ sơ mới</button>
           </div>
@@ -695,6 +705,15 @@ export function Envelopes() {
           onDone={(res) => {
             setShowBulkModal(false)
             setMsg({ ok: res.signedCount > 0, text: res.msg })
+            load()
+          }}
+        />
+      )}
+      {showCsvBulkModal && (
+        <BulkEnvelopeCsvModal
+          onClose={() => setShowCsvBulkModal(false)}
+          onDispatched={(res) => {
+            setMsg({ ok: true, text: `Lô ${res.batchCode}: Đã phát hành ${res.successCount}/${res.totalCount} hồ sơ từ mẫu.` })
             load()
           }}
         />

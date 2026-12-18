@@ -70,6 +70,16 @@ const FIELD_TYPES = [
     text: '#115e59',
     badgeBg: '#0f766e',
   },
+  {
+    key: 'TaxStamp',
+    label: 'Con dấu Thuế',
+    defaultW: 114,
+    defaultH: 90,
+    bg: 'rgba(185, 28, 28, 0.11)',
+    border: '#b91c1c',
+    text: '#7f1d1d',
+    badgeBg: '#b91c1c',
+  },
 ]
 
 const FIELD_TYPE_MAP = {
@@ -1124,7 +1134,7 @@ export function VisualLtvSignPage() {
                         {meta.label}
                       </span>
 
-                      {f.fieldType === 'CompanyStamp' || f.fieldType === 'Stamp' ? (
+                      {f.fieldType === 'CompanyStamp' || f.fieldType === 'Stamp' || f.fieldType === 'TaxStamp' ? (
                         <div style={{
                           width: '58%',
                           maxWidth: 54,

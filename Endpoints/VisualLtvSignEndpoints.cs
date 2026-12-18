@@ -23,7 +23,7 @@ public static class VisualLtvSignEndpoints
 
     private static readonly HashSet<string> AllowedFieldTypes = new(StringComparer.OrdinalIgnoreCase)
     {
-        "Signature", "CompanyStamp", "SignDate", "Initial", "Date", "Text", "Stamp"
+        "Signature", "CompanyStamp", "SignDate", "Initial", "Date", "Text", "Stamp", "TaxStamp"
     };
 
     public static IEndpointRouteBuilder MapVisualLtvSignEndpoints(this IEndpointRouteBuilder endpoints)

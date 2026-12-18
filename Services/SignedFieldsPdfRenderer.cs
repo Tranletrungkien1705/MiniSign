@@ -188,7 +188,7 @@ public static class SignedFieldsPdfRenderer
     public static string NormalizeType(string? raw)
     {
         var t = (raw ?? "Signature").Trim();
-        if (t.Equals("CompanyStamp", StringComparison.OrdinalIgnoreCase) || t.Equals("Stamp", StringComparison.OrdinalIgnoreCase))
+        if (t.Equals("CompanyStamp", StringComparison.OrdinalIgnoreCase) || t.Equals("Stamp", StringComparison.OrdinalIgnoreCase) || t.Equals("TaxStamp", StringComparison.OrdinalIgnoreCase))
             return "Stamp";
         if (t.Equals("SignDate", StringComparison.OrdinalIgnoreCase) || t.Equals("Date", StringComparison.OrdinalIgnoreCase))
             return "Date";

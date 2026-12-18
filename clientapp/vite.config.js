@@ -9,7 +9,16 @@ export default defineConfig({
     sourcemap: false,
     outDir: '../wwwroot',
     emptyOutDir: false,
-    assetsDir: 'assets'
+    assetsDir: 'assets',
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (id.includes('node_modules')) return 'vendor'
+          if (id.includes('vinacore-ui') || id.includes('@vinacore/ui-kit')) return 'vinacore-ui'
+          return undefined
+        }
+      }
+    }
   },
   server: {
     proxy: { '/api': 'http://localhost:5080' }

@@ -630,6 +630,163 @@ public static class Seeder
             });
             await db.SaveChangesAsync();
         }
+
+        // Backfill RoutingOrder / LastRemindedAtUtc on existing EnvelopeSigners
+        var unalignedSigners = await db.EnvelopeSigners.IgnoreQueryFilters()
+            .Where(s => s.RoutingOrder <= 0 || (s.LastRemindedAt != null && s.LastRemindedAtUtc == null))
+            .ToListAsync();
+        if (unalignedSigners.Count > 0)
+        {
+            foreach (var s in unalignedSigners)
+            {
+                if (s.RoutingOrder <= 0) s.RoutingOrder = Math.Max(1, s.StepOrder);
+                if (s.LastRemindedAt != null && s.LastRemindedAtUtc == null) s.LastRemindedAtUtc = s.LastRemindedAt;
+                if (string.IsNullOrWhiteSpace(s.Role)) s.Role = "Signer";
+            }
+            await db.SaveChangesAsync();
+        }
+
+        // 7. Seed 3 SigningTemplates cho quy trình ký theo thứ tự & gửi hàng loạt CSV
+        var existingTplCodes = (await db.SigningTemplates.IgnoreQueryFilters().Where(t => t.OrgId == orgId).Select(t => t.Code).ToListAsync())
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var defaultCertId = c1?.Id ?? 1;
+        var secondCertId = c2?.Id ?? defaultCertId;
+        var thirdCertId = c3?.Id ?? secondCertId;
+
+        var tplList = new[]
+        {
+            new SigningTemplate
+            {
+                OrgId = orgId,
+                Code = "TPL-HDLD-2026",
+                Name = "Hợp đồng Lao động Điện tử (HR Bulk CSV)",
+                Category = "Hợp đồng lao động",
+                DocNamePattern = "HDLD_{{HoTen}}_{{MaNV}}.pdf",
+                ContentTemplate = "HỢP ĐỒNG LAO ĐỘNG ĐIỆN TỬ\nNhân sự: {{HoTen}} (Email: {{Email}}) · Mã NV: {{MaNV}} · Chức danh: {{ChucDanh}} · Bộ phận: {{PhongBan}}.\nMức lương thỏa thuận: {{MucLuong}} VNĐ/tháng. Áp dụng ký số theo Luật GDĐT 20/2023/QH15.",
+                DefaultRoutingMode = "Sequential",
+                SlaHours = 72,
+                RolesJson = System.Text.Json.JsonSerializer.Serialize(new object[]
+                {
+                    new { routingOrder = 1, role = "Approver", roleName = "Người duyệt HR", defaultSignerName = "Phạm Thu Hương", defaultSignerEmail = "hr.lead@minisign.vn", certificateId = defaultCertId },
+                    new { routingOrder = 2, role = "Approver", roleName = "Pháp chế rà soát", defaultSignerName = "Cao Thanh Tùng", defaultSignerEmail = "legal@minisign.vn", certificateId = secondCertId },
+                    new { routingOrder = 3, role = "Signer", roleName = "Người lao động", defaultSignerName = "{{HoTen}}", defaultSignerEmail = "{{Email}}", certificateId = thirdCertId },
+                    new { routingOrder = 4, role = "CC", roleName = "Lưu trữ C&B (CC)", defaultSignerName = "Văn thư Nhân sự", defaultSignerEmail = "archive.hr@minisign.vn", certificateId = defaultCertId }
+                }),
+                FieldsJson = System.Text.Json.JsonSerializer.Serialize(new object[]
+                {
+                    new { pageNumber = 1, x = 58.0, y = 600.0, width = 176.0, height = 68.0, fieldType = "Signature", recipientId = "1", label = "Chữ ký Người duyệt HR", required = true },
+                    new { pageNumber = 1, x = 350.0, y = 600.0, width = 176.0, height = 68.0, fieldType = "Signature", recipientId = "3", label = "Chữ ký Người lao động", required = true },
+                    new { pageNumber = 1, x = 350.0, y = 682.0, width = 130.0, height = 36.0, fieldType = "Date", recipientId = "3", label = "Ngày ký nhận việc", required = true },
+                    new { pageNumber = 1, x = 224.0, y = 590.0, width = 114.0, height = 90.0, fieldType = "TaxStamp", recipientId = "1", label = "Con dấu Pháp nhân", required = true }
+                })
+            },
+            new SigningTemplate
+            {
+                OrgId = orgId,
+                Code = "TPL-DAILY-2026",
+                Name = "Hợp đồng Đại lý Phân phối 3S & Bảo lãnh",
+                Category = "Hợp đồng đại lý",
+                DocNamePattern = "HD_DaiLy_{{TenDaiLy}}_{{MaSoThue}}.pdf",
+                ContentTemplate = "HỢP ĐỒNG ĐẠI LÝ PHÂN PHỐI CHÍNH THỨC\nĐại lý: {{TenDaiLy}} · MST: {{MaSoThue}} · Đại diện: {{HoTen}} ({{Email}}).\nHạn mức tín dụng: {{HanMuc}} VNĐ · Khu vực: {{KhuVuc}}.",
+                DefaultRoutingMode = "Sequential",
+                SlaHours = 96,
+                RolesJson = System.Text.Json.JsonSerializer.Serialize(new object[]
+                {
+                    new { routingOrder = 1, role = "Approver", roleName = "Giám đốc Kinh doanh Vùng", defaultSignerName = "Nguyễn Minh Hoàng", defaultSignerEmail = "sales.dir@minisign.vn", certificateId = defaultCertId },
+                    new { routingOrder = 2, role = "Approver", roleName = "Pháp chế Doanh nghiệp", defaultSignerName = "Đỗ Quỳnh Trang", defaultSignerEmail = "legal@minisign.vn", certificateId = secondCertId },
+                    new { routingOrder = 3, role = "Signer", roleName = "Đại diện Đại lý", defaultSignerName = "{{HoTen}}", defaultSignerEmail = "{{Email}}", certificateId = thirdCertId },
+                    new { routingOrder = 4, role = "Signer", roleName = "Văn thư đóng dấu Thuế", defaultSignerName = "Văn thư Tổng hợp", defaultSignerEmail = "vanthu@minisign.vn", certificateId = defaultCertId }
+                }),
+                FieldsJson = System.Text.Json.JsonSerializer.Serialize(new object[]
+                {
+                    new { pageNumber = 1, x = 468.0, y = 740.0, width = 88.0, height = 42.0, fieldType = "Initial", recipientId = "2", label = "Nháy Pháp chế", required = true },
+                    new { pageNumber = 1, x = 60.0, y = 608.0, width = 176.0, height = 68.0, fieldType = "Signature", recipientId = "1", label = "Đại diện Hãng", required = true },
+                    new { pageNumber = 1, x = 352.0, y = 608.0, width = 176.0, height = 68.0, fieldType = "Signature", recipientId = "3", label = "Đại diện Đại lý", required = true },
+                    new { pageNumber = 1, x = 220.0, y = 592.0, width = 118.0, height = 94.0, fieldType = "TaxStamp", recipientId = "4", label = "Con dấu Thuế & Pháp nhân", required = true }
+                })
+            },
+            new SigningTemplate
+            {
+                OrgId = orgId,
+                Code = "TPL-NDA-2026",
+                Name = "Thỏa thuận Bảo mật NDA Song song (Parallel)",
+                Category = "Thỏa thuận bảo mật",
+                DocNamePattern = "NDA_{{HoTen}}_{{CongTy}}.pdf",
+                ContentTemplate = "THỎA THUẬN BẢO MẬT THÔNG TIN (NDA)\nBên tiếp nhận: {{HoTen}} · Tổ chức: {{CongTy}} ({{Email}}).\nHiệu lực cam kết bảo mật dữ liệu theo NĐ 13/2023/NĐ-CP: 36 tháng kể từ ngày ký.",
+                DefaultRoutingMode = "Parallel",
+                SlaHours = 48,
+                RolesJson = System.Text.Json.JsonSerializer.Serialize(new object[]
+                {
+                    new { routingOrder = 1, role = "Signer", roleName = "Đại diện Bên tiết lộ", defaultSignerName = "Lê Quang Minh", defaultSignerEmail = "minh.lq@minisign.vn", certificateId = defaultCertId },
+                    new { routingOrder = 1, role = "Signer", roleName = "Đối tác tiếp nhận", defaultSignerName = "{{HoTen}}", defaultSignerEmail = "{{Email}}", certificateId = secondCertId },
+                    new { routingOrder = 2, role = "CC", roleName = "Kiểm toán nội bộ (CC)", defaultSignerName = "Ban Kiểm soát", defaultSignerEmail = "audit@minisign.vn", certificateId = defaultCertId }
+                }),
+                FieldsJson = System.Text.Json.JsonSerializer.Serialize(new object[]
+                {
+                    new { pageNumber = 1, x = 64.0, y = 610.0, width = 176.0, height = 68.0, fieldType = "Signature", recipientId = "1", label = "Bên A ký song song", required = true },
+                    new { pageNumber = 1, x = 352.0, y = 610.0, width = 176.0, height = 68.0, fieldType = "Signature", recipientId = "2", label = "Đối tác ký song song", required = true },
+                    new { pageNumber = 1, x = 352.0, y = 690.0, width = 140.0, height = 34.0, fieldType = "Date", recipientId = "2", label = "Ngày xác nhận NDA", required = true }
+                })
+            }
+        };
+
+        var addedTpl = false;
+        foreach (var tpl in tplList)
+        {
+            if (!existingTplCodes.Contains(tpl.Code))
+            {
+                db.SigningTemplates.Add(tpl);
+                addedTpl = true;
+            }
+        }
+        if (addedTpl) await db.SaveChangesAsync();
+
+        // 8. Seed EnvelopeFields for first envelope if empty
+        var firstEnv = await db.SignEnvelopes.IgnoreQueryFilters()
+            .Include(e => e.Signers)
+            .Where(e => e.OrgId == orgId)
+            .OrderBy(e => e.Id)
+            .FirstOrDefaultAsync();
+        if (firstEnv != null && !await db.EnvelopeFields.IgnoreQueryFilters().AnyAsync(f => f.EnvelopeId == firstEnv.Id))
+        {
+            var sList = firstEnv.Signers.OrderBy(s => s.StepOrder).ToList();
+            var r1 = sList.ElementAtOrDefault(0);
+            var r2 = sList.ElementAtOrDefault(1) ?? r1;
+            if (r1 != null)
+            {
+                db.EnvelopeFields.AddRange(
+                    new EnvelopeField
+                    {
+                        OrgId = orgId, EnvelopeId = firstEnv.Id, PageNumber = 1,
+                        X = 56, Y = 590, Width = 180, Height = 70, FieldType = "Signature",
+                        RecipientId = r1.Id.ToString(), SignerName = r1.SignerName, SignerRole = r1.RoleName,
+                        Label = "Chữ ký Bên A", Required = true
+                    },
+                    new EnvelopeField
+                    {
+                        OrgId = orgId, EnvelopeId = firstEnv.Id, PageNumber = 1,
+                        X = 246, Y = 582, Width = 110, Height = 88, FieldType = "TaxStamp",
+                        RecipientId = r1.Id.ToString(), SignerName = r1.SignerName, SignerRole = "Đóng dấu",
+                        Label = "Con dấu Thuế / Pháp nhân", Required = true
+                    },
+                    new EnvelopeField
+                    {
+                        OrgId = orgId, EnvelopeId = firstEnv.Id, PageNumber = 1,
+                        X = 368, Y = 590, Width = 180, Height = 70, FieldType = "Signature",
+                        RecipientId = r2!.Id.ToString(), SignerName = r2.SignerName, SignerRole = r2.RoleName,
+                        Label = "Chữ ký Bên B", Required = true
+                    },
+                    new EnvelopeField
+                    {
+                        OrgId = orgId, EnvelopeId = firstEnv.Id, PageNumber = 1,
+                        X = 368, Y = 672, Width = 140, Height = 36, FieldType = "Date",
+                        RecipientId = r2.Id.ToString(), SignerName = r2.SignerName, SignerRole = r2.RoleName,
+                        Label = "Ngày ký xác nhận", Required = true
+                    }
+                );
+                await db.SaveChangesAsync();
+            }
+        }
     }
 
     private static string Sha256Hex(string text)
@@ -672,16 +829,37 @@ public static class Seeder
             "ALTER TABLE \"SignEnvelopes\" ADD COLUMN \"ExpiresAt\" TEXT NULL",
             "ALTER TABLE \"SignEnvelopes\" ADD COLUMN \"DeclinedAt\" TEXT NULL",
             "ALTER TABLE \"SignEnvelopes\" ADD COLUMN \"DeclineReason\" TEXT NULL",
+            "ALTER TABLE \"SignEnvelopes\" ADD COLUMN \"AutoRemindHours\" INTEGER NOT NULL DEFAULT 24",
+            "ALTER TABLE \"SignEnvelopes\" ADD COLUMN \"TemplateId\" INTEGER NULL",
+            "ALTER TABLE \"SignEnvelopes\" ADD COLUMN \"BulkSendBatchId\" INTEGER NULL",
             "CREATE UNIQUE INDEX IF NOT EXISTS \"IX_SignEnvelopes_OrgId_Code\" ON \"SignEnvelopes\" (\"OrgId\", \"Code\")",
 
             "CREATE TABLE IF NOT EXISTS \"EnvelopeSigners\" (\"Id\" INTEGER NOT NULL CONSTRAINT \"PK_EnvelopeSigners\" PRIMARY KEY AUTOINCREMENT, \"OrgId\" TEXT NOT NULL, \"EnvelopeId\" INTEGER NOT NULL, \"StepOrder\" INTEGER NOT NULL, \"SignerName\" TEXT NOT NULL, \"SignerEmail\" TEXT NOT NULL, \"CertificateId\" INTEGER NOT NULL, \"OtpCode\" TEXT NOT NULL, \"OtpExpiresAt\" TEXT NULL, \"Status\" INTEGER NOT NULL, \"Signature\" TEXT NULL, \"SignedAt\" TEXT NULL, \"RejectReason\" TEXT NULL)",
             "ALTER TABLE \"EnvelopeSigners\" ADD COLUMN \"OtpExpiresAt\" TEXT NULL",
             "ALTER TABLE \"EnvelopeSigners\" ADD COLUMN \"RoleName\" TEXT NOT NULL DEFAULT 'Signer'",
+            "ALTER TABLE \"EnvelopeSigners\" ADD COLUMN \"Role\" TEXT NOT NULL DEFAULT 'Signer'",
+            "ALTER TABLE \"EnvelopeSigners\" ADD COLUMN \"RoutingOrder\" INTEGER NOT NULL DEFAULT 1",
             "ALTER TABLE \"EnvelopeSigners\" ADD COLUMN \"AuthMethod\" TEXT NOT NULL DEFAULT 'EmailOTP'",
             "ALTER TABLE \"EnvelopeSigners\" ADD COLUMN \"ActivatedAt\" TEXT NULL",
             "ALTER TABLE \"EnvelopeSigners\" ADD COLUMN \"LastRemindedAt\" TEXT NULL",
+            "ALTER TABLE \"EnvelopeSigners\" ADD COLUMN \"LastRemindedAtUtc\" TEXT NULL",
             "ALTER TABLE \"EnvelopeSigners\" ADD COLUMN \"ReminderCount\" INTEGER NOT NULL DEFAULT 0",
             "CREATE INDEX IF NOT EXISTS \"IX_EnvelopeSigners_EnvelopeId_StepOrder\" ON \"EnvelopeSigners\" (\"EnvelopeId\", \"StepOrder\")",
+
+            "CREATE TABLE IF NOT EXISTS \"EnvelopeFields\" (\"Id\" INTEGER NOT NULL CONSTRAINT \"PK_EnvelopeFields\" PRIMARY KEY AUTOINCREMENT, \"OrgId\" TEXT NOT NULL, \"EnvelopeId\" INTEGER NOT NULL, \"PageNumber\" INTEGER NOT NULL DEFAULT 1, \"X\" REAL NOT NULL DEFAULT 0, \"Y\" REAL NOT NULL DEFAULT 0, \"Width\" REAL NOT NULL DEFAULT 176, \"Height\" REAL NOT NULL DEFAULT 68, \"FieldType\" TEXT NOT NULL DEFAULT 'Signature', \"RecipientId\" TEXT NULL, \"SignerName\" TEXT NULL, \"SignerRole\" TEXT NULL, \"Label\" TEXT NOT NULL DEFAULT 'Chữ ký số', \"Required\" INTEGER NOT NULL DEFAULT 1, \"TextValue\" TEXT NULL, \"UpdatedAtUtc\" TEXT NOT NULL)",
+            "CREATE INDEX IF NOT EXISTS \"IX_EnvelopeFields_EnvelopeId_PageNumber\" ON \"EnvelopeFields\" (\"EnvelopeId\", \"PageNumber\")",
+
+            "CREATE TABLE IF NOT EXISTS \"SigningTemplates\" (\"Id\" INTEGER NOT NULL CONSTRAINT \"PK_SigningTemplates\" PRIMARY KEY AUTOINCREMENT, \"OrgId\" TEXT NOT NULL, \"Code\" TEXT NOT NULL, \"Name\" TEXT NOT NULL, \"Category\" TEXT NOT NULL DEFAULT 'Hợp đồng', \"DocNamePattern\" TEXT NOT NULL DEFAULT 'HopDong_{{HoTen}}.pdf', \"ContentTemplate\" TEXT NOT NULL DEFAULT '', \"DefaultRoutingMode\" TEXT NOT NULL DEFAULT 'Sequential', \"SlaHours\" INTEGER NOT NULL DEFAULT 72, \"RolesJson\" TEXT NOT NULL DEFAULT '[]', \"FieldsJson\" TEXT NOT NULL DEFAULT '[]', \"IsActive\" INTEGER NOT NULL DEFAULT 1, \"CreatedAtUtc\" TEXT NOT NULL)",
+            "CREATE UNIQUE INDEX IF NOT EXISTS \"IX_SigningTemplates_OrgId_Code\" ON \"SigningTemplates\" (\"OrgId\", \"Code\")",
+
+            "CREATE TABLE IF NOT EXISTS \"BulkSendBatches\" (\"Id\" INTEGER NOT NULL CONSTRAINT \"PK_BulkSendBatches\" PRIMARY KEY AUTOINCREMENT, \"OrgId\" TEXT NOT NULL, \"BatchCode\" TEXT NOT NULL, \"TemplateId\" INTEGER NOT NULL, \"TemplateName\" TEXT NOT NULL DEFAULT '', \"RoutingMode\" TEXT NOT NULL DEFAULT 'Sequential', \"TotalCount\" INTEGER NOT NULL DEFAULT 0, \"SuccessCount\" INTEGER NOT NULL DEFAULT 0, \"FailedCount\" INTEGER NOT NULL DEFAULT 0, \"CreatedBy\" TEXT NOT NULL DEFAULT 'Operator', \"CreatedAtUtc\" TEXT NOT NULL)",
+            "CREATE UNIQUE INDEX IF NOT EXISTS \"IX_BulkSendBatches_OrgId_BatchCode\" ON \"BulkSendBatches\" (\"OrgId\", \"BatchCode\")",
+
+            "CREATE TABLE IF NOT EXISTS \"BulkSendEnvelopes\" (\"Id\" INTEGER NOT NULL CONSTRAINT \"PK_BulkSendEnvelopes\" PRIMARY KEY AUTOINCREMENT, \"OrgId\" TEXT NOT NULL, \"BatchId\" INTEGER NOT NULL, \"TemplateId\" INTEGER NOT NULL, \"EnvelopeId\" INTEGER NULL, \"EnvelopeCode\" TEXT NOT NULL DEFAULT '', \"DocName\" TEXT NOT NULL DEFAULT '', \"RecipientName\" TEXT NOT NULL DEFAULT '', \"RecipientEmail\" TEXT NOT NULL DEFAULT '', \"RowIndex\" INTEGER NOT NULL DEFAULT 0, \"Status\" TEXT NOT NULL DEFAULT 'Sent', \"ErrorMessage\" TEXT NULL, \"DispatchedAtUtc\" TEXT NOT NULL)",
+            "CREATE INDEX IF NOT EXISTS \"IX_BulkSendEnvelopes_BatchId_RowIndex\" ON \"BulkSendEnvelopes\" (\"BatchId\", \"RowIndex\")",
+
+            "CREATE TABLE IF NOT EXISTS \"SignerReminderLogs\" (\"Id\" INTEGER NOT NULL CONSTRAINT \"PK_SignerReminderLogs\" PRIMARY KEY AUTOINCREMENT, \"OrgId\" TEXT NOT NULL, \"EnvelopeId\" INTEGER NOT NULL, \"EnvelopeCode\" TEXT NOT NULL DEFAULT '', \"SignerId\" INTEGER NOT NULL, \"SignerName\" TEXT NOT NULL DEFAULT '', \"SignerEmail\" TEXT NOT NULL DEFAULT '', \"RoutingOrder\" INTEGER NOT NULL DEFAULT 1, \"Channel\" TEXT NOT NULL DEFAULT 'Email', \"Message\" TEXT NOT NULL DEFAULT '', \"SentAtUtc\" TEXT NOT NULL)",
+            "CREATE INDEX IF NOT EXISTS \"IX_SignerReminderLogs_OrgId_EnvelopeId_SentAtUtc\" ON \"SignerReminderLogs\" (\"OrgId\", \"EnvelopeId\", \"SentAtUtc\")",
 
             "CREATE TABLE IF NOT EXISTS \"SignerContacts\" (\"Id\" INTEGER NOT NULL CONSTRAINT \"PK_SignerContacts\" PRIMARY KEY AUTOINCREMENT, \"OrgId\" TEXT NOT NULL, \"ContactCode\" TEXT NOT NULL, \"FullName\" TEXT NOT NULL, \"Email\" TEXT NOT NULL, \"PhoneNumber\" TEXT NULL, \"CompanyName\" TEXT NULL, \"TaxCode\" TEXT NULL, \"JobTitle\" TEXT NULL, \"ContactGroup\" TEXT NOT NULL DEFAULT 'Nội bộ', \"DefaultAuthMethod\" TEXT NOT NULL DEFAULT 'EmailOTP', \"DefaultCertificateId\" INTEGER NULL, \"IsActive\" INTEGER NOT NULL DEFAULT 1, \"CreatedAt\" TEXT NOT NULL)",
             "CREATE UNIQUE INDEX IF NOT EXISTS \"IX_SignerContacts_OrgId_ContactCode\" ON \"SignerContacts\" (\"OrgId\", \"ContactCode\")",
@@ -720,7 +898,7 @@ public static class Seeder
         var def = TenantContext.DefaultOrgId;
         var tables = new[]
         {
-            "Certificates", "SignLogs", "SignEnvelopes", "EnvelopeSigners", "SignerContacts", "VerifyAuditLogs",
+            "Certificates", "SignLogs", "SignEnvelopes", "EnvelopeSigners", "EnvelopeFields", "SigningTemplates", "BulkSendBatches", "BulkSendEnvelopes", "SignerReminderLogs", "SignerContacts", "VerifyAuditLogs",
             "SignGateTenantVaults", "SignGateRequests", "SignGateTsaStamps", "SignGateCrlOcspChecks", "SignGateWebhookEvents", "UsbTokenSessions"
         };
         var sql = new List<string> {
@@ -759,16 +937,37 @@ public static class Seeder
             "ALTER TABLE minisign.\"SignEnvelopes\" ADD COLUMN IF NOT EXISTS \"ExpiresAt\" timestamp NULL",
             "ALTER TABLE minisign.\"SignEnvelopes\" ADD COLUMN IF NOT EXISTS \"DeclinedAt\" timestamp NULL",
             "ALTER TABLE minisign.\"SignEnvelopes\" ADD COLUMN IF NOT EXISTS \"DeclineReason\" text NULL",
+            "ALTER TABLE minisign.\"SignEnvelopes\" ADD COLUMN IF NOT EXISTS \"AutoRemindHours\" integer NOT NULL DEFAULT 24",
+            "ALTER TABLE minisign.\"SignEnvelopes\" ADD COLUMN IF NOT EXISTS \"TemplateId\" integer NULL",
+            "ALTER TABLE minisign.\"SignEnvelopes\" ADD COLUMN IF NOT EXISTS \"BulkSendBatchId\" integer NULL",
             "CREATE UNIQUE INDEX IF NOT EXISTS \"IX_SignEnvelopes_OrgId_Code\" ON minisign.\"SignEnvelopes\" (\"OrgId\", \"Code\")",
 
             $"CREATE TABLE IF NOT EXISTS minisign.\"EnvelopeSigners\" (\"Id\" serial PRIMARY KEY, \"OrgId\" uuid NOT NULL DEFAULT '{def}', \"EnvelopeId\" integer NOT NULL, \"StepOrder\" integer NOT NULL, \"SignerName\" text NOT NULL DEFAULT '', \"SignerEmail\" text NOT NULL DEFAULT '', \"CertificateId\" integer NOT NULL, \"OtpCode\" text NOT NULL DEFAULT '', \"OtpExpiresAt\" timestamp NULL, \"Status\" integer NOT NULL DEFAULT 0, \"Signature\" text NULL, \"SignedAt\" timestamp NULL, \"RejectReason\" text NULL)",
             "ALTER TABLE minisign.\"EnvelopeSigners\" ADD COLUMN IF NOT EXISTS \"OtpExpiresAt\" timestamp NULL",
             "ALTER TABLE minisign.\"EnvelopeSigners\" ADD COLUMN IF NOT EXISTS \"RoleName\" text NOT NULL DEFAULT 'Signer'",
+            "ALTER TABLE minisign.\"EnvelopeSigners\" ADD COLUMN IF NOT EXISTS \"Role\" text NOT NULL DEFAULT 'Signer'",
+            "ALTER TABLE minisign.\"EnvelopeSigners\" ADD COLUMN IF NOT EXISTS \"RoutingOrder\" integer NOT NULL DEFAULT 1",
             "ALTER TABLE minisign.\"EnvelopeSigners\" ADD COLUMN IF NOT EXISTS \"AuthMethod\" text NOT NULL DEFAULT 'EmailOTP'",
             "ALTER TABLE minisign.\"EnvelopeSigners\" ADD COLUMN IF NOT EXISTS \"ActivatedAt\" timestamp NULL",
             "ALTER TABLE minisign.\"EnvelopeSigners\" ADD COLUMN IF NOT EXISTS \"LastRemindedAt\" timestamp NULL",
+            "ALTER TABLE minisign.\"EnvelopeSigners\" ADD COLUMN IF NOT EXISTS \"LastRemindedAtUtc\" timestamp NULL",
             "ALTER TABLE minisign.\"EnvelopeSigners\" ADD COLUMN IF NOT EXISTS \"ReminderCount\" integer NOT NULL DEFAULT 0",
             "CREATE INDEX IF NOT EXISTS \"IX_EnvelopeSigners_EnvelopeId_StepOrder\" ON minisign.\"EnvelopeSigners\" (\"EnvelopeId\", \"StepOrder\")",
+
+            $"CREATE TABLE IF NOT EXISTS minisign.\"EnvelopeFields\" (\"Id\" serial PRIMARY KEY, \"OrgId\" uuid NOT NULL DEFAULT '{def}', \"EnvelopeId\" integer NOT NULL, \"PageNumber\" integer NOT NULL DEFAULT 1, \"X\" double precision NOT NULL DEFAULT 0, \"Y\" double precision NOT NULL DEFAULT 0, \"Width\" double precision NOT NULL DEFAULT 176, \"Height\" double precision NOT NULL DEFAULT 68, \"FieldType\" text NOT NULL DEFAULT 'Signature', \"RecipientId\" text NULL, \"SignerName\" text NULL, \"SignerRole\" text NULL, \"Label\" text NOT NULL DEFAULT 'Chữ ký số', \"Required\" boolean NOT NULL DEFAULT true, \"TextValue\" text NULL, \"UpdatedAtUtc\" timestamp NOT NULL DEFAULT now())",
+            "CREATE INDEX IF NOT EXISTS \"IX_EnvelopeFields_EnvelopeId_PageNumber\" ON minisign.\"EnvelopeFields\" (\"EnvelopeId\", \"PageNumber\")",
+
+            $"CREATE TABLE IF NOT EXISTS minisign.\"SigningTemplates\" (\"Id\" serial PRIMARY KEY, \"OrgId\" uuid NOT NULL DEFAULT '{def}', \"Code\" text NOT NULL DEFAULT '', \"Name\" text NOT NULL DEFAULT '', \"Category\" text NOT NULL DEFAULT 'Hợp đồng', \"DocNamePattern\" text NOT NULL DEFAULT 'HopDong_{{HoTen}}.pdf', \"ContentTemplate\" text NOT NULL DEFAULT '', \"DefaultRoutingMode\" text NOT NULL DEFAULT 'Sequential', \"SlaHours\" integer NOT NULL DEFAULT 72, \"RolesJson\" text NOT NULL DEFAULT '[]', \"FieldsJson\" text NOT NULL DEFAULT '[]', \"IsActive\" boolean NOT NULL DEFAULT true, \"CreatedAtUtc\" timestamp NOT NULL DEFAULT now())",
+            "CREATE UNIQUE INDEX IF NOT EXISTS \"IX_SigningTemplates_OrgId_Code\" ON minisign.\"SigningTemplates\" (\"OrgId\", \"Code\")",
+
+            $"CREATE TABLE IF NOT EXISTS minisign.\"BulkSendBatches\" (\"Id\" serial PRIMARY KEY, \"OrgId\" uuid NOT NULL DEFAULT '{def}', \"BatchCode\" text NOT NULL DEFAULT '', \"TemplateId\" integer NOT NULL DEFAULT 0, \"TemplateName\" text NOT NULL DEFAULT '', \"RoutingMode\" text NOT NULL DEFAULT 'Sequential', \"TotalCount\" integer NOT NULL DEFAULT 0, \"SuccessCount\" integer NOT NULL DEFAULT 0, \"FailedCount\" integer NOT NULL DEFAULT 0, \"CreatedBy\" text NOT NULL DEFAULT 'Operator', \"CreatedAtUtc\" timestamp NOT NULL DEFAULT now())",
+            "CREATE UNIQUE INDEX IF NOT EXISTS \"IX_BulkSendBatches_OrgId_BatchCode\" ON minisign.\"BulkSendBatches\" (\"OrgId\", \"BatchCode\")",
+
+            $"CREATE TABLE IF NOT EXISTS minisign.\"BulkSendEnvelopes\" (\"Id\" serial PRIMARY KEY, \"OrgId\" uuid NOT NULL DEFAULT '{def}', \"BatchId\" integer NOT NULL DEFAULT 0, \"TemplateId\" integer NOT NULL DEFAULT 0, \"EnvelopeId\" integer NULL, \"EnvelopeCode\" text NOT NULL DEFAULT '', \"DocName\" text NOT NULL DEFAULT '', \"RecipientName\" text NOT NULL DEFAULT '', \"RecipientEmail\" text NOT NULL DEFAULT '', \"RowIndex\" integer NOT NULL DEFAULT 0, \"Status\" text NOT NULL DEFAULT 'Sent', \"ErrorMessage\" text NULL, \"DispatchedAtUtc\" timestamp NOT NULL DEFAULT now())",
+            "CREATE INDEX IF NOT EXISTS \"IX_BulkSendEnvelopes_BatchId_RowIndex\" ON minisign.\"BulkSendEnvelopes\" (\"BatchId\", \"RowIndex\")",
+
+            $"CREATE TABLE IF NOT EXISTS minisign.\"SignerReminderLogs\" (\"Id\" serial PRIMARY KEY, \"OrgId\" uuid NOT NULL DEFAULT '{def}', \"EnvelopeId\" integer NOT NULL DEFAULT 0, \"EnvelopeCode\" text NOT NULL DEFAULT '', \"SignerId\" integer NOT NULL DEFAULT 0, \"SignerName\" text NOT NULL DEFAULT '', \"SignerEmail\" text NOT NULL DEFAULT '', \"RoutingOrder\" integer NOT NULL DEFAULT 1, \"Channel\" text NOT NULL DEFAULT 'Email', \"Message\" text NOT NULL DEFAULT '', \"SentAtUtc\" timestamp NOT NULL DEFAULT now())",
+            "CREATE INDEX IF NOT EXISTS \"IX_SignerReminderLogs_OrgId_EnvelopeId_SentAtUtc\" ON minisign.\"SignerReminderLogs\" (\"OrgId\", \"EnvelopeId\", \"SentAtUtc\")",
 
             $"CREATE TABLE IF NOT EXISTS minisign.\"SignerContacts\" (\"Id\" serial PRIMARY KEY, \"OrgId\" uuid NOT NULL DEFAULT '{def}', \"ContactCode\" text NOT NULL DEFAULT '', \"FullName\" text NOT NULL DEFAULT '', \"Email\" text NOT NULL DEFAULT '', \"PhoneNumber\" text NULL, \"CompanyName\" text NULL, \"TaxCode\" text NULL, \"JobTitle\" text NULL, \"ContactGroup\" text NOT NULL DEFAULT 'Nội bộ', \"DefaultAuthMethod\" text NOT NULL DEFAULT 'EmailOTP', \"DefaultCertificateId\" integer NULL, \"IsActive\" boolean NOT NULL DEFAULT true, \"CreatedAt\" timestamp NOT NULL DEFAULT now())",
             "CREATE UNIQUE INDEX IF NOT EXISTS \"IX_SignerContacts_OrgId_ContactCode\" ON minisign.\"SignerContacts\" (\"OrgId\", \"ContactCode\")",

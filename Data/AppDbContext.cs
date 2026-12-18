@@ -13,6 +13,11 @@ public class AppDbContext : DbContext
     public DbSet<SignLog> SignLogs => Set<SignLog>();
     public DbSet<SignEnvelope> SignEnvelopes => Set<SignEnvelope>();
     public DbSet<EnvelopeSigner> EnvelopeSigners => Set<EnvelopeSigner>();
+    public DbSet<EnvelopeField> EnvelopeFields => Set<EnvelopeField>();
+    public DbSet<SigningTemplate> SigningTemplates => Set<SigningTemplate>();
+    public DbSet<BulkSendBatch> BulkSendBatches => Set<BulkSendBatch>();
+    public DbSet<BulkSendEnvelope> BulkSendEnvelopes => Set<BulkSendEnvelope>();
+    public DbSet<SignerReminderLog> SignerReminderLogs => Set<SignerReminderLog>();
     public DbSet<SignerContact> SignerContacts => Set<SignerContact>();
     public DbSet<VerifyAuditLog> VerifyAuditLogs => Set<VerifyAuditLog>();
     public DbSet<SignGateTenantVault> SignGateTenantVaults => Set<SignGateTenantVault>();
@@ -49,6 +54,33 @@ public class AppDbContext : DbContext
             e.HasIndex(x => new { x.EnvelopeId, x.StepOrder });
             e.HasOne(x => x.Envelope).WithMany(x => x.Signers).HasForeignKey(x => x.EnvelopeId);
             e.HasOne(x => x.Certificate).WithMany().HasForeignKey(x => x.CertificateId);
+            e.HasQueryFilter(x => x.OrgId == _orgId);
+        });
+        b.Entity<EnvelopeField>(e =>
+        {
+            e.HasIndex(x => new { x.EnvelopeId, x.PageNumber });
+            e.HasOne(x => x.Envelope).WithMany(x => x.Fields).HasForeignKey(x => x.EnvelopeId).OnDelete(DeleteBehavior.Cascade);
+            e.HasQueryFilter(x => x.OrgId == _orgId);
+        });
+        b.Entity<SigningTemplate>(e =>
+        {
+            e.HasIndex(x => new { x.OrgId, x.Code }).IsUnique();
+            e.HasQueryFilter(x => x.OrgId == _orgId);
+        });
+        b.Entity<BulkSendBatch>(e =>
+        {
+            e.HasIndex(x => new { x.OrgId, x.BatchCode }).IsUnique();
+            e.HasQueryFilter(x => x.OrgId == _orgId);
+        });
+        b.Entity<BulkSendEnvelope>(e =>
+        {
+            e.HasIndex(x => new { x.BatchId, x.RowIndex });
+            e.HasOne(x => x.Batch).WithMany(x => x.Items).HasForeignKey(x => x.BatchId).OnDelete(DeleteBehavior.Cascade);
+            e.HasQueryFilter(x => x.OrgId == _orgId);
+        });
+        b.Entity<SignerReminderLog>(e =>
+        {
+            e.HasIndex(x => new { x.OrgId, x.EnvelopeId, x.SentAtUtc });
             e.HasQueryFilter(x => x.OrgId == _orgId);
         });
         b.Entity<SignerContact>(e =>
