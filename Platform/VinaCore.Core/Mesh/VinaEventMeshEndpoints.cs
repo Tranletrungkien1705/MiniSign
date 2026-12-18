@@ -1709,7 +1709,7 @@ public static class VinaEventMeshEndpoints
 
         return new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
         {
-            ["MiniDMS"] = Pick("MINIDMS_INTERNAL_URL", "https://minidms-tk.onrender.com"),
+            ["MiniDMS"] = Pick("MINIDMS_INTERNAL_URL", "https://minidms-v2.onrender.com"),
             ["QinvoiceLite"] = Pick("QINVOICE_ORIGIN", "https://qinvoicelite.onrender.com"),
             ["MiniHR"] = Pick("MINIHR_INTERNAL_URL", "https://minihr-yukw.onrender.com"),
             ["MiniAccounting"] = Pick("MINIACCOUNTING_INTERNAL_URL", "https://miniaccounting-ezw7.onrender.com"),

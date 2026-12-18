@@ -33,13 +33,13 @@ function RailIcon({ name, size = 18 }) {
 export const VINACORE_RAIL_APPS = [
   { key: 'SSO',      slug: 'minisso',       label: 'Cổng SSO & Tổ chức', short: 'Cổng SSO', url: 'https://vinacore-minisso.vercel.app/portal', renderUrl: 'https://minisso-pw2f.onrender.com', suffix: '/portal' },
   { key: 'CSKH',     slug: 'minicskh',      label: 'CSKH & eTicket · MiniCSKH', short: 'CSKH', url: 'https://vinacore-minicskh.vercel.app', renderUrl: 'https://minicskh-2afa.onrender.com' },
-  { key: 'DMS',      slug: 'minidms',       label: 'Bán xe & Đại lý · MiniDMS', short: 'Bán xe', url: 'https://vinacore-minidms.vercel.app', renderUrl: 'https://minidms-tk.onrender.com' },
+  { key: 'DMS',      slug: 'minidms',       label: 'Bán xe & Đại lý · MiniDMS', short: 'Bán xe', url: 'https://vinacore-minidms.vercel.app', renderUrl: 'https://minidms-v2.onrender.com' },
   { key: 'SERVICE',  slug: 'miniservice',   label: 'Dịch vụ Xưởng · MiniService', short: 'Xưởng', url: 'https://vinacore-miniservice.vercel.app', renderUrl: 'https://miniservice-ev12.onrender.com' },
   { key: 'WMS',      slug: 'miniwms',       label: 'Kho vận · MiniWMS', short: 'Kho vận', url: 'https://vinacore-miniwms.vercel.app', renderUrl: 'https://miniwms-iegk.onrender.com' },
   { key: 'PARTS',    slug: 'miniparts',     label: 'Phụ tùng · MiniParts', short: 'Phụ tùng', url: 'https://vinacore-miniparts.vercel.app', renderUrl: 'https://miniparts-yzv3.onrender.com' },
   { key: 'INVOICE',  slug: 'qinvoicelite',  label: 'Hóa đơn TT78 · QinvoiceLite', short: 'Hóa đơn', url: 'https://vinacore-qinvoicelite.vercel.app', renderUrl: 'https://qinvoicelite.onrender.com' },
   { key: 'CONTRACT', slug: 'minicontract',  label: 'Hợp đồng · MiniContract', short: 'Hợp đồng', url: 'https://vinacore-minicontract.vercel.app', renderUrl: 'https://minicontract-512u.onrender.com' },
-  { key: 'FORM',     slug: 'miniform',      label: 'Phê duyệt · MiniForm', short: 'Phê duyệt', url: 'https://vinacore-miniform.vercel.app', renderUrl: 'https://miniform-kq7n.onrender.com' },
+  { key: 'FORM',     slug: 'miniform',      label: 'Phê duyệt · MiniForm', short: 'Phê duyệt', url: 'https://vinacore-miniform.vercel.app', renderUrl: 'https://miniform-v2.onrender.com' },
   { key: 'DROPSHIP', slug: 'dropshipopsvn', label: 'Dropship · DropshipOpsVN', short: 'Dropship', url: 'https://vinacore-dropshipopsvn.vercel.app', renderUrl: 'https://dropshipopsvn.onrender.com' },
 ];
 

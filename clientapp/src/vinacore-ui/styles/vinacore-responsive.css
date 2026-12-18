@@ -2431,6 +2431,30 @@ body,
   }
 }
 
+/* Desktop wide-table wrapping guard so multi-column grids fit inside 1200-1440px containers cleanly */
+@media (min-width: 1025px) {
+  .vc-table-wrap .vc-table,
+  .table-wrap table {
+    width: 100%;
+  }
+
+  .vc-table-wrap .vc-table th,
+  .vc-table-wrap .vc-table td,
+  .table-wrap th,
+  .table-wrap td {
+    white-space: normal;
+    word-break: break-word;
+    overflow-wrap: anywhere;
+    padding: 6px 5px;
+  }
+
+  .vc-table-wrap .vc-cell-nowrap,
+  .table-wrap .vc-cell-nowrap {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}
+
 /* 4. PC Desktop & Ultrawide (>= 1600px, e.g. 1920x1080+) */
 @media (min-width: 1600px) {
   .vsky-main,
