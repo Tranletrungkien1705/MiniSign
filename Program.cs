@@ -146,7 +146,9 @@ app.Use(async (ctx, next) =>
 {
     var key = ctx.Request.Headers["X-Api-Key"].FirstOrDefault();
     if (string.IsNullOrWhiteSpace(key)) ctx.Request.Cookies.TryGetValue(TenantContext.CookieName, out key);
-    if (!string.IsNullOrWhiteSpace(key) && ctx.Request.Path.StartsWithSegments("/api"))
+    if (!string.IsNullOrWhiteSpace(key) && (ctx.Request.Path.StartsWithSegments("/api")
+        || ctx.Request.Path.StartsWithSegments("/SignGate")
+        || ctx.Request.Path.StartsWithSegments("/Signature")))
     {
         await seedState.WaitReadyAsync(ctx.RequestAborted);
         using var lookup = app.Services.CreateScope();
@@ -164,7 +166,9 @@ app.UseAuthorization();
 
 app.Use(async (ctx, next) =>
 {
-    if (ctx.Request.Path.StartsWithSegments("/api") && !ctx.Request.Path.StartsWithSegments("/api/auth"))
+    if ((ctx.Request.Path.StartsWithSegments("/api") && !ctx.Request.Path.StartsWithSegments("/api/auth"))
+        || ctx.Request.Path.StartsWithSegments("/SignGate")
+        || ctx.Request.Path.StartsWithSegments("/Signature"))
         await seedState.WaitReadyAsync(ctx.RequestAborted);
     await next();
 });
@@ -282,8 +286,9 @@ sealed class GateHandler(IHttpContextAccessor accessor)
         if (http != null)
         {
             var p = http.Request.Path;
+            var isProtectedNonApi = p.StartsWithSegments("/SignGate") || p.StartsWithSegments("/Signature");
             var anon = p.StartsWithSegments("/health") || p.StartsWithSegments("/healthz")
-                || !p.StartsWithSegments("/api")
+                || (!p.StartsWithSegments("/api") && !isProtectedNonApi)
                 || p.StartsWithSegments("/api/auth") || p.StartsWithSegments("/api/v1/auth")
                 || p.StartsWithSegments("/api/v1/consent") || p.StartsWithSegments("/api/v1/copilot")
                 || p.StartsWithSegments("/api/verify") || p.StartsWithSegments("/api/v1/public")

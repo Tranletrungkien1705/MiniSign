@@ -217,9 +217,10 @@ export function EnvelopeDetailPage() {
 
   const doCheckUsb = async () => {
     try {
-      const r1 = await api.usbCheckApp({ channel: 'PKCS11-LocalBridge' })
+      const r1 = await api.usbCheckApp({ networkID: 'DEMO', solutionCode: 'QCONTRACT' })
       setUsbStatus(r1.data)
-      const r2 = await api.usbReadCert({ tokenSlot: 0 })
+      const targetCertId = Number(certId || activeSigner?.certificateId) || null
+      const r2 = await api.usbReadCert({ certificateId: targetCertId })
       setUsbCertInfo(r2.data)
       flash(true, 'Đã kết nối USB Token PKCS#11 Bridge & đọc chứng thư số.')
     } catch (ex) { flash(false, ex.message) }
@@ -602,7 +603,7 @@ export function EnvelopeDetailPage() {
                       </div>
                       {usbStatus && (
                         <div className="flash ok" style={{ marginBottom: 10 }}>
-                          <span>Bridge: <strong>{usbStatus.bridgeVersion || 'MiniSign-PKCS11'}</strong> · Slot: <span className="mono">{usbCertInfo?.serial || activeSigner.certSerial}</span></span>
+                          <span>Bridge: <strong>{usbStatus.protocol || usbStatus.bridgeVersion || 'MiniSign-PKCS11'}</strong> · Slot: <span className="mono">{usbCertInfo?.data?.serialNumber || usbCertInfo?.serial || activeSigner.certSerial}</span></span>
                         </div>
                       )}
                       <div className="row" style={{ alignItems: 'flex-end' }}>

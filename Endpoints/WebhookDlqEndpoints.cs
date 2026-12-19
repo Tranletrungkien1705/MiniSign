@@ -55,7 +55,8 @@ public static class WebhookDlqEndpoints
                     successRatePct = summary.SuccessRatePct
                 },
                 eventTypes = all.Select(x => x.EventType).Distinct().OrderBy(x => x).ToArray(),
-                defaultSecret = ResolveSigningSecret()
+                secretHint = SecretHint,
+                defaultSecret = string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("WEBHOOK_HMAC_SECRET")) ? ResolveSigningSecret() : SecretHint
             });
         });
 
@@ -136,7 +137,8 @@ public static class WebhookDlqEndpoints
                     successRatePct = summary.SuccessRatePct
                 },
                 eventTypes = all.Select(x => x.EventType).Distinct().OrderBy(x => x).ToArray(),
-                defaultSecret = ResolveSigningSecret()
+                secretHint = SecretHint,
+                defaultSecret = string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("WEBHOOK_HMAC_SECRET")) ? ResolveSigningSecret() : SecretHint
             });
         });
 
