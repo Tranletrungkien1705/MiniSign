@@ -251,6 +251,12 @@ app.MapPost("/api/v1/auth/workspace-session", (
     HttpContext http,
     IDataProtectionProvider dp) =>
 {
+    // Ngoài Development không cho tự khai vai trò: chỉ trả vai trò thật của phiên SSO.
+    if (!app.Environment.IsDevelopment())
+    {
+        var actor = SignCopilotPlatformExtensions.ResolveActor(http);
+        return Results.Ok(new { ok = true, userId = actor.UserId, fullName = actor.FullName, roles = actor.Roles });
+    }
     var role = string.IsNullOrWhiteSpace(req.Role) ? "LĂ£nh Ä‘áº¡o kĂ½" : req.Role.Trim();
     var userId = string.IsNullOrWhiteSpace(req.UserId) ? $"sign-{role.ToLowerInvariant().Replace(" ", "-")}" : req.UserId.Trim();
     var fullName = string.IsNullOrWhiteSpace(req.FullName) ? $"CĂ¡n bá»™ {role}" : req.FullName.Trim();

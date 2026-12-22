@@ -107,6 +107,11 @@ public sealed class DomainWorkflowE2ETests : IClassFixture<MiniSignE2EFactory>
         Assert.Equal(HttpStatusCode.Unauthorized, (await guest.PostAsJsonAsync("/api/v1/usb-token/check-app", new { })).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await guest.GetAsync("/healthz")).StatusCode);
 
+        // Khách không tự khai được vai trò: không có cookie phiên, vai trò vẫn là Guest
+        var selfRole = await guest.PostAsJsonAsync("/api/v1/auth/workspace-session", new { role = "Admin" });
+        Assert.False(selfRole.Headers.Contains("Set-Cookie"));
+        Assert.DoesNotContain("Admin", await selfRole.Content.ReadAsStringAsync());
+
         // 2. Authenticated operator prepares multi-signer Draft envelope -> Publish -> Sequential Signing Order
         using var client = _factory.CreateRoleClient("Admin", "Lãnh đạo ký");
 
