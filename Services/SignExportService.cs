@@ -648,7 +648,8 @@ public sealed class SignExportService(AppDbContext db, ITenantContext tenant) : 
             subtitle,
             $"Xuất lúc: {FormatDateTime(DateTime.UtcNow)}",
             "Hệ thống Ký số & Chứng thực PKI MiniSign",
-            landscape: headers.Count > 5);
+            landscape: headers.Count > 5,
+            size: LowMemPdfWriter.SizeFor(headers.Count));
 
         var weights = Enumerable.Range(0, headers.Count)
             .Select(i => req.ColumnWidths != null && i < req.ColumnWidths.Count && req.ColumnWidths[i] > 0 ? req.ColumnWidths[i] : 1.0)

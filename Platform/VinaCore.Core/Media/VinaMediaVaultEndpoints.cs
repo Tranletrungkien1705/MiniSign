@@ -1,13 +1,17 @@
 using System.Buffers.Binary;
+using System.Data.Common;
 using System.IO.Compression;
 using System.Runtime.CompilerServices;
 using System.Security.Claims;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Net.Http.Headers;
+using VinaCore.Core.Data;
 using VinaCore.Core.Pdf;
 
 namespace VinaCore.Core.Media;
@@ -27,26 +31,30 @@ public sealed record VinaMediaItem(
     string? StorageFileName = null,
     string? RemoteUrl = null);
 
+/// <summary>Ảnh, video, PDF gắn với một bản ghi nghiệp vụ; mỗi trường là danh sách đường dẫn, mỗi dòng một đường dẫn.</summary>
+public sealed record VinaMediaBundle(string? Images, string? Videos, string? Pdfs);
+
+/// <summary>Không có chỗ lưu bền cho tệp này; Message hiện thẳng cho người dùng.</summary>
+public sealed class VinaMediaStorageException(string message) : Exception(message);
+
 internal sealed class VinaMediaManifest
 {
-    public bool Seeded { get; set; }
     public List<VinaMediaItem> Items { get; set; } = [];
 }
 
 /// <summary>
-/// Thread-safe Universal Media Vault store supporting PNG/JPG/WebP/SVG images, PDF documents, and MP4/WebM videos.
-/// Uses CloudflareR2EdgeUploader when explicitly configured, otherwise persists cleanly under App_Data/vina-media/.
-/// Automatically seeds 3 real, valid starter media assets (PNG + VinaPdfWriter PDF + playable H.264 MP4) on first list.
+/// Kho ảnh, PDF, video dùng chung. Sổ tệp nằm trong cơ sở dữ liệu (bảng VinaCoreMediaItems, SQLite và PostgreSQL);
+/// nội dung nằm ở Cloudflare R2, hoặc ngay trong cơ sở dữ liệu khi R2 không dùng được. Ổ đĩa chỉ là bộ đệm:
+/// container dựng lại thì tệp tự lấy về từ R2 hoặc cơ sở dữ liệu.
 /// </summary>
-public sealed class VinaMediaVaultStore
+public sealed class VinaMediaVaultStore : IAsyncDisposable
 {
     public const long MaxUploadBytes = 25L * 1024 * 1024; // 25 MB
-
-    private static readonly JsonSerializerOptions JsonOpts = new(JsonSerializerDefaults.Web)
-    {
-        WriteIndented = true,
-        PropertyNameCaseInsensitive = true
-    };
+    public const long MaxDatabaseBytes = 2L * 1024 * 1024; // 2 MB: giới hạn khi phải giữ nội dung trong cơ sở dữ liệu
+    private static readonly JsonSerializerOptions JsonOpts = new(JsonSerializerDefaults.Web);
+    private const string MarkerId = "__ready";
+    internal const string DefaultOrg = "default"; // app không chia tổ chức
+    private const string Columns = "\"Id\", \"Title\", \"FileName\", \"ContentType\", \"MediaType\", \"SizeBytes\", \"UploadedBy\", \"CreatedAtUtc\", \"Source\", \"StorageFileName\", \"RemoteUrl\", \"OrgId\"";
 
     private static readonly Dictionary<string, (string ContentType, string MediaType)> AllowedExtensions =
         new(StringComparer.OrdinalIgnoreCase)
@@ -54,40 +62,63 @@ public sealed class VinaMediaVaultStore
             [".png"] = ("image/png", "image"),
             [".jpg"] = ("image/jpeg", "image"),
             [".jpeg"] = ("image/jpeg", "image"),
+            [".jfif"] = ("image/jpeg", "image"),
             [".webp"] = ("image/webp", "image"),
+            [".gif"] = ("image/gif", "image"),
+            [".bmp"] = ("image/bmp", "image"),
+            [".avif"] = ("image/avif", "image"),
             [".svg"] = ("image/svg+xml", "image"),
             [".pdf"] = ("application/pdf", "pdf"),
             [".mp4"] = ("video/mp4", "video"),
             [".webm"] = ("video/webm", "video")
         };
 
-    private static readonly HashSet<string> BlockedExtensions = new(StringComparer.OrdinalIgnoreCase)
-    {
-        ".exe", ".dll", ".bat", ".cmd", ".ps1", ".sh", ".html", ".htm", ".xhtml",
-        ".js", ".mjs", ".cjs", ".ts", ".php", ".aspx", ".jsp", ".vbs", ".msi", ".scr", ".com"
-    };
+    private const string AllowedLabel = "PNG, JPG, WEBP, GIF, BMP, AVIF, SVG, PDF, MP4, WEBM";
+
+    private static readonly Regex UnsafeSvg = new(
+        @"<\s*(script|foreignObject|iframe|embed|object|handler)\b|[\s/""']on[a-z]+\s*=|javascript\s*:|<!ENTITY|data:text/html",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
 
     private readonly string _rootDir;
-    private readonly string _filesDir;
-    private readonly string _manifestPath;
     private readonly string _systemCode;
-    private readonly SemaphoreSlim _gate = new(1, 1);
+    private readonly VinaDbConnectionPool _pool;
+    private readonly SemaphoreSlim _readyGate = new(1, 1);
+    private bool _ready;
 
-    public VinaMediaVaultStore(string? storageDir = null, string? systemCode = null)
+    public VinaMediaVaultStore(string? storageDir = null, string? systemCode = null, string? connectionString = null)
     {
         var configured = !string.IsNullOrWhiteSpace(storageDir)
             ? storageDir.Trim()
             : Environment.GetEnvironmentVariable("VINA_MEDIA_STORAGE_DIR");
 
-        _rootDir = !string.IsNullOrWhiteSpace(configured)
-            ? configured
-            : Path.Combine(AppContext.BaseDirectory, "App_Data", "vina-media");
-        _filesDir = Path.Combine(_rootDir, "files");
-        _manifestPath = Path.Combine(_rootDir, "manifest.json");
         _systemCode = string.IsNullOrWhiteSpace(systemCode) ? "VinaCore" : systemCode.Trim();
+        _rootDir = FirstWritableDir(
+            string.IsNullOrWhiteSpace(configured) ? Path.Combine(AppContext.BaseDirectory, "App_Data", "vina-media") : configured,
+            Path.Combine(Path.GetTempPath(), "vina-media", _systemCode));
+        _pool = new VinaDbConnectionPool(string.IsNullOrWhiteSpace(connectionString)
+            ? $"Data Source={Path.Combine(_rootDir, "vina-media.db")}"
+            : connectionString);
     }
 
     public string StorageDirectory => _rootDir;
+
+    /// <summary>App_Data không ghi được (ổ chỉ đọc, chạy bằng user thường) thì dùng thư mục tạm.</summary>
+    private static string FirstWritableDir(string preferred, string fallback)
+    {
+        try
+        {
+            Directory.CreateDirectory(preferred);
+            var probe = Path.Combine(preferred, $".probe-{Guid.NewGuid():N}");
+            File.WriteAllBytes(probe, []);
+            File.Delete(probe);
+            return preferred;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException or ArgumentException)
+        {
+            Directory.CreateDirectory(fallback);
+            return fallback;
+        }
+    }
 
     public static (bool Valid, string? ContentType, string? MediaType, string? Error) ValidateUpload(
         string? fileName,
@@ -104,95 +135,127 @@ public sealed class VinaMediaVaultStore
             return (false, null, null, "Kích thước tệp vượt quá giới hạn tối đa 25 MB.");
         }
 
-        var cleanName = Path.GetFileName(fileName?.Trim() ?? string.Empty);
-        var ext = Path.GetExtension(cleanName);
-        if (string.IsNullOrWhiteSpace(ext) || BlockedExtensions.Contains(ext))
+        var ext = Path.GetExtension(Path.GetFileName(fileName?.Trim() ?? string.Empty));
+        var actual = DetectContent(bytes);
+        if (actual == "heic" || ext.Equals(".heic", StringComparison.OrdinalIgnoreCase) || ext.Equals(".heif", StringComparison.OrdinalIgnoreCase))
         {
-            return (false, null, null, $"Định dạng tệp '{ext}' bị chặn vì lý do bảo mật. Chỉ cho phép PNG, JPG, WEBP, SVG, PDF, MP4, WEBM.");
+            return (false, null, null, "Ảnh HEIC của iPhone không xem được trên trình duyệt. Hãy đổi sang JPG rồi tải lại.");
         }
 
         if (!AllowedExtensions.TryGetValue(ext, out var spec))
         {
-            return (false, null, null, $"Định dạng tệp '{ext}' không được hỗ trợ. Chỉ cho phép: .png, .jpg, .jpeg, .webp, .svg, .pdf, .mp4, .webm.");
+            return (false, null, null, $"Định dạng tệp '{ext}' không được hỗ trợ. Chỉ cho phép: {AllowedLabel}.");
         }
 
-        var lowerMime = (incomingContentType ?? string.Empty).Split(';')[0].Trim().ToLowerInvariant();
-        if (lowerMime.Contains("html", StringComparison.Ordinal) ||
-            lowerMime.Contains("javascript", StringComparison.Ordinal) ||
-            lowerMime.Contains("ecmascript", StringComparison.Ordinal) ||
-            lowerMime.Contains("x-msdownload", StringComparison.Ordinal) ||
-            lowerMime.Contains("x-executable", StringComparison.Ordinal) ||
-            lowerMime.Contains("x-dosexec", StringComparison.Ordinal) ||
-            lowerMime.Contains("x-sh", StringComparison.Ordinal))
+        var mime = (incomingContentType ?? string.Empty).Split(';')[0].Trim().ToLowerInvariant();
+        if (mime.Contains("html", StringComparison.Ordinal) || mime.Contains("script", StringComparison.Ordinal) ||
+            mime.Contains("x-ms", StringComparison.Ordinal) || mime.Contains("x-executable", StringComparison.Ordinal) ||
+            mime.Contains("x-dosexec", StringComparison.Ordinal) || mime.Contains("x-sh", StringComparison.Ordinal))
         {
-            return (false, null, null, $"Loại MIME '{lowerMime}' không được phép tải lên.");
+            return (false, null, null, $"Loại MIME '{mime}' không được phép tải lên.");
         }
 
-        // Defense-in-depth payload inspection: reject PE executables or HTML/script payloads disguised with allowed extensions
-        if (bytes.Length >= 2 && bytes[0] == (byte)'M' && bytes[1] == (byte)'Z')
+        // Nội dung quyết định loại tệp, không tin phần mở rộng: chữ đổi đuôi .png bị chặn, ảnh JPG đặt tên .png vẫn nhận đúng loại.
+        var found = AllowedExtensions.Values.FirstOrDefault(v => v.ContentType == actual);
+        if (found.MediaType is null || found.MediaType != spec.MediaType)
         {
-            return (false, null, null, "Phát hiện tệp thực thi (MZ/EXE) giả mạo phần mở rộng — từ chối tải lên.");
+            return (false, null, null, $"Nội dung tệp không phải {ext.TrimStart('.').ToUpperInvariant()} hợp lệ.");
         }
 
-        var headLen = Math.Min(bytes.Length, 512);
-        var headAscii = Encoding.UTF8.GetString(bytes, 0, headLen).TrimStart();
-        if (headAscii.StartsWith("<!doctype html", StringComparison.OrdinalIgnoreCase) ||
-            headAscii.StartsWith("<html", StringComparison.OrdinalIgnoreCase) ||
-            headAscii.StartsWith("<script", StringComparison.OrdinalIgnoreCase))
+        if (actual == "image/svg+xml" && UnsafeSvg.IsMatch(System.Net.WebUtility.HtmlDecode(Encoding.UTF8.GetString(bytes))))
         {
-            return (false, null, null, "Phát hiện nội dung HTML/Script không hợp lệ — từ chối tải lên.");
+            return (false, null, null, "Tệp SVG chứa mã chạy được nên không nhận.");
         }
 
-        if (ext.Equals(".svg", StringComparison.OrdinalIgnoreCase))
-        {
-            var svgText = Encoding.UTF8.GetString(bytes);
-            if (svgText.Contains("<script", StringComparison.OrdinalIgnoreCase) ||
-                svgText.Contains("javascript:", StringComparison.OrdinalIgnoreCase) ||
-                svgText.Contains("onload=", StringComparison.OrdinalIgnoreCase) ||
-                svgText.Contains("onerror=", StringComparison.OrdinalIgnoreCase))
-            {
-                return (false, null, null, "Tệp SVG chứa mã kịch bản (<script> / event handler) không an toàn.");
-            }
-        }
-
-        return (true, spec.ContentType, spec.MediaType, null);
+        return (true, found.ContentType, found.MediaType, null);
     }
 
+    private static readonly Regex PersonalPaper = new(
+        @"cccd|cmnd|căn[\s_-]*cước|can[\s_-]*cuoc|chứng[\s_-]*minh[\s_-]*(nhân|thư)|hộ[\s_-]*chiếu|ho[\s_-]*chieu|passport|hợp[\s_-]*đồng|hop[\s_-]*dong",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
+
+    /// <summary>PDF, hợp đồng, giấy tờ tùy thân: phải đăng nhập mới mở được. Tệp mẫu của hệ thống thì không.</summary>
+    // shortcut: ảnh giấy tờ chỉ nhận ra qua tên tệp hoặc tiêu đề; cần chắc chắn thì app bật RequireLoginForMediaFiles.
+    internal static bool IsPrivateDocument(VinaMediaItem i) =>
+        i.Source != "seed" && (i.MediaType == "pdf" || PersonalPaper.IsMatch($"{i.Title} {i.FileName}".Normalize(NormalizationForm.FormC)));
+
+    private static string? DetectContent(byte[] b)
+    {
+        bool At(int offset, ReadOnlySpan<byte> magic) => b.Length >= offset + magic.Length && b.AsSpan(offset, magic.Length).SequenceEqual(magic);
+
+        if (At(0, [0x89, 0x50, 0x4E, 0x47])) return "image/png";
+        if (At(0, [0xFF, 0xD8, 0xFF])) return "image/jpeg";
+        if (At(0, "GIF8"u8)) return "image/gif";
+        if (At(0, "RIFF"u8) && At(8, "WEBP"u8)) return "image/webp";
+        if (At(0, [0x1A, 0x45, 0xDF, 0xA3])) return "video/webm";
+        if (At(4, "ftyp"u8))
+        {
+            var brand = Encoding.ASCII.GetString(b, 8, Math.Min(4, b.Length - 8));
+            return brand switch
+            {
+                "avif" or "avis" => "image/avif",
+                "heic" or "heix" or "hevc" or "heim" or "heis" or "mif1" or "msf1" => "heic",
+                _ => "video/mp4"
+            };
+        }
+        if (b.AsSpan(0, Math.Min(b.Length, 1024)).IndexOf("%PDF-"u8) >= 0) return "application/pdf";
+        if (At(0, "BM"u8) && b.Length > 26) return "image/bmp";
+        var head = Encoding.UTF8.GetString(b, 0, Math.Min(b.Length, 4096)).TrimStart('\uFEFF', ' ', '\t', '\r', '\n');
+        return head.StartsWith('<') && head.Contains("<svg", StringComparison.OrdinalIgnoreCase) && !head.StartsWith("<html", StringComparison.OrdinalIgnoreCase) && !head.StartsWith("<!doctype html", StringComparison.OrdinalIgnoreCase)
+            ? "image/svg+xml"
+            : null;
+    }
+
+    /// <param name="orgId">Tổ chức của người xem; tệp của tổ chức khác bị ẩn. null = chưa đăng nhập, chỉ thấy tệp mẫu.</param>
+    /// <param name="viewer">Người xem. Có giá trị thì tệp cũ chưa ghi tổ chức chỉ hiện với người tải lên (hoặc app không chia tổ chức).</param>
+    /// <param name="seeUploaders">false: bỏ email người tải của người khác, và không tìm theo email đó được.</param>
     public async Task<IReadOnlyList<VinaMediaItem>> ListAsync(
         string routePrefix,
         string? typeFilter = null,
         string? query = null,
-        CancellationToken ct = default)
+        string? orgId = null,
+        CancellationToken ct = default,
+        string? viewer = null,
+        bool seeUploaders = true)
     {
-        await _gate.WaitAsync(ct);
-        try
+        await EnsureReadyAsync(ct);
+        var rows = await _pool.ExecuteAsync(async conn =>
         {
-            var manifest = await LoadOrSeedManifestLockedAsync(routePrefix, ct);
-            IEnumerable<VinaMediaItem> items = manifest.Items.OrderByDescending(i => i.CreatedAtUtc);
-
-            if (!string.IsNullOrWhiteSpace(typeFilter) &&
-                !typeFilter.Equals("all", StringComparison.OrdinalIgnoreCase))
+            await using var cmd = conn.CreateCommand();
+            cmd.CommandText = $"""
+                SELECT {Columns} FROM "VinaCoreMediaItems"
+                WHERE "AppCode" = @app AND "Id" <> '{MarkerId}' AND ("Source" = 'seed' OR (@org <> '' AND ("OrgId" = @org OR "OrgId" = '')))
+                ORDER BY "CreatedAtUtc" DESC
+                """;
+            VinaDbUtil.AddParameter(cmd, "@app", _systemCode);
+            VinaDbUtil.AddParameter(cmd, "@org", orgId ?? string.Empty);
+            var list = new List<VinaMediaItem>();
+            await using var r = await cmd.ExecuteReaderAsync(ct);
+            while (await r.ReadAsync(ct))
             {
-                var normType = typeFilter.Trim().ToLowerInvariant();
-                items = items.Where(i => i.MediaType.Equals(normType, StringComparison.OrdinalIgnoreCase));
+                var (item, org) = Read(r);
+                var mine = item.UploadedBy.Equals(viewer, StringComparison.OrdinalIgnoreCase);
+                if (viewer is not null && org.Length == 0 && item.Source != "seed" && !mine && orgId != DefaultOrg) continue;
+                list.Add(seeUploaders || mine ? item : item with { UploadedBy = string.Empty });
             }
+            return list;
+        }, ct);
 
-            if (!string.IsNullOrWhiteSpace(query))
-            {
-                var q = query.Trim();
-                items = items.Where(i =>
-                    i.Title.Contains(q, StringComparison.OrdinalIgnoreCase) ||
-                    i.FileName.Contains(q, StringComparison.OrdinalIgnoreCase) ||
-                    i.MediaType.Contains(q, StringComparison.OrdinalIgnoreCase) ||
-                    i.UploadedBy.Contains(q, StringComparison.OrdinalIgnoreCase));
-            }
-
-            return items.Select(i => NormalizePublicUrls(i, routePrefix)).ToList();
-        }
-        finally
+        IEnumerable<VinaMediaItem> items = rows;
+        if (!string.IsNullOrWhiteSpace(typeFilter) && !typeFilter.Equals("all", StringComparison.OrdinalIgnoreCase))
         {
-            _gate.Release();
+            items = items.Where(i => i.MediaType.Equals(typeFilter.Trim(), StringComparison.OrdinalIgnoreCase));
         }
+        if (!string.IsNullOrWhiteSpace(query))
+        {
+            var q = query.Trim();
+            items = items.Where(i =>
+                i.Title.Contains(q, StringComparison.OrdinalIgnoreCase) ||
+                i.FileName.Contains(q, StringComparison.OrdinalIgnoreCase) ||
+                i.MediaType.Contains(q, StringComparison.OrdinalIgnoreCase) ||
+                i.UploadedBy.Contains(q, StringComparison.OrdinalIgnoreCase));
+        }
+        return items.Select(i => NormalizePublicUrls(i, routePrefix)).ToList();
     }
 
     public async Task<VinaMediaItem> SaveUploadAsync(
@@ -203,202 +266,341 @@ public sealed class VinaMediaVaultStore
         string mediaType,
         byte[] bytes,
         string uploadedBy,
+        string? orgId = null,
         CancellationToken ct = default)
     {
-        await _gate.WaitAsync(ct);
-        try
+        await EnsureReadyAsync(ct);
+
+        // Đủ 128 bit ngẫu nhiên để không đoán được đường dẫn tệp.
+        var id = $"vm-{Guid.NewGuid():N}";
+        var cleanFileName = SanitizeFileName(fileName);
+
+        string? remoteUrl = null;
+        var r2 = IsR2ExplicitlyConfigured();
+        if (r2)
         {
-            var manifest = await LoadOrSeedManifestLockedAsync(routePrefix, ct);
-            Directory.CreateDirectory(_filesDir);
-
-            var id = $"vm-{Guid.NewGuid():N}"[..15];
-            var cleanFileName = SanitizeFileName(fileName);
-            var ext = Path.GetExtension(cleanFileName).ToLowerInvariant();
-            var storageFileName = $"{id}{ext}";
-            var localPath = Path.Combine(_filesDir, storageFileName);
-
-            string source = "local";
-            string? remoteUrl = null;
-
-            if (IsR2ExplicitlyConfigured())
-            {
-                var (ok, r2Url, _) = await CloudflareR2EdgeUploader.TryUploadAsync(
-                    bytes, cleanFileName, contentType, "vina-media", id, ct);
-                if (ok && !string.IsNullOrWhiteSpace(r2Url))
-                {
-                    source = "r2";
-                    remoteUrl = r2Url;
-                }
-            }
-
-            // Always persist locally as well (or as primary store) so range streaming & instant preview work reliably
-            await File.WriteAllBytesAsync(localPath, bytes, ct);
-
-            var fileUrl = $"{routePrefix.TrimEnd('/')}/file/{id}";
-            var displayTitle = string.IsNullOrWhiteSpace(title)
-                ? Path.GetFileNameWithoutExtension(cleanFileName)
-                : title.Trim();
-
-            var item = new VinaMediaItem(
-                Id: id,
-                Title: displayTitle,
-                FileName: cleanFileName,
-                ContentType: contentType,
-                MediaType: mediaType,
-                SizeBytes: bytes.LongLength,
-                Url: fileUrl,
-                ThumbnailUrl: mediaType == "image" ? fileUrl : null,
-                UploadedBy: string.IsNullOrWhiteSpace(uploadedBy) ? "system" : uploadedBy.Trim(),
-                CreatedAtUtc: DateTimeOffset.UtcNow,
-                Source: source,
-                StorageFileName: storageFileName,
-                RemoteUrl: remoteUrl);
-
-            manifest.Items.Add(item);
-            await SaveManifestLockedAsync(manifest, ct);
-            return NormalizePublicUrls(item, routePrefix);
+            var (ok, r2Url, _) = await CloudflareR2EdgeUploader.TryUploadAsync(bytes, cleanFileName, contentType, "vina-media", id, ct);
+            if (ok && !string.IsNullOrWhiteSpace(r2Url)) remoteUrl = r2Url;
         }
-        finally
+
+        if (remoteUrl is null && bytes.LongLength > MaxDatabaseBytes)
         {
-            _gate.Release();
+            var size = (bytes.LongLength / 1024d / 1024d).ToString("0.0", System.Globalization.CultureInfo.GetCultureInfo("vi-VN"));
+            throw new VinaMediaStorageException(r2
+                ? $"Kho tệp lớn đang không phản hồi nên chỉ lưu được tệp tới 2 MB, tệp này {size} MB. Thử lại sau hoặc giảm dung lượng tệp."
+                : $"Máy chủ chưa bật kho tệp lớn nên chỉ lưu được tệp tới 2 MB, tệp này {size} MB. Hãy giảm dung lượng tệp.");
         }
+
+        var item = new VinaMediaItem(
+            Id: id,
+            Title: string.IsNullOrWhiteSpace(title) ? Path.GetFileNameWithoutExtension(cleanFileName) : title.Trim(),
+            FileName: cleanFileName,
+            ContentType: contentType,
+            MediaType: mediaType,
+            SizeBytes: bytes.LongLength,
+            Url: string.Empty,
+            ThumbnailUrl: null,
+            UploadedBy: string.IsNullOrWhiteSpace(uploadedBy) ? "system" : uploadedBy.Trim(),
+            CreatedAtUtc: DateTimeOffset.UtcNow,
+            Source: remoteUrl is null ? "db" : "r2",
+            StorageFileName: $"{id}{Path.GetExtension(cleanFileName).ToLowerInvariant()}",
+            RemoteUrl: remoteUrl);
+
+        await _pool.ExecuteAsync(conn => InsertAsync(conn, item, orgId ?? string.Empty, remoteUrl is null ? bytes : null, ct), ct);
+        await TryCacheAsync(item, bytes, ct);
+        return NormalizePublicUrls(item, routePrefix);
     }
 
-    public async Task<(VinaMediaItem? Item, string? LocalFilePath)> GetFileForStreamingAsync(
-        string routePrefix,
+    /// <summary>Trả tệp trên đĩa đệm, hoặc nội dung nếu không ghi được đệm. Cả hai null: tệp có trong sổ nhưng chưa lấy được nội dung.</summary>
+    public async Task<(VinaMediaItem? Item, string OrgId, string? LocalFilePath, byte[]? Bytes)> GetFileForStreamingAsync(
         string id,
         CancellationToken ct = default)
     {
-        await _gate.WaitAsync(ct);
-        try
-        {
-            var manifest = await LoadOrSeedManifestLockedAsync(routePrefix, ct);
-            var item = manifest.Items.FirstOrDefault(i => i.Id.Equals(id, StringComparison.OrdinalIgnoreCase));
-            if (item is null) return (null, null);
+        await EnsureReadyAsync(ct);
+        var (item, org) = await FindAsync(id, ct);
+        if (item is null) return (null, string.Empty, null, null);
 
-            var storageName = item.StorageFileName ?? $"{item.Id}{Path.GetExtension(item.FileName)}";
-            var fullPath = Path.Combine(_filesDir, Path.GetFileName(storageName));
-            if (!File.Exists(fullPath) && !string.IsNullOrWhiteSpace(item.RemoteUrl))
-            {
-                var remoteBytes = await CloudflareR2EdgeUploader.TryDownloadAsync(item.RemoteUrl, ct);
-                if (remoteBytes is { Length: > 0 })
-                {
-                    Directory.CreateDirectory(_filesDir);
-                    await File.WriteAllBytesAsync(fullPath, remoteBytes, ct);
-                }
-            }
+        var path = CachePath(item);
+        if (File.Exists(path)) return (item, org, path, null);
 
-            return File.Exists(fullPath) ? (item, fullPath) : (item, null);
-        }
-        finally
+        var bytes = await _pool.ExecuteAsync(async conn =>
         {
-            _gate.Release();
-        }
+            await using var cmd = conn.CreateCommand();
+            cmd.CommandText = """SELECT "Content" FROM "VinaCoreMediaItems" WHERE "AppCode" = @app AND "Id" = @id""";
+            VinaDbUtil.AddParameter(cmd, "@app", _systemCode);
+            VinaDbUtil.AddParameter(cmd, "@id", item.Id);
+            return await cmd.ExecuteScalarAsync(ct) as byte[];
+        }, ct);
+        if (bytes is not { Length: > 0 }) bytes = await CloudflareR2EdgeUploader.TryDownloadAsync(item.RemoteUrl, ct);
+        if (bytes is not { Length: > 0 }) return (item, org, null, null);
+        return (item, org, await TryCacheAsync(item, bytes, ct), bytes);
     }
 
     public async Task<(bool Found, bool Authorized, string? Error)> DeleteAsync(
-        string routePrefix,
         string id,
         string actorIdentity,
         bool isAdmin,
+        string? orgId = null,
         CancellationToken ct = default)
     {
-        await _gate.WaitAsync(ct);
+        await EnsureReadyAsync(ct);
+        var (item, org) = await FindAsync(id, ct);
+        if (item is null || (org.Length > 0 && !org.Equals(orgId, StringComparison.OrdinalIgnoreCase)))
+        {
+            return (false, true, "Không tìm thấy tệp media.");
+        }
+
+        if (!isAdmin && !item.UploadedBy.Equals(actorIdentity?.Trim(), StringComparison.OrdinalIgnoreCase))
+        {
+            return (true, false, "Chỉ Quản trị viên (Admin) hoặc người tải tệp lên mới được quyền xóa tệp media này.");
+        }
+
+        await _pool.ExecuteAsync(async conn =>
+        {
+            await using var cmd = conn.CreateCommand();
+            cmd.CommandText = """DELETE FROM "VinaCoreMediaItems" WHERE "AppCode" = @app AND "Id" = @id""";
+            VinaDbUtil.AddParameter(cmd, "@app", _systemCode);
+            VinaDbUtil.AddParameter(cmd, "@id", item.Id);
+            await cmd.ExecuteNonQueryAsync(ct);
+        }, ct);
+
+        try { File.Delete(CachePath(item)); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        await CloudflareR2EdgeUploader.TryDeleteAsync(item.RemoteUrl, ct);
+        return (true, true, null);
+    }
+
+    /// <summary>Ảnh, video, PDF đã gắn cho các bản ghi có khóa bắt đầu bằng <paramref name="prefix"/>.</summary>
+    public async Task<IReadOnlyDictionary<string, VinaMediaBundle>> ListBundlesAsync(string orgId, string prefix, CancellationToken ct = default)
+    {
+        await EnsureReadyAsync(ct);
+        return await _pool.ExecuteAsync(async conn =>
+        {
+            await using var cmd = conn.CreateCommand();
+            cmd.CommandText = """
+                SELECT "RecordKey", "BundleJson" FROM "VinaCoreMediaBundles"
+                WHERE "AppCode" = @app AND "OrgId" = @org AND substr("RecordKey", 1, @len) = @prefix
+                """;
+            VinaDbUtil.AddParameter(cmd, "@app", _systemCode);
+            VinaDbUtil.AddParameter(cmd, "@org", orgId);
+            VinaDbUtil.AddParameter(cmd, "@len", prefix.Length);
+            VinaDbUtil.AddParameter(cmd, "@prefix", prefix);
+            var map = new Dictionary<string, VinaMediaBundle>(StringComparer.Ordinal);
+            await using var r = await cmd.ExecuteReaderAsync(ct);
+            while (await r.ReadAsync(ct))
+            {
+                map[r.GetString(0)] = JsonSerializer.Deserialize<VinaMediaBundle>(r.GetString(1), JsonOpts)!;
+            }
+            return map;
+        }, ct);
+    }
+
+    public async Task SaveBundleAsync(string orgId, string key, VinaMediaBundle bundle, string actor, CancellationToken ct = default)
+    {
+        await EnsureReadyAsync(ct);
+        await _pool.ExecuteAsync(async conn =>
+        {
+            await using var cmd = conn.CreateCommand();
+            cmd.CommandText = """
+                INSERT INTO "VinaCoreMediaBundles" ("AppCode", "OrgId", "RecordKey", "BundleJson", "UpdatedBy", "UpdatedAtUtc")
+                VALUES (@app, @org, @key, @json, @by, @at)
+                ON CONFLICT ("AppCode", "OrgId", "RecordKey") DO UPDATE
+                SET "BundleJson" = excluded."BundleJson", "UpdatedBy" = excluded."UpdatedBy", "UpdatedAtUtc" = excluded."UpdatedAtUtc"
+                """;
+            VinaDbUtil.AddParameter(cmd, "@app", _systemCode);
+            VinaDbUtil.AddParameter(cmd, "@org", orgId);
+            VinaDbUtil.AddParameter(cmd, "@key", key);
+            VinaDbUtil.AddParameter(cmd, "@json", JsonSerializer.Serialize(bundle, JsonOpts));
+            VinaDbUtil.AddParameter(cmd, "@by", actor);
+            VinaDbUtil.AddParameter(cmd, "@at", DateTimeOffset.UtcNow.ToString("O"));
+            await cmd.ExecuteNonQueryAsync(ct);
+        }, ct);
+    }
+
+    private async Task EnsureReadyAsync(CancellationToken ct)
+    {
+        if (_ready) return;
+        await _readyGate.WaitAsync(ct);
         try
         {
-            var manifest = await LoadOrSeedManifestLockedAsync(routePrefix, ct);
-            var idx = manifest.Items.FindIndex(i => i.Id.Equals(id, StringComparison.OrdinalIgnoreCase));
-            if (idx < 0) return (false, true, "Không tìm thấy tệp media.");
-
-            var item = manifest.Items[idx];
-            var isOwner = !string.IsNullOrWhiteSpace(actorIdentity) &&
-                          item.UploadedBy.Equals(actorIdentity.Trim(), StringComparison.OrdinalIgnoreCase);
-
-            if (!isAdmin && !isOwner)
+            if (_ready) return;
+            await _pool.ExecuteAsync(async conn =>
             {
-                return (true, false, "Chỉ Quản trị viên (Admin) hoặc người tải tệp lên mới được quyền xóa tệp media này.");
-            }
+                var blob = _pool.IsPostgreSql ? "BYTEA" : "BLOB";
+                await VinaSafeMigrator.ExecuteDdlAsync(conn, $"""
+                    CREATE TABLE IF NOT EXISTS "VinaCoreMediaItems" (
+                        "AppCode" VARCHAR(64) NOT NULL,
+                        "Id" VARCHAR(64) NOT NULL,
+                        "OrgId" VARCHAR(128) NOT NULL DEFAULT '',
+                        "Title" TEXT NOT NULL,
+                        "FileName" TEXT NOT NULL,
+                        "ContentType" VARCHAR(128) NOT NULL,
+                        "MediaType" VARCHAR(16) NOT NULL,
+                        "SizeBytes" BIGINT NOT NULL,
+                        "UploadedBy" TEXT NOT NULL,
+                        "CreatedAtUtc" VARCHAR(64) NOT NULL,
+                        "Source" VARCHAR(16) NOT NULL,
+                        "StorageFileName" TEXT NULL,
+                        "RemoteUrl" TEXT NULL,
+                        "Content" {blob} NULL,
+                        PRIMARY KEY ("AppCode", "Id")
+                    );
+                    CREATE TABLE IF NOT EXISTS "VinaCoreMediaBundles" (
+                        "AppCode" VARCHAR(64) NOT NULL,
+                        "OrgId" VARCHAR(128) NOT NULL,
+                        "RecordKey" VARCHAR(200) NOT NULL,
+                        "BundleJson" TEXT NOT NULL,
+                        "UpdatedBy" TEXT NOT NULL,
+                        "UpdatedAtUtc" VARCHAR(64) NOT NULL,
+                        PRIMARY KEY ("AppCode", "OrgId", "RecordKey")
+                    );
+                    """, ct);
 
-            manifest.Items.RemoveAt(idx);
-            await SaveManifestLockedAsync(manifest, ct);
-
-            var storageName = item.StorageFileName ?? $"{item.Id}{Path.GetExtension(item.FileName)}";
-            var localPath = Path.Combine(_filesDir, Path.GetFileName(storageName));
-            if (File.Exists(localPath))
-            {
-                try { File.Delete(localPath); } catch { }
-            }
-
-            if (!string.IsNullOrWhiteSpace(item.RemoteUrl))
-            {
-                await CloudflareR2EdgeUploader.TryDeleteAsync(item.RemoteUrl, ct);
-            }
-
-            return (true, true, null);
+                if (await ExistsAsync(conn, MarkerId, ct)) return;
+                var old = await ReadLegacyFilesAsync(ct);
+                foreach (var (item, bytes) in old) await InsertAsync(conn, item, string.Empty, bytes, ct);
+                if (old.Count == 0)
+                {
+                    foreach (var (item, bytes) in StarterAssets()) await InsertAsync(conn, item, string.Empty, bytes, ct);
+                }
+                // Đánh dấu sau cùng: lần sau không nạp lại tệp người dùng đã xóa.
+                await InsertAsync(conn, new VinaMediaItem(MarkerId, "", "", "", "marker", 0, "", null, "system", DateTimeOffset.UtcNow, "marker"), string.Empty, null, ct);
+            }, ct);
+            _ready = true;
         }
         finally
         {
-            _gate.Release();
+            _readyGate.Release();
         }
     }
 
-    private async Task<VinaMediaManifest> LoadOrSeedManifestLockedAsync(string routePrefix, CancellationToken ct)
+    /// <summary>Chuyển sổ manifest.json của bản cũ vào cơ sở dữ liệu. Sổ hỏng thì dựng lại từ các tệp còn trong thư mục.</summary>
+    private async Task<List<(VinaMediaItem Item, byte[]? Bytes)>> ReadLegacyFilesAsync(CancellationToken ct)
     {
-        Directory.CreateDirectory(_rootDir);
-        Directory.CreateDirectory(_filesDir);
+        var result = new List<(VinaMediaItem, byte[]?)>();
+        var manifestPath = Path.Combine(_rootDir, "manifest.json");
+        var dir = Path.Combine(_rootDir, "files");
+        if (!File.Exists(manifestPath)) return result;
 
-        VinaMediaManifest? manifest = null;
-        if (File.Exists(_manifestPath))
+        List<VinaMediaItem> items;
+        try
         {
-            try
+            items = JsonSerializer.Deserialize<VinaMediaManifest>(await File.ReadAllTextAsync(manifestPath, ct), JsonOpts)?.Items ?? [];
+        }
+        catch (JsonException)
+        {
+            items = [];
+            foreach (var f in Directory.Exists(dir) ? new DirectoryInfo(dir).GetFiles() : [])
             {
-                var json = await File.ReadAllTextAsync(_manifestPath, ct);
-                manifest = JsonSerializer.Deserialize<VinaMediaManifest>(json, JsonOpts);
-            }
-            catch
-            {
-                manifest = null;
+                if (!AllowedExtensions.TryGetValue(f.Extension, out var spec)) continue;
+                var id = Path.GetFileNameWithoutExtension(f.Name);
+                items.Add(new VinaMediaItem(id, id, f.Name, spec.ContentType, spec.MediaType, f.Length, "", null, "system",
+                    f.CreationTimeUtc, id.StartsWith("seed-", StringComparison.Ordinal) ? "seed" : "db", f.Name));
             }
         }
 
-        manifest ??= new VinaMediaManifest();
-
-        if (!manifest.Seeded && manifest.Items.Count == 0)
+        foreach (var item in items)
         {
-            await SeedStarterAssetsLockedAsync(manifest, routePrefix, ct);
-            manifest.Seeded = true;
-            await SaveManifestLockedAsync(manifest, ct);
+            var path = Path.Combine(dir, Path.GetFileName(item.StorageFileName ?? $"{item.Id}{Path.GetExtension(item.FileName)}"));
+            var info = new FileInfo(path);
+            // Tệp cũ lớn hơn 2 MB mà không có bản R2 vẫn đọc được từ thư mục, chỉ không có bản trong cơ sở dữ liệu.
+            var bytes = item.RemoteUrl is null && info.Exists && info.Length <= MaxDatabaseBytes ? await File.ReadAllBytesAsync(path, ct) : null;
+            result.Add((item, bytes));
         }
-
-        return manifest;
+        return result;
     }
 
-    private async Task SeedStarterAssetsLockedAsync(VinaMediaManifest manifest, string routePrefix, CancellationToken ct)
+    private async Task<bool> ExistsAsync(DbConnection conn, string id, CancellationToken ct)
     {
-        var baseUrl = routePrefix.TrimEnd('/');
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = """SELECT COUNT(1) FROM "VinaCoreMediaItems" WHERE "AppCode" = @app AND "Id" = @id""";
+        VinaDbUtil.AddParameter(cmd, "@app", _systemCode);
+        VinaDbUtil.AddParameter(cmd, "@id", id);
+        return Convert.ToInt64(await cmd.ExecuteScalarAsync(ct)) > 0;
+    }
+
+    private async Task InsertAsync(DbConnection conn, VinaMediaItem i, string orgId, byte[]? content, CancellationToken ct)
+    {
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = $"""
+            INSERT INTO "VinaCoreMediaItems" ({Columns}, "AppCode", "Content")
+            VALUES (@id, @title, @file, @ctype, @mtype, @size, @by, @at, @source, @storage, @remote, @org, @app, @content)
+            ON CONFLICT ("AppCode", "Id") DO NOTHING
+            """;
+        VinaDbUtil.AddParameter(cmd, "@id", i.Id);
+        VinaDbUtil.AddParameter(cmd, "@title", i.Title);
+        VinaDbUtil.AddParameter(cmd, "@file", i.FileName);
+        VinaDbUtil.AddParameter(cmd, "@ctype", i.ContentType);
+        VinaDbUtil.AddParameter(cmd, "@mtype", i.MediaType);
+        VinaDbUtil.AddParameter(cmd, "@size", i.SizeBytes);
+        VinaDbUtil.AddParameter(cmd, "@by", i.UploadedBy);
+        VinaDbUtil.AddParameter(cmd, "@at", i.CreatedAtUtc.ToString("O"));
+        VinaDbUtil.AddParameter(cmd, "@source", i.Source);
+        VinaDbUtil.AddParameter(cmd, "@storage", i.StorageFileName);
+        VinaDbUtil.AddParameter(cmd, "@remote", i.RemoteUrl);
+        VinaDbUtil.AddParameter(cmd, "@org", orgId);
+        VinaDbUtil.AddParameter(cmd, "@app", _systemCode);
+        VinaDbUtil.AddParameter(cmd, "@content", content).DbType = System.Data.DbType.Binary;
+        await cmd.ExecuteNonQueryAsync(ct);
+    }
+
+    private Task<(VinaMediaItem? Item, string OrgId)> FindAsync(string id, CancellationToken ct) =>
+        _pool.ExecuteAsync<(VinaMediaItem?, string)>(async conn =>
+        {
+            await using var cmd = conn.CreateCommand();
+            cmd.CommandText = $"""SELECT {Columns} FROM "VinaCoreMediaItems" WHERE "AppCode" = @app AND "Id" = @id AND "Source" <> 'marker'""";
+            VinaDbUtil.AddParameter(cmd, "@app", _systemCode);
+            VinaDbUtil.AddParameter(cmd, "@id", id.Trim());
+            await using var r = await cmd.ExecuteReaderAsync(ct);
+            return await r.ReadAsync(ct) ? Read(r) : (null, string.Empty);
+        }, ct);
+
+    private static (VinaMediaItem Item, string OrgId) Read(DbDataReader r) => (new VinaMediaItem(
+        Id: r.GetString(0),
+        Title: r.GetString(1),
+        FileName: r.GetString(2),
+        ContentType: r.GetString(3),
+        MediaType: r.GetString(4),
+        SizeBytes: r.GetInt64(5),
+        Url: string.Empty,
+        ThumbnailUrl: null,
+        UploadedBy: r.GetString(6),
+        CreatedAtUtc: DateTimeOffset.Parse(r.GetString(7), System.Globalization.CultureInfo.InvariantCulture),
+        Source: r.GetString(8),
+        StorageFileName: r.IsDBNull(9) ? null : r.GetString(9),
+        RemoteUrl: r.IsDBNull(10) ? null : r.GetString(10)), r.GetString(11));
+
+    private string CachePath(VinaMediaItem item) =>
+        Path.Combine(_rootDir, "files", Path.GetFileName(item.StorageFileName ?? $"{item.Id}{Path.GetExtension(item.FileName)}"));
+
+    /// <summary>Ổ đĩa chỉ là bộ đệm nên ghi lỗi không làm hỏng thao tác; trả null để đọc thẳng nội dung.</summary>
+    private async Task<string?> TryCacheAsync(VinaMediaItem item, byte[] bytes, CancellationToken ct)
+    {
+        try
+        {
+            var path = CachePath(item);
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            var tmp = $"{path}.{Guid.NewGuid():N}.tmp";
+            await File.WriteAllBytesAsync(tmp, bytes, ct);
+            File.Move(tmp, path, overwrite: true);
+            return path;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
+    private IEnumerable<(VinaMediaItem Item, byte[] Bytes)> StarterAssets()
+    {
         var now = DateTimeOffset.UtcNow;
+        VinaMediaItem Seed(string id, string title, string fileName, string contentType, string mediaType, byte[] bytes, int minutes) =>
+            new(id, title, fileName, contentType, mediaType, bytes.LongLength, "", null, "system@vinacore.vn", now.AddMinutes(minutes), "seed", $"{id}{Path.GetExtension(fileName)}");
 
-        // 1. Real valid PNG visual brand card
-        var pngBytes = VinaStarterMediaGenerator.GenerateVinaCoreBrandPng(320, 180);
-        const string pngId = "seed-png-brand";
-        const string pngStorage = "seed-png-brand.png";
-        await File.WriteAllBytesAsync(Path.Combine(_filesDir, pngStorage), pngBytes, ct);
-        manifest.Items.Add(new VinaMediaItem(
-            Id: pngId,
-            Title: $"Thẻ Nhận diện Hệ thống {_systemCode} (PNG)",
-            FileName: "vinacore-brand-card.png",
-            ContentType: "image/png",
-            MediaType: "image",
-            SizeBytes: pngBytes.LongLength,
-            Url: $"{baseUrl}/file/{pngId}",
-            ThumbnailUrl: $"{baseUrl}/file/{pngId}",
-            UploadedBy: "system@vinacore.vn",
-            CreatedAtUtc: now.AddMinutes(-3),
-            Source: "seed",
-            StorageFileName: pngStorage));
+        var png = VinaStarterMediaGenerator.GenerateVinaCoreBrandPng(320, 180);
+        yield return (Seed("seed-png-brand", $"Thẻ Nhận diện Hệ thống {_systemCode} (PNG)", "vinacore-brand-card.png", "image/png", "image", png, -3), png);
 
-        // 2. Real valid Unicode PDF via VinaPdfWriter
-        var pdfBytes = VinaPdfWriter.Generate(new VinaPdfDocumentRequest
+        var pdf = VinaPdfWriter.Generate(new VinaPdfDocumentRequest
         {
             Title = "Tài liệu Hướng dẫn & Hồ sơ Hệ thống VinaCore",
             Subtitle = $"Tài liệu kỹ thuật chuẩn hóa cho ứng dụng {_systemCode} · Media Vault & Dynamic RBAC Copilot",
@@ -432,49 +634,10 @@ public sealed class VinaMediaVaultStore
             ],
             SignOff = new VinaPdfSignOff("Người lập hồ sơ", "VinaCore Platform Bot", "Quản trị hệ thống", "Admin VinaCore")
         });
-        const string pdfId = "seed-pdf-guide";
-        const string pdfStorage = "seed-pdf-guide.pdf";
-        await File.WriteAllBytesAsync(Path.Combine(_filesDir, pdfStorage), pdfBytes, ct);
-        manifest.Items.Add(new VinaMediaItem(
-            Id: pdfId,
-            Title: "Tài liệu Hướng dẫn & Hồ sơ Hệ thống VinaCore (PDF)",
-            FileName: "vinacore-huong-dan-he-thong.pdf",
-            ContentType: "application/pdf",
-            MediaType: "pdf",
-            SizeBytes: pdfBytes.LongLength,
-            Url: $"{baseUrl}/file/{pdfId}",
-            ThumbnailUrl: null,
-            UploadedBy: "system@vinacore.vn",
-            CreatedAtUtc: now.AddMinutes(-2),
-            Source: "seed",
-            StorageFileName: pdfStorage));
+        yield return (Seed("seed-pdf-guide", "Tài liệu Hướng dẫn & Hồ sơ Hệ thống VinaCore (PDF)", "vinacore-huong-dan-he-thong.pdf", "application/pdf", "pdf", pdf, -2), pdf);
 
-        // 3. Real valid playable H.264 Baseline MP4 video asset
-        var mp4Bytes = VinaStarterMediaGenerator.GeneratePlayableH264Mp4(width: 128, height: 80, frameCount: 4, fps: 2);
-        const string mp4Id = "seed-mp4-demo";
-        const string mp4Storage = "seed-mp4-demo.mp4";
-        await File.WriteAllBytesAsync(Path.Combine(_filesDir, mp4Storage), mp4Bytes, ct);
-        manifest.Items.Add(new VinaMediaItem(
-            Id: mp4Id,
-            Title: $"Video Giới thiệu Nền tảng {_systemCode} (MP4)",
-            FileName: "vinacore-platform-demo.mp4",
-            ContentType: "video/mp4",
-            MediaType: "video",
-            SizeBytes: mp4Bytes.LongLength,
-            Url: $"{baseUrl}/file/{mp4Id}",
-            ThumbnailUrl: null,
-            UploadedBy: "system@vinacore.vn",
-            CreatedAtUtc: now.AddMinutes(-1),
-            Source: "seed",
-            StorageFileName: mp4Storage));
-    }
-
-    private async Task SaveManifestLockedAsync(VinaMediaManifest manifest, CancellationToken ct)
-    {
-        var tmp = _manifestPath + ".tmp";
-        var json = JsonSerializer.Serialize(manifest, JsonOpts);
-        await File.WriteAllTextAsync(tmp, json, ct);
-        File.Move(tmp, _manifestPath, overwrite: true);
+        var mp4 = VinaStarterMediaGenerator.GeneratePlayableH264Mp4(width: 128, height: 80, frameCount: 4, fps: 2);
+        yield return (Seed("seed-mp4-demo", $"Video Giới thiệu Nền tảng {_systemCode} (MP4)", "vinacore-platform-demo.mp4", "video/mp4", "video", mp4, -1), mp4);
     }
 
     private static VinaMediaItem NormalizePublicUrls(VinaMediaItem item, string routePrefix)
@@ -489,23 +652,24 @@ public sealed class VinaMediaVaultStore
         };
     }
 
-    private static bool IsR2ExplicitlyConfigured()
-    {
-        if (string.Equals(Environment.GetEnvironmentVariable("CLOUDFLARE_R2_DISABLED"), "1", StringComparison.OrdinalIgnoreCase))
-            return false;
-
-        return !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("CLOUDFLARE_MEDIA_UPLOAD_KEY")) ||
-               !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("MEDIA_UPLOAD_KEY")) ||
-               !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("CLOUDFLARE_MEDIA_EDGE_URL")) ||
-               !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("VINACORE_MEDIA_EDGE_URL"));
-    }
+    private static bool IsR2ExplicitlyConfigured() =>
+        !string.IsNullOrEmpty(CloudflareR2EdgeUploader.ResolveEdgeBaseUrl()) &&
+        new[] { "CLOUDFLARE_MEDIA_UPLOAD_KEY", "MEDIA_UPLOAD_KEY", "CLOUDFLARE_MEDIA_EDGE_URL", "VINACORE_MEDIA_EDGE_URL" }
+            .Any(k => !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(k)));
 
     private static string SanitizeFileName(string raw)
     {
-        var name = Path.GetFileName(raw?.Trim() ?? "media.bin");
-        var clean = new string(name.Select(c =>
-            char.IsLetterOrDigit(c) || c is '.' or '-' or '_' ? c : '_').ToArray());
-        return string.IsNullOrWhiteSpace(clean) ? "media.bin" : clean;
+        var name = Path.GetFileName(raw?.Trim() ?? "media.bin").Normalize(NormalizationForm.FormC);
+        var clean = new string(name.Select(c => char.IsLetterOrDigit(c) || c is '.' or '-' or '_' or ' ' ? c : '_').ToArray());
+        if (string.IsNullOrWhiteSpace(clean)) return "media.bin";
+        var ext = Path.GetExtension(clean);
+        return clean.Length <= 120 ? clean : clean[..(120 - ext.Length)] + ext;
+    }
+
+    public ValueTask DisposeAsync()
+    {
+        _readyGate.Dispose();
+        return _pool.DisposeAsync();
     }
 }
 
@@ -523,29 +687,38 @@ public static class VinaMediaVaultEndpoints
         }
 
         var cleanPrefix = "/" + prefix.Trim().Trim('/');
+        var options = endpoints.ServiceProvider.GetService<VinaCoreOptions>();
         var fallbackStore = new Lazy<VinaMediaVaultStore>(() =>
-        {
-            var opts = endpoints.ServiceProvider.GetService<VinaCoreOptions>();
-            return new VinaMediaVaultStore(opts?.MediaStorageDir, opts?.SystemCode);
-        });
+            new VinaMediaVaultStore(options?.MediaStorageDir, options?.SystemCode, options?.ConnectionString));
 
         VinaMediaVaultStore ResolveStore(HttpContext http) =>
             http.RequestServices.GetService<VinaMediaVaultStore>() ?? fallbackStore.Value;
 
+        // null = chưa đăng nhập.
+        string? ResolveOrg(HttpContext http) =>
+            http.User?.Identity?.IsAuthenticated != true
+                ? null
+                : (options?.ResolveMediaOrg?.Invoke(http)
+                    ?? http.User.FindFirstValue("tenant")
+                    ?? http.User.FindFirstValue("tenant_id")
+                    ?? VinaMediaVaultStore.DefaultOrg).Trim();
+
         var group = endpoints.MapGroup(cleanPrefix).WithTags("VinaCore Media Vault");
 
-        // 1. List stored media (auto-seeds 3 valid starter files PNG/PDF/MP4 on first list if empty)
-        group.MapGet("/", async (
-            HttpContext http,
-            string? type,
-            string? q,
-            CancellationToken ct) =>
+        group.MapGet("/", async (HttpContext http, string? type, string? q, CancellationToken ct) =>
         {
+            if (ResolveOrg(http) is not { } org)
+            {
+                return Error(StatusCodes.Status401Unauthorized, "UNAUTHORIZED", "Vui lòng đăng nhập để xem kho tệp.");
+            }
+
             var store = ResolveStore(http);
-            var allItems = await store.ListAsync(cleanPrefix, null, null, ct);
+            var viewer = ResolveActorIdentity(http.User);
+            var isAdmin = IsAdminUser(http.User);
+            var allItems = await store.ListAsync(cleanPrefix, null, null, org, ct, viewer, isAdmin);
             var filtered = (string.IsNullOrWhiteSpace(type) && string.IsNullOrWhiteSpace(q))
                 ? allItems
-                : await store.ListAsync(cleanPrefix, type, q, ct);
+                : await store.ListAsync(cleanPrefix, type, q, org, ct, viewer, isAdmin);
 
             return Results.Ok(new
             {
@@ -561,25 +734,16 @@ public static class VinaMediaVaultEndpoints
             });
         }).AllowAnonymous().WithSummary("Thư viện Media (Ảnh PNG/JPG, Tài liệu PDF, Video MP4/WebM)");
 
-        // 2. Upload media file (multipart/form-data; authenticated users only; max 25 MB; strict MIME/ext validation)
         group.MapPost("/upload", async (HttpContext http, CancellationToken ct) =>
         {
-            if (http.User?.Identity?.IsAuthenticated != true)
+            if (ResolveOrg(http) is not { } org)
             {
-                return Results.Json(new
-                {
-                    error = "UNAUTHORIZED",
-                    message = "Vui lòng đăng nhập tài khoản hợp lệ để tải tệp lên Media Vault."
-                }, statusCode: StatusCodes.Status401Unauthorized);
+                return Error(StatusCodes.Status401Unauthorized, "UNAUTHORIZED", "Vui lòng đăng nhập tài khoản hợp lệ để tải tệp lên Media Vault.");
             }
 
             if (!http.Request.HasFormContentType)
             {
-                return Results.BadRequest(new
-                {
-                    error = "INVALID_CONTENT_TYPE",
-                    message = "Yêu cầu phải sử dụng định dạng multipart/form-data với trường 'file'."
-                });
+                return Error(StatusCodes.Status400BadRequest, "INVALID_CONTENT_TYPE", "Yêu cầu phải sử dụng định dạng multipart/form-data với trường 'file'.");
             }
 
             IFormCollection form;
@@ -587,24 +751,26 @@ public static class VinaMediaVaultEndpoints
             {
                 form = await http.Request.ReadFormAsync(ct);
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is InvalidDataException or BadHttpRequestException)
             {
-                return Results.BadRequest(new { error = "INVALID_FORM", message = $"Không thể đọc dữ liệu tệp tải lên: {ex.Message}" });
+                return ex is BadHttpRequestException { StatusCode: StatusCodes.Status413PayloadTooLarge }
+                    ? Error(StatusCodes.Status400BadRequest, "FILE_TOO_LARGE", "Kích thước tệp vượt quá giới hạn tối đa 25 MB.")
+                    : Error(StatusCodes.Status400BadRequest, "INVALID_FORM", "Không đọc được tệp tải lên. Hãy thử lại.");
             }
 
             var file = form.Files.GetFile("file") ?? form.Files.FirstOrDefault();
             if (file is null || file.Length <= 0)
             {
-                return Results.BadRequest(new { error = "MISSING_FILE", message = "Thiếu tệp tải lên trong trường 'file'." });
+                return Error(StatusCodes.Status400BadRequest, "MISSING_FILE", "Thiếu tệp tải lên trong trường 'file'.");
             }
 
             if (file.Length > VinaMediaVaultStore.MaxUploadBytes)
             {
-                return Results.BadRequest(new { error = "FILE_TOO_LARGE", message = "Kích thước tệp vượt quá giới hạn tối đa 25 MB." });
+                return Error(StatusCodes.Status400BadRequest, "FILE_TOO_LARGE", "Kích thước tệp vượt quá giới hạn tối đa 25 MB.");
             }
 
             byte[] bytes;
-            using (var ms = new MemoryStream((int)Math.Min(file.Length, VinaMediaVaultStore.MaxUploadBytes)))
+            using (var ms = new MemoryStream((int)file.Length))
             {
                 await file.CopyToAsync(ms, ct);
                 bytes = ms.ToArray();
@@ -614,76 +780,114 @@ public static class VinaMediaVaultEndpoints
                 VinaMediaVaultStore.ValidateUpload(file.FileName, file.ContentType, bytes);
             if (!valid)
             {
-                return Results.BadRequest(new { error = "INVALID_MEDIA_FILE", message = validationError });
+                return Error(StatusCodes.Status400BadRequest, "INVALID_MEDIA_FILE", validationError!);
             }
 
             var title = form.TryGetValue("title", out var tVal) ? tVal.ToString() : null;
-            var uploadedBy = ResolveActorIdentity(http.User);
-            var store = ResolveStore(http);
+            try
+            {
+                var saved = await ResolveStore(http).SaveUploadAsync(
+                    cleanPrefix, file.FileName, title, safeContentType!, mediaType!, bytes, ResolveActorIdentity(http.User), org, ct);
+                return Results.Created(saved.Url, saved);
+            }
+            catch (VinaMediaStorageException ex)
+            {
+                return Error(StatusCodes.Status413PayloadTooLarge, "MEDIA_STORAGE_LIMIT", ex.Message);
+            }
+        }).DisableAntiforgery().WithSummary("Tải lên tệp Media (PNG, JPG, WEBP, GIF, SVG, PDF, MP4, WEBM)");
 
-            var saved = await store.SaveUploadAsync(
-                cleanPrefix,
-                file.FileName,
-                title,
-                safeContentType!,
-                mediaType!,
-                bytes,
-                uploadedBy,
-                ct);
-
-            return Results.Created(saved.Url, saved);
-        }).DisableAntiforgery().WithSummary("Tải lên tệp Media (PNG, JPG, WEBP, SVG, PDF, MP4, WEBM)");
-
-        // 3. Stream exact binary bytes with HTTP Range support (Accept-Ranges: bytes) & inline preview
+        // Range cho phép tua video; tên tệp tiếng Việt đi theo filename* (RFC 6266).
         group.MapGet("/file/{id}", async (HttpContext http, string id, CancellationToken ct) =>
         {
-            var store = ResolveStore(http);
-            var (item, localPath) = await store.GetFileForStreamingAsync(cleanPrefix, id, ct);
-            if (item is null || string.IsNullOrWhiteSpace(localPath) || !File.Exists(localPath))
+            var viewer = ResolveOrg(http);
+            var (item, org, path, bytes) = await ResolveStore(http).GetFileForStreamingAsync(id, ct);
+            // Ảnh vẫn mở được không cần đăng nhập vì trang công khai (tra cứu tem, gian hàng) dùng; mã tệp ngẫu nhiên nên không dò được.
+            var needLogin = item is not null && item.Source != "seed" &&
+                (options?.RequireLoginForMediaFiles == true || VinaMediaVaultStore.IsPrivateDocument(item));
+            if (item is not null && needLogin)
             {
-                return Results.NotFound(new { error = "MEDIA_NOT_FOUND", message = $"Không tìm thấy tệp media '{id}'." });
+                if (viewer is null) return Error(StatusCodes.Status401Unauthorized, "UNAUTHORIZED", "Vui lòng đăng nhập để xem tệp.");
+                if (org.Length > 0 && !org.Equals(viewer, StringComparison.OrdinalIgnoreCase)) item = null;
+            }
+            if (item is null)
+            {
+                return Error(StatusCodes.Status404NotFound, "MEDIA_NOT_FOUND", "Không tìm thấy tệp.");
+            }
+            if (path is null && bytes is null)
+            {
+                return item.RemoteUrl is null
+                    ? Error(StatusCodes.Status410Gone, "MEDIA_LOST", "Tệp này đã mất nội dung. Hãy tải lại tệp.")
+                    : Error(StatusCodes.Status503ServiceUnavailable, "MEDIA_STORAGE_DOWN", "Kho tệp đang không phản hồi. Hãy thử lại sau.");
             }
 
-            var safeFileName = item.FileName.Replace("\"", "").Replace('\r', ' ').Replace('\n', ' ');
-            http.Response.Headers.ContentDisposition = $"inline; filename=\"{safeFileName}\"";
+            var disposition = new ContentDispositionHeaderValue("inline");
+            disposition.SetHttpFileName(item.FileName);
+            http.Response.Headers.ContentDisposition = disposition.ToString();
             http.Response.Headers["X-Content-Type-Options"] = "nosniff";
-            http.Response.Headers.CacheControl = "public, max-age=3600";
+            http.Response.Headers.CacheControl = needLogin ? "private, max-age=3600" : "public, max-age=3600";
+            if (item.MediaType == "image")
+            {
+                // SVG mở thẳng trên tên miền của app không chạy được mã, kể cả tệp tải lên trước khi có bộ lọc.
+                http.Response.Headers.ContentSecurityPolicy = "default-src 'none'; img-src data:; style-src 'unsafe-inline'; sandbox";
+            }
 
-            // enableRangeProcessing: true enables Accept-Ranges: bytes & HTTP 206 Partial Content for MP4/WebM seeking
-            return Results.File(localPath, contentType: item.ContentType, enableRangeProcessing: true);
+            return path is not null
+                ? Results.File(path, item.ContentType, enableRangeProcessing: true)
+                : Results.File(bytes!, item.ContentType, enableRangeProcessing: true);
         }).AllowAnonymous().WithSummary("Tải / phát trực tuyến tệp Media (hỗ trợ Range & inline preview)");
 
-        // 4. Delete media item (authenticated Admin or original uploader)
         group.MapDelete("/{id}", async (HttpContext http, string id, CancellationToken ct) =>
         {
-            if (http.User?.Identity?.IsAuthenticated != true)
+            if (ResolveOrg(http) is not { } org)
             {
-                return Results.Json(new
-                {
-                    error = "UNAUTHORIZED",
-                    message = "Vui lòng đăng nhập để xóa tệp media."
-                }, statusCode: StatusCodes.Status401Unauthorized);
+                return Error(StatusCodes.Status401Unauthorized, "UNAUTHORIZED", "Vui lòng đăng nhập để xóa tệp media.");
             }
 
-            var actorId = ResolveActorIdentity(http.User);
-            var isAdmin = IsAdminUser(http.User);
-            var store = ResolveStore(http);
-
-            var (found, authorized, error) = await store.DeleteAsync(cleanPrefix, id, actorId, isAdmin, ct);
-            if (!found)
-            {
-                return Results.NotFound(new { error = "MEDIA_NOT_FOUND", message = error });
-            }
-            if (!authorized)
-            {
-                return Results.Json(new { error = "FORBIDDEN", message = error }, statusCode: StatusCodes.Status403Forbidden);
-            }
-
+            var (found, authorized, error) = await ResolveStore(http).DeleteAsync(id, ResolveActorIdentity(http.User), IsAdminUser(http.User), org, ct);
+            if (!found) return Error(StatusCodes.Status404NotFound, "MEDIA_NOT_FOUND", error!);
+            if (!authorized) return Error(StatusCodes.Status403Forbidden, "FORBIDDEN", error!);
             return Results.Ok(new { deleted = true, id });
         }).WithSummary("Xóa tệp khỏi Media Vault (Admin hoặc chủ sở hữu)");
 
+        // Ảnh gắn với bản ghi: khóa dạng "loại:mã", ví dụ "ser-mst-part:PT-001".
+        group.MapGet("/bundles", async (HttpContext http, string? prefix, CancellationToken ct) =>
+            ResolveOrg(http) is { } org
+                ? Results.Ok(new { items = (await ResolveStore(http).ListBundlesAsync(org, prefix ?? string.Empty, ct))
+                    .Where(x => options?.CanAccessMediaBundle?.Invoke(http, x.Key, false) != false).ToDictionary(x => x.Key, x => x.Value) })
+                : Error(StatusCodes.Status401Unauthorized, "UNAUTHORIZED", "Vui lòng đăng nhập để xem tệp đính kèm."))
+            .WithSummary("Ảnh, video, PDF gắn với bản ghi");
+
+        group.MapPut("/bundles", async (HttpContext http, string? key, VinaMediaBundle bundle, CancellationToken ct) =>
+        {
+            if (ResolveOrg(http) is not { } org)
+            {
+                return Error(StatusCodes.Status401Unauthorized, "UNAUTHORIZED", "Vui lòng đăng nhập để gắn tệp.");
+            }
+            if (string.IsNullOrWhiteSpace(key) || key.Length > 200)
+            {
+                return Error(StatusCodes.Status400BadRequest, "INVALID_KEY", "Thiếu mã bản ghi để gắn tệp.");
+            }
+            if (options?.CanAccessMediaBundle?.Invoke(http, key.Trim(), true) == false)
+            {
+                return Error(StatusCodes.Status403Forbidden, "FORBIDDEN", "Bạn không có quyền đổi ảnh của bản ghi này.");
+            }
+            foreach (var raw in new[] { bundle.Images, bundle.Videos, bundle.Pdfs })
+            {
+                if (raw is { Length: > 16_384 } || (raw ?? string.Empty).Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                        .Any(u => !u.StartsWith("https://", StringComparison.OrdinalIgnoreCase) && !(u.StartsWith('/') && !u.StartsWith("//", StringComparison.Ordinal))))
+                {
+                    return Error(StatusCodes.Status400BadRequest, "INVALID_URL", "Mỗi dòng phải là một đường dẫn https:// hoặc tệp đã tải lên kho.");
+                }
+            }
+            await ResolveStore(http).SaveBundleAsync(org, key.Trim(), bundle, ResolveActorIdentity(http.User), ct);
+            return Results.Ok(new { key = key.Trim(), bundle });
+        }).WithSummary("Gắn ảnh, video, PDF vào bản ghi");
+
         return endpoints;
     }
+
+    private static IResult Error(int status, string code, string message) =>
+        Results.Json(new { error = code, message }, statusCode: status);
 
     private static string ResolveActorIdentity(ClaimsPrincipal user) =>
         user.FindFirstValue("email")

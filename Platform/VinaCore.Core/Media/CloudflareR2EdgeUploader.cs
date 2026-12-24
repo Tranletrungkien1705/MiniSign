@@ -130,7 +130,7 @@ public static class CloudflareR2EdgeUploader
 
     public static async Task<byte[]?> TryDownloadAsync(string? r2Url, CancellationToken ct = default)
     {
-        if (!IsCloudflareR2Url(r2Url)) return null;
+        if (string.IsNullOrEmpty(ResolveEdgeBaseUrl()) || !IsCloudflareR2Url(r2Url)) return null;
         try
         {
             using var res = await SharedClient.GetAsync(r2Url, ct);
@@ -145,7 +145,7 @@ public static class CloudflareR2EdgeUploader
 
     public static async Task TryDeleteAsync(string? r2Url, CancellationToken ct = default)
     {
-        if (!IsCloudflareR2Url(r2Url)) return;
+        if (string.IsNullOrEmpty(ResolveEdgeBaseUrl()) || !IsCloudflareR2Url(r2Url)) return;
         try
         {
             using var req = new HttpRequestMessage(HttpMethod.Delete, r2Url);

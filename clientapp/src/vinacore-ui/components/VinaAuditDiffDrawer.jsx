@@ -6,7 +6,7 @@ function isPlainObject(v) {
 
 function formatDiffValue(val) {
   if (val === null || val === undefined || val === '') return '—';
-  if (typeof val === 'boolean') return val ? 'Có (true)' : 'Không (false)';
+  if (typeof val === 'boolean') return val ? 'Có' : 'Không';
   if (typeof val === 'number') return val.toLocaleString('vi-VN');
   if (typeof val === 'string') return val;
   try {

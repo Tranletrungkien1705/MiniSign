@@ -42,7 +42,8 @@ public sealed record UserConsentRecord(
     DateTimeOffset AcceptedAtUtc,
     string? IpAddress,
     string? UserAgent,
-    DateTimeOffset? RevokedAtUtc);
+    DateTimeOffset? RevokedAtUtc,
+    string? OrgId = null);
 
 public sealed record AcceptConsentRequest(
     string? UserId,

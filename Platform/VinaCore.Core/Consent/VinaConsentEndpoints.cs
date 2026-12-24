@@ -1,8 +1,10 @@
 using System.Security.Claims;
 using System.Text.Json;
+using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace VinaCore.Core.Consent;
 
@@ -12,6 +14,19 @@ public static class VinaConsentEndpoints
         this IEndpointRouteBuilder endpoints,
         string prefix = "/api/v1/consent")
     {
+        var options = endpoints.ServiceProvider.GetService<VinaCoreOptions>();
+        // Sau proxy, địa chỉ kết nối là của proxy và mọi khách dùng chung, nên một người có thể khóa màn đăng ký của tất cả.
+        // CF-Connecting-IP do Cloudflare (đứng trước Render) ghi đè nên khách không giả được: mỗi khách 20 lần/phút.
+        // Không có header đó thì không phân biệt được từng khách: ngưỡng chung 300 lần/phút, chỉ để chặn ghi ồ ạt.
+        // shortcut: máy chủ mở thẳng ra Internet thì header này giả được để né giới hạn (không khóa được ai khác); khi đó đặt proxy phía trước.
+        var guestLimit = PartitionedRateLimiter.Create<HttpContext, string>(http =>
+        {
+            var perGuest = System.Net.IPAddress.TryParse(http.Request.Headers["CF-Connecting-IP"], out var guest);
+            return RateLimitPartition.GetFixedWindowLimiter(
+                perGuest ? $"guest:{guest}" : $"shared:{http.Connection.RemoteIpAddress}",
+                _ => new FixedWindowRateLimiterOptions { PermitLimit = perGuest ? 20 : 300, Window = TimeSpan.FromMinutes(1) });
+        });
+
         var group = endpoints.MapGroup(prefix).WithTags("VinaCore Consent (ND 13/2023)");
 
         group.MapGet("/policy", () => Results.Ok(VinaConsentPolicy.Default));
@@ -23,15 +38,9 @@ public static class VinaConsentEndpoints
             string? email,
             CancellationToken ct) =>
         {
-            if (IsWrongAuthenticatedActor(http, userId, email))
-            {
-                return Results.Json(
-                    new { error = "ACTOR_MISMATCH", message = "Không thể truy cập dữ liệu đồng thuận của tài khoản khác." },
-                    statusCode: StatusCodes.Status403Forbidden);
-            }
+            if (Authorize(http, options, userId, email, out var who) is { } denied) return denied;
 
-            var (resolvedUid, resolvedEmail) = ResolveIdentity(http, userId, email);
-            var status = await store.GetStatusAsync(resolvedUid, resolvedEmail, ct);
+            var status = await store.GetStatusAsync(who.UserId, who.Email, ct, who.OnlyOrgId, who.Rows);
             return Results.Ok(status);
         });
 
@@ -51,23 +60,40 @@ public static class VinaConsentEndpoints
                 });
             }
 
-            if (IsWrongAuthenticatedActor(http, request.UserId, request.Email))
-            {
-                return Results.Json(
-                    new { error = "ACTOR_MISMATCH", message = "Không thể ghi nhận đồng thuận thay cho tài khoản khác." },
-                    statusCode: StatusCodes.Status403Forbidden);
-            }
-
-            var (claimUid, claimEmail) = ResolveIdentity(http, request.UserId, request.Email);
-            var normalizedReq = request with
-            {
-                UserId = claimUid ?? request.UserId,
-                Email = string.IsNullOrWhiteSpace(request.Email) ? (claimEmail ?? string.Empty) : request.Email
-            };
-
             var ip = ExtractClientIp(http);
             var ua = http.Request.Headers.UserAgent.ToString();
-            var saved = await store.AcceptAsync(normalizedReq, ip, ua, ct);
+
+            // Màn đăng ký gọi khi chưa đăng nhập. Trả lại đúng những gì người gọi vừa gửi, giống nhau dù email đã có hay chưa.
+            if (http.User.Identity?.IsAuthenticated != true)
+            {
+                using var lease = guestLimit.AttemptAcquire(http);
+                if (!lease.IsAcquired)
+                {
+                    return Results.Json(
+                        new { error = "TOO_MANY_REQUESTS", message = "Bạn gửi quá nhiều lần. Vui lòng thử lại sau một phút." },
+                        statusCode: StatusCodes.Status429TooManyRequests);
+                }
+
+                await store.AcceptGuestAsync(request, ip, ua, ct);
+                return Results.Ok(new
+                {
+                    email = request.Email.Trim().ToLowerInvariant(),
+                    fullName = request.FullName.Trim(),
+                    systemCode = string.IsNullOrWhiteSpace(request.SystemCode) ? options?.SystemCode : request.SystemCode.Trim(),
+                    request.ConsentProfileAndLogin,
+                    request.ConsentPreferencesAndAiHistory,
+                    policyVersion = string.IsNullOrWhiteSpace(request.PolicyVersion) ? VinaConsentPolicy.Default.PolicyVersion : request.PolicyVersion.Trim(),
+                    message = "Đã ghi nhận. Nếu email này đã có đồng thuận từ trước, hãy đăng nhập để thay đổi."
+                });
+            }
+
+            var (uid, claimEmail) = Identity(http);
+            // Phiên không có email: chấp nhận email trong form, trừ khi email đó đã thuộc về người khác.
+            var ownEmail = claimEmail ?? request.Email.Trim();
+            if (Authorize(http, options, request.UserId, claimEmail is null ? null : request.Email, out var actor, allowAdmin: false) is { } denied) return denied;
+            if (claimEmail is null && (await store.GetHistoryAsync(null, ownEmail, ct)).Any(r => !r.UserId.Equals(uid, StringComparison.OrdinalIgnoreCase))) return OtherAccount();
+
+            var saved = await store.AcceptAsync(request with { UserId = actor.UserId, Email = ownEmail }, ip, ua, ct, Org(http, options));
             return Results.Ok(saved);
         });
 
@@ -77,23 +103,12 @@ public static class VinaConsentEndpoints
             RevokeConsentRequest request,
             CancellationToken ct) =>
         {
-            if (IsWrongAuthenticatedActor(http, request.UserId, request.Email))
-            {
-                return Results.Json(
-                    new { error = "ACTOR_MISMATCH", message = "Không được phép thu hồi đồng thuận của người dùng khác." },
-                    statusCode: StatusCodes.Status403Forbidden);
-            }
+            if (Authorize(http, options, request.UserId, request.Email, out var who) is { } denied) return denied;
 
-            var (resolvedUid, resolvedEmail) = ResolveIdentity(http, request.UserId, request.Email);
-            if (string.IsNullOrWhiteSpace(resolvedUid) && string.IsNullOrWhiteSpace(resolvedEmail))
-            {
-                return Results.BadRequest(new { error = "IDENTITY_REQUIRED", message = "Cần userId hoặc email để thu hồi đồng thuận." });
-            }
-
-            var effectiveReq = request with { UserId = resolvedUid, Email = resolvedEmail };
+            var effectiveReq = request with { UserId = who.UserId, Email = who.Email };
             var ip = ExtractClientIp(http);
             var ua = http.Request.Headers.UserAgent.ToString();
-            var updated = await store.RevokeAsync(effectiveReq, ip, ua, ct);
+            var updated = await store.RevokeAsync(effectiveReq, ip, ua, ct, who.OnlyOrgId, who.Rows);
             if (updated is null)
             {
                 return Results.NotFound(new { error = "NOT_FOUND", message = "Không tìm thấy bản ghi đồng thuận để thu hồi." });
@@ -109,15 +124,9 @@ public static class VinaConsentEndpoints
             int? download,
             CancellationToken ct) =>
         {
-            if (IsWrongAuthenticatedActor(http, userId, email))
-            {
-                return Results.Json(
-                    new { error = "ACTOR_MISMATCH", message = "Không được phép xuất dữ liệu đồng thuận của người dùng khác." },
-                    statusCode: StatusCodes.Status403Forbidden);
-            }
+            if (Authorize(http, options, userId, email, out var who) is { } denied) return denied;
 
-            var (resolvedUid, resolvedEmail) = ResolveIdentity(http, userId, email);
-            var package = await store.ExportAsync(resolvedUid, resolvedEmail, ct);
+            var package = await store.ExportAsync(who.UserId, who.Email, ct, who.OnlyOrgId, who.Rows);
             if (download == 1)
             {
                 var json = JsonSerializer.SerializeToUtf8Bytes(package, new JsonSerializerOptions { WriteIndented = true });
@@ -129,58 +138,49 @@ public static class VinaConsentEndpoints
         return group;
     }
 
-    internal static bool IsWrongAuthenticatedActor(
-        HttpContext http,
-        string? explicitUserId,
-        string? explicitEmail)
+    /// <summary>Người được phép đọc: OnlyOrgId khác null khi quản trị xem người khác, chỉ thấy dòng thuộc tổ chức mình.</summary>
+    private readonly record struct Target(string? UserId, string? Email, string? OnlyOrgId, ConsentRows Rows);
+
+    /// <summary>
+    /// null = được phép. Chưa đăng nhập: 401. Hỏi tài khoản khác: 403, trừ quản trị trong phạm vi tổ chức của mình.
+    /// Dữ liệu của chính mình luôn tìm theo mã trong phiên. Đăng ký không xác minh email, nên dòng khách gửi bằng email đó
+    /// chỉ hiện khi app cho biết email đã được xác minh.
+    /// </summary>
+    private static IResult? Authorize(
+        HttpContext http, VinaCoreOptions? options, string? askedUserId, string? askedEmail, out Target target, bool allowAdmin = true)
     {
-        if (http.User.Identity?.IsAuthenticated != true)
+        var (uid, email) = Identity(http);
+        target = new Target(uid ?? email, email, null, options?.IsEmailVerified?.Invoke(http) == true ? ConsentRows.AccountAndGuest : ConsentRows.Account);
+        if (http.User.Identity?.IsAuthenticated != true || (uid is null && email is null))
         {
-            return false;
+            return Results.Json(
+                new { error = "LOGIN_REQUIRED", message = "Vui lòng đăng nhập để xem hoặc thay đổi đồng thuận của bạn." },
+                statusCode: StatusCodes.Status401Unauthorized);
         }
 
-        if (http.User.IsInRole("Admin") || http.User.IsInRole("SuperAdmin"))
-        {
-            return false;
-        }
+        bool Mine(string? asked) => string.IsNullOrWhiteSpace(asked) ||
+            new[] { uid, email, http.User.FindFirstValue(ClaimTypes.NameIdentifier) }.Contains(asked.Trim(), StringComparer.OrdinalIgnoreCase);
+        if (Mine(askedUserId) && Mine(askedEmail)) return null;
 
-        var claimUid = http.User.FindFirstValue("sub")
-            ?? http.User.FindFirstValue(ClaimTypes.NameIdentifier);
-        var claimEmail = http.User.FindFirstValue("email")
-            ?? http.User.FindFirstValue(ClaimTypes.Email);
+        var org = Org(http, options);
+        if (!allowAdmin || org is null || !(http.User.IsInRole("Admin") || http.User.IsInRole("SuperAdmin"))) return OtherAccount();
 
-        if (!string.IsNullOrWhiteSpace(explicitUserId) &&
-            !string.IsNullOrWhiteSpace(claimUid) &&
-            !explicitUserId.Trim().Equals(claimUid.Trim(), StringComparison.OrdinalIgnoreCase))
-        {
-            return true;
-        }
-
-        if (!string.IsNullOrWhiteSpace(explicitEmail) &&
-            !string.IsNullOrWhiteSpace(claimEmail) &&
-            !explicitEmail.Trim().Equals(claimEmail.Trim(), StringComparison.OrdinalIgnoreCase))
-        {
-            return true;
-        }
-
-        return false;
+        target = new Target(Clean(askedUserId), Clean(askedEmail), org, ConsentRows.Any);
+        return null;
     }
 
-    internal static (string? userId, string? email) ResolveIdentity(
-        HttpContext http,
-        string? explicitUserId,
-        string? explicitEmail)
-    {
-        var claimUid = http.User.FindFirstValue("sub")
-            ?? http.User.FindFirstValue(ClaimTypes.NameIdentifier);
-        var claimEmail = http.User.FindFirstValue("email")
-            ?? http.User.FindFirstValue(ClaimTypes.Email);
+    private static IResult OtherAccount() => Results.Json(
+        new { error = "ACTOR_MISMATCH", message = "Không thể truy cập dữ liệu đồng thuận của tài khoản khác." },
+        statusCode: StatusCodes.Status403Forbidden);
 
-        return (
-            string.IsNullOrWhiteSpace(explicitUserId) ? claimUid : explicitUserId.Trim(),
-            string.IsNullOrWhiteSpace(explicitEmail) ? claimEmail : explicitEmail.Trim()
-        );
-    }
+    private static (string? UserId, string? Email) Identity(HttpContext http) => (
+        Clean(http.User.FindFirstValue("sub")) ?? Clean(http.User.FindFirstValue(ClaimTypes.NameIdentifier)),
+        Clean(http.User.FindFirstValue("email")) ?? Clean(http.User.FindFirstValue(ClaimTypes.Email)));
+
+    private static string? Org(HttpContext http, VinaCoreOptions? options) =>
+        Clean(options?.ResolveMediaOrg?.Invoke(http) ?? http.User.FindFirstValue("tenant") ?? http.User.FindFirstValue("tenant_id"));
+
+    private static string? Clean(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 
     internal static string? ExtractClientIp(HttpContext http)
     {

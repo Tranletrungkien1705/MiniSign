@@ -135,7 +135,7 @@ const RBAC_CSS = `
   font-family: inherit; font-size: 12.5px; font-weight: 700;
   cursor: pointer; white-space: nowrap; transition: all .15s ease;
 }
-.vrbac-btn:hover { background: #ecfdf5; border-color: #00703c; color: #00703c; }
+.vrbac-btn:hover { background: var(--vc-brand-soft); border-color: var(--vc-brand); color: var(--vc-brand); }
 .vrbac-403-overlay {
   position: fixed; top: 56px; left: 0; right: 0; bottom: 0; z-index: 1200;
   background: #f3f6f5; display: flex; align-items: center; justify-content: center;
@@ -173,7 +173,7 @@ const RBAC_CSS = `
 .vrbac-head {
   padding: 14px 18px; border-bottom: 1px solid #e2e8f0;
   display: flex; align-items: center; justify-content: space-between; gap: 12px;
-  background: linear-gradient(135deg, #f0fdf4 0%, #ffffff 100%);
+  background: linear-gradient(135deg, var(--vc-brand-soft) 0%, #ffffff 100%);
 }
 .vrbac-head h3 { margin: 0; font-size: 16px; font-weight: 800; }
 .vrbac-head p { margin: 2px 0 0; font-size: 12px; color: #475569; }
@@ -186,7 +186,7 @@ const RBAC_CSS = `
   padding: 7px 12px; border-radius: 9px; font-size: 12.5px; font-weight: 650;
   cursor: pointer; white-space: nowrap;
 }
-.vrbac-tab.active { background: #00703c; color: #fff; border-color: #00703c; }
+.vrbac-tab.active { background: var(--vc-brand); color: #fff; border-color: var(--vc-brand); }
 .vrbac-body { flex: 1 1 auto; overflow-y: auto; padding: 16px 18px 24px; }
 .vrbac-foot {
   padding: 12px 18px; border-top: 1px solid #e2e8f0; background: #f8fafc;
@@ -197,7 +197,7 @@ const RBAC_CSS = `
   padding: 6px 11px; border-radius: 999px; border: 1px solid #cbd5e1;
   background: #fff; color: #334155; font-size: 12.5px; font-weight: 650; cursor: pointer;
 }
-.vrbac-chip.active { background: #00703c; color: #fff; border-color: #00703c; }
+.vrbac-chip.active { background: var(--vc-brand); color: #fff; border-color: var(--vc-brand); }
 .vrbac-group-box {
   border: 1px solid #e2e8f0; border-radius: 12px; margin-bottom: 10px; overflow: hidden;
 }
@@ -213,11 +213,11 @@ const RBAC_CSS = `
   padding: 5px 8px; border-radius: 8px; cursor: pointer; background: #ffffff;
   border: 1px solid #f1f5f9;
 }
-.vrbac-check:hover { background: #f0fdf4; border-color: #a7f3d0; }
-.vrbac-check input { width: auto; accent-color: #00703c; margin: 0; }
+.vrbac-check:hover { background: var(--vc-brand-soft); border-color: var(--vc-brand-border); }
+.vrbac-check input { width: auto; accent-color: var(--vc-brand); margin: 0; }
 .vrbac-primary {
   display: inline-flex; align-items: center; gap: 6px; padding: 8px 14px;
-  border-radius: 9px; border: 1px solid #00703c; background: #00703c; color: #fff;
+  border-radius: 9px; border: 1px solid var(--vc-brand); background: var(--vc-brand); color: #fff;
   font-size: 13px; font-weight: 700; cursor: pointer;
 }
 .vrbac-primary:disabled { opacity: 0.6; cursor: not-allowed; }
@@ -324,6 +324,12 @@ export function VinaScreenAccessOverlay({ perms, allGroups = [], activePath = ''
 
 export function VinaScreenRbacButton({ perms, brandName = 'VinaCore', allGroups = [] }) {
   const [open, setOpen] = useState(false);
+  useEffect(() => {
+    if (!open) return undefined;
+    const onKey = (e) => { if (e.key === 'Escape') setOpen(false); };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [open]);
   const [fullPage, setFullPage] = useState(true);
   const [tab, setTab] = useState('roles');
   const [policy, setPolicy] = useState(null);
@@ -603,7 +609,7 @@ export function VinaScreenRbacButton({ perms, brandName = 'VinaCore', allGroups 
                   <div className="vrbac-group-box">
                     <div className="vrbac-group-head">
                       <strong style={{ fontSize: 13 }}>Quyền thao tác (Actions) cho vai trò &quot;{selectedRole}&quot;</strong>
-                      <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12.5, fontWeight: 700, color: '#00703c', cursor: 'pointer' }}>
+                      <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12.5, fontWeight: 700, color: 'var(--vc-brand)', cursor: 'pointer' }}>
                         <input type="checkbox" style={{ width: 'auto' }} checked={Boolean(roleGrant.allowAll)} onChange={(e) => updateRoleGrant((g) => ({ ...g, allowAll: e.target.checked }))} />
                         Mở toàn quyền mọi màn hình
                       </label>
@@ -667,7 +673,7 @@ export function VinaScreenRbacButton({ perms, brandName = 'VinaCore', allGroups 
                           <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontWeight: 700, fontSize: 13, cursor: 'pointer' }}>
                             <input
                               type="checkbox"
-                              style={{ width: 'auto', accentColor: '#00703c' }}
+                              style={{ width: 'auto', accentColor: 'var(--vc-brand)' }}
                               checked={groupAllowed}
                               onChange={(e) => toggleGroupForGrant(roleGrant, g.id, updateRoleGrant, e.target.checked)}
                             />
@@ -794,7 +800,7 @@ export function VinaScreenRbacButton({ perms, brandName = 'VinaCore', allGroups 
                       <label style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: 13.5, fontWeight: 600, cursor: 'pointer' }}>
                         <input
                           type="checkbox"
-                          style={{ width: 'auto', accentColor: '#00703c' }}
+                          style={{ width: 'auto', accentColor: 'var(--vc-brand)' }}
                           checked={Boolean(policy.strictMode)}
                           onChange={(e) => setPolicy((p) => ({ ...p, strictMode: e.target.checked }))}
                         />

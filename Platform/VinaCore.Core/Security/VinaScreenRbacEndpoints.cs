@@ -91,8 +91,7 @@ public static class VinaScreenRbacEndpoints
             using var conn = VinaDbUtil.OpenConnectionAsync(connStr).GetAwaiter().GetResult();
             if (!_pgTableEnsured)
             {
-                using var ddl = conn.CreateCommand();
-                ddl.CommandText = """
+                VinaSafeMigrator.ExecuteDdlAsync(conn, """
                     CREATE TABLE IF NOT EXISTS public.vina_screen_rbac_policies (
                         app_code text PRIMARY KEY,
                         policy_json text NOT NULL,
@@ -100,8 +99,7 @@ public static class VinaScreenRbacEndpoints
                         updated_by text NOT NULL DEFAULT '',
                         updated_at_utc timestamptz NOT NULL DEFAULT now()
                     )
-                    """;
-                ddl.ExecuteNonQuery();
+                    """).GetAwaiter().GetResult();
                 _pgTableEnsured = true;
             }
             using var cmd = conn.CreateCommand();
@@ -126,8 +124,7 @@ public static class VinaScreenRbacEndpoints
             using var conn = VinaDbUtil.OpenConnectionAsync(connStr).GetAwaiter().GetResult();
             if (!_pgTableEnsured)
             {
-                using var ddl = conn.CreateCommand();
-                ddl.CommandText = """
+                VinaSafeMigrator.ExecuteDdlAsync(conn, """
                     CREATE TABLE IF NOT EXISTS public.vina_screen_rbac_policies (
                         app_code text PRIMARY KEY,
                         policy_json text NOT NULL,
@@ -135,8 +132,7 @@ public static class VinaScreenRbacEndpoints
                         updated_by text NOT NULL DEFAULT '',
                         updated_at_utc timestamptz NOT NULL DEFAULT now()
                     )
-                    """;
-                ddl.ExecuteNonQuery();
+                    """).GetAwaiter().GetResult();
                 _pgTableEnsured = true;
             }
             using var cmd = conn.CreateCommand();
@@ -319,30 +315,6 @@ public static class VinaScreenRbacEndpoints
         });
     }
 
-    private static readonly HashSet<string> BuiltInGlobalAdminEmails = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "kientlt59@gmail.com",
-        "admin@minisso.dev",
-        "admin@vinacore.vn",
-        "admin@vinacore.local"
-    };
-
-    private static bool IsGlobalAdminEmail(string? email)
-    {
-        if (string.IsNullOrWhiteSpace(email)) return false;
-        var norm = email.Trim().ToLowerInvariant();
-        if (BuiltInGlobalAdminEmails.Contains(norm)) return true;
-        var extra = Environment.GetEnvironmentVariable("VINA_GLOBAL_ADMIN_EMAILS");
-        if (!string.IsNullOrWhiteSpace(extra))
-        {
-            foreach (var item in extra.Split([',', ';', ' '], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
-            {
-                if (item.Equals(norm, StringComparison.OrdinalIgnoreCase)) return true;
-            }
-        }
-        return false;
-    }
-
     public const string AppAccessClaim = "app_access";
 
     /// <summary>AppCode mặc định của ứng dụng (gán từ VinaCoreOptions.SystemCode khi map endpoint). Env VINACORE_APPCODE ghi đè.</summary>
@@ -388,14 +360,10 @@ public static class VinaScreenRbacEndpoints
             : (false, $"Tài khoản không có quyền truy cập ứng dụng {appCode}.");
     }
 
+    /// <summary>Chỉ xét vai trong phiên. Không xét email: app cho đăng ký tại chỗ không xác minh email.</summary>
     public static bool IsAdminPrincipal(ClaimsPrincipal? user)
     {
         if (user?.Identity?.IsAuthenticated != true) return false;
-        var email = user.FindFirstValue(ClaimTypes.Email)
-                    ?? user.FindFirstValue("email")
-                    ?? user.Identity?.Name;
-        if (IsGlobalAdminEmail(email)) return true;
-
         var roles = ExtractRoles(user);
         return roles.Any(r =>
             r.Equals("Admin", StringComparison.OrdinalIgnoreCase) ||
@@ -702,16 +670,29 @@ public static class VinaScreenRbacEndpoints
                 return (false, "Vai trò hiện tại không có quyền truy cập nhóm Danh mục dùng chung.");
         }
 
-        // 6. Chặn hành động ghi/xóa nếu vai trò là chỉ xem (Viewer không có create/edit/delete)
+        // 6. Vai trò chỉ xem: chặn mọi lệnh ghi, trừ POST đã xác nhận là không ghi
         var method = ctx.Request.Method;
-        if (HttpMethods.IsDelete(method) && !eff.Actions.Contains("delete", StringComparer.OrdinalIgnoreCase) && !eff.Actions.Contains("edit", StringComparer.OrdinalIgnoreCase))
-        {
-            // Chỉ chặn DELETE khi vai trò rõ ràng là Read-Only (chỉ có "view")
-            if (eff.Actions.Count == 1 && eff.Actions[0].Equals("view", StringComparison.OrdinalIgnoreCase))
-                return (false, "Tài khoản ở chế độ Chỉ xem (Read-only), không được phép xóa dữ liệu.");
-        }
+        var readsOnly = HttpMethods.IsGet(method) || HttpMethods.IsHead(method) || HttpMethods.IsOptions(method) ||
+                        (HttpMethods.IsPost(method) && IsReadOnlyPost(ctx, path)) ||
+                        // Việc của chính tài khoản. Trợ lý thực hiện lệnh ghi bằng cách gọi lại API nên vẫn bị chặn ở đó.
+                        path.StartsWith("/api/v1/auth/") || path.StartsWith("/api/v1/saved-views") || path.StartsWith("/api/v1/copilot/");
+        if (!readsOnly && eff.Actions.Count == 1 && eff.Actions[0].Equals("view", StringComparison.OrdinalIgnoreCase))
+            return (false, "Tài khoản ở chế độ Chỉ xem (Read-only), không được phép thay đổi dữ liệu.");
 
         return (true, null);
+    }
+
+    private static bool IsReadOnlyPost(HttpContext ctx, string path)
+    {
+        var parts = path.TrimEnd('/').Split('/');
+        bool Matches(string route)
+        {
+            var want = route.TrimEnd('/').Split('/');
+            return want.Length == parts.Length &&
+                   want.Zip(parts).All(x => x.First.StartsWith('{') ? x.Second.Length > 0 : x.First.Equals(x.Second, StringComparison.OrdinalIgnoreCase));
+        }
+        return VinaReadOnlyPostRoutes.All.Any(Matches) ||
+               ctx.RequestServices?.GetService<VinaCoreOptions>()?.ReadOnlyPostPaths.Any(Matches) == true;
     }
 
     public static bool IsScreenAllowed(EffectiveScreenPermissions eff, string? groupId, string? groupLabel, string? path, string? screenLabel)

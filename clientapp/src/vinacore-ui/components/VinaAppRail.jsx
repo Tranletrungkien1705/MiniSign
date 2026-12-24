@@ -208,8 +208,9 @@ export function VinaAppRail({
       }, 70);
     };
 
-    document.addEventListener('dblclick', onDblClick);
-    return () => document.removeEventListener('dblclick', onDblClick);
+    // Bắt ở pha capture: đếm hộp thoại trước khi màn của app kịp mở hộp của nó.
+    document.addEventListener('dblclick', onDblClick, true);
+    return () => document.removeEventListener('dblclick', onDblClick, true);
   }, []);
 
   useEffect(() => {
@@ -416,7 +417,7 @@ export function VinaAppRail({
                   <img src={rowDetail.imgSrc} alt="" style={{ width: 42, height: 42, borderRadius: 8, objectFit: 'cover', border: '1px solid #e2e8f0' }} />
                 )}
                 <div style={{ minWidth: 0 }}>
-                  <div style={{ fontSize: 11, fontWeight: 700, color: '#00703c', textTransform: 'uppercase' }}>Chi tiết bản ghi</div>
+                  <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--vc-brand)', textTransform: 'uppercase' }}>Chi tiết bản ghi</div>
                   <div style={{ fontSize: 15, fontWeight: 800, color: '#0e223d', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                     {rowDetail.title}
                   </div>

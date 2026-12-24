@@ -56,8 +56,7 @@ public static class VinaSavedViewsEndpoints
             CancellationToken ct) =>
         {
             var owner = ResolveOwnerKey(http);
-            var isAdmin = IsAdmin(http);
-            var updated = await store.SetPinnedAsync(owner, id, request.IsPinned, isAdmin, ct);
+            var updated = await store.SetPinnedAsync(owner, id, request.IsPinned, ct: ct);
             if (!updated)
             {
                 return Results.NotFound(new { error = "NOT_FOUND", message = "Không tìm thấy bộ lọc đã lưu." });
@@ -72,8 +71,7 @@ public static class VinaSavedViewsEndpoints
             CancellationToken ct) =>
         {
             var owner = ResolveOwnerKey(http);
-            var isAdmin = IsAdmin(http);
-            var deleted = await store.DeleteAsync(owner, id, isAdmin, ct);
+            var deleted = await store.DeleteAsync(owner, id, ct: ct);
             if (!deleted)
             {
                 return Results.NotFound(new { error = "NOT_FOUND", message = "Không tìm thấy bộ lọc đã lưu để xóa." });
@@ -96,8 +94,4 @@ public static class VinaSavedViewsEndpoints
         }
         return "anonymous";
     }
-
-    private static bool IsAdmin(HttpContext http)
-        => http.User.Identity?.IsAuthenticated == true &&
-           (http.User.IsInRole("Admin") || http.User.IsInRole("SuperAdmin"));
 }

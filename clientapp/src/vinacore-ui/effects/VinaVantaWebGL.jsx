@@ -1,4 +1,5 @@
 import React, { useEffect, useRef } from 'react';
+import { brandRgb } from './vinaEffectsStore.js';
 
 const VERT_SRC = `
 attribute vec2 a_pos;
@@ -249,7 +250,7 @@ export default function VinaVantaWebGL({ preset = 'vanta-waves', contained = fal
         proj.push({ sx: w * 0.5 + x1 * scale, sy: h * 0.5 + y2 * scale, z: z2 });
       }
 
-      const lineColor = contained ? '52, 211, 153' : '0, 112, 60';
+      const lineColor = contained ? '52, 211, 153' : brandRgb();
       const maxDist = contained ? 115 : 175;
       for (let i = 0; i < proj.length; i++) {
         const a = proj[i];

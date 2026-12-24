@@ -48,13 +48,9 @@ builder.Services.AddHttpClient();
 var ssoAuthority = Environment.GetEnvironmentVariable("SSO_AUTHORITY") ?? "https://minisso-pw2f.onrender.com";
 var ssoClientSecret = Environment.GetEnvironmentVariable("SSO_CLIENT_SECRET") ?? string.Empty;
 
-static bool IsAllowedOrigin(string origin)
-{
-    if (!Uri.TryCreate(origin, UriKind.Absolute, out var u)) return false;
-    var h = u.Host;
-    return h == "localhost" || h == "127.0.0.1"
-        || h.EndsWith(".onrender.com", StringComparison.OrdinalIgnoreCase);
-}
+// Có gửi cookie nên chỉ nhận đúng trang của app; máy lập trình chỉ khi không phải Production.
+bool IsAllowedOrigin(string origin) => origin == "https://minisign.onrender.com"
+    || (!builder.Environment.IsProduction() && Uri.TryCreate(origin, UriKind.Absolute, out var u) && (u.Host is "localhost" or "127.0.0.1"));
 builder.Services.AddCors(c => c.AddDefaultPolicy(p => p
     .SetIsOriginAllowed(IsAllowedOrigin)
     .AllowAnyHeader().AllowAnyMethod().AllowCredentials()));
@@ -111,6 +107,7 @@ if (usePostgres && !app.Environment.IsEnvironment("Testing"))
             {
                 try
                 {
+                    await using var startupLock = await VinaCore.Core.Data.VinaSafeMigrator.LockStartupAsync(conn, "minisign");
                     using var scope = app.Services.CreateScope();
                     await Seeder.SeedAsync(scope.ServiceProvider.GetRequiredService<AppDbContext>());
                     seedState.MarkReady();
@@ -141,23 +138,24 @@ app.UseCors();
 app.UseVinaSsoSilentRefresh();
 app.UseAuthentication();
 
-// XĂ¡c thá»±c X-Api-Key / cookie tenant TRÆ¯á»C UseAuthorization Ä‘á»ƒ FallbackPolicy nhĂ¬n tháº¥y.
+app.UseLegacyReadOnlyGuard();
+// Xác thực X-Api-Key / cookie tenant TRƯỚC UseAuthorization để FallbackPolicy nhìn thấy.
 app.Use(async (ctx, next) =>
 {
-    var key = ctx.Request.Headers["X-Api-Key"].FirstOrDefault();
-    if (string.IsNullOrWhiteSpace(key)) ctx.Request.Cookies.TryGetValue(TenantContext.CookieName, out key);
-    if (!string.IsNullOrWhiteSpace(key) && (ctx.Request.Path.StartsWithSegments("/api")
+    if ((ctx.Request.Headers.ContainsKey("X-Api-Key") || ctx.Request.Cookies.ContainsKey(TenantContext.CookieName)) && (ctx.Request.Path.StartsWithSegments("/api")
         || ctx.Request.Path.StartsWithSegments("/SignGate")
         || ctx.Request.Path.StartsWithSegments("/Signature")))
     {
         await seedState.WaitReadyAsync(ctx.RequestAborted);
         using var lookup = app.Services.CreateScope();
         var ldb = lookup.ServiceProvider.GetRequiredService<AppDbContext>();
-        var org = await ldb.Orgs.FirstOrDefaultAsync(o => o.ApiKey == key && o.IsActive);
+        var org = await TenantContext.FindOrgByKeyAsync(ctx.Request, ldb, app.Environment.IsDevelopment());
         if (org != null)
         {
             ctx.RequestServices.GetRequiredService<ITenantContext>().OrgId = org.Id;
-            ctx.Items[ApiKeyItem] = true;
+            // Danh sách tổ chức trả và đổi được khóa của tổ chức khác nên phải đăng nhập, khóa API không đủ.
+            if (!ctx.Request.Path.StartsWithSegments("/api/v1/orgs") && !ctx.Request.Path.StartsWithSegments("/api/orgs"))
+                ctx.Items[ApiKeyItem] = true;
         }
     }
     await next();
@@ -199,7 +197,7 @@ app.MapGet("/api/summary", async (ISignService svc) =>
     return Results.Ok(new { certs = d.Certs, active = d.Active, signs = d.Signs });
 });
 
-// API kĂ½: cáº§n X-Api-Key (tenant) â€” chá»n chá»©ng thÆ° theo id.
+// API ký: cần X-Api-Key (tenant) — chọn chứng thư theo id.
 app.MapPost("/api/sign", async (SignDto dto, ISignService svc) =>
 {
     var r = await svc.SignAsync(dto.CertId, dto.DocName ?? "document", dto.Content ?? "");
@@ -207,7 +205,7 @@ app.MapPost("/api/sign", async (SignDto dto, ISignService svc) =>
                 : Results.BadRequest(new { error = r.msg });
 });
 
-// API verify: cĂ´ng khai (theo serial, xuyĂªn tenant).
+// API verify: công khai (theo serial, xuyên tenant).
 app.MapPost("/api/verify", async (VerifyDto dto, ISignService svc) =>
 {
     var r = await svc.VerifyAsync(dto.Serial ?? "", dto.Content ?? "", dto.Signature ?? "");
@@ -216,7 +214,7 @@ app.MapPost("/api/verify", async (VerifyDto dto, ISignService svc) =>
 
 app.MapPost("/api/orgs/register", async (RegisterOrgDto dto, AppDbContext db) =>
 {
-    if (string.IsNullOrWhiteSpace(dto.Name)) return Results.BadRequest(new { error = "Cáº§n Name." });
+    if (string.IsNullOrWhiteSpace(dto.Name)) return Results.BadRequest(new { error = "Cần Name." });
     var org = new Org
     {
         Code = "ORG-" + Guid.NewGuid().ToString("N")[..4].ToUpperInvariant(),
@@ -228,10 +226,10 @@ app.MapPost("/api/orgs/register", async (RegisterOrgDto dto, AppDbContext db) =>
     return Results.Ok(new { orgId = org.Id, apiKey = org.ApiKey });
 });
 
-// Import chá»©ng thÆ° sá»‘ Ä‘áº¡i diá»‡n cho nhiá»u Ä‘á»‘i tĂ¡c (subject = tĂªn Ä‘áº¡i lĂ½, má»—i cert sinh RSA keypair tháº­t)
+// Import chứng thư số đại diện cho nhiều đối tác (subject = tên đại lý, mỗi cert sinh RSA keypair thật)
 app.MapPost("/api/import/certs", async (List<ImportCertDto> rows, ISignService svc, AppDbContext db, ITenantContext tc) =>
 {
-    if (rows == null || rows.Count == 0) return Results.BadRequest(new { error = "KhĂ´ng cĂ³ dá»¯ liá»‡u." });
+    if (rows == null || rows.Count == 0) return Results.BadRequest(new { error = "Không có dữ liệu." });
     int added = 0, skipped = 0;
     var orgId = tc.OrgId;
     var existSubjects = db.Certificates.Where(c => c.OrgId == orgId).Select(c => c.Subject).ToHashSet();
@@ -257,9 +255,9 @@ app.MapPost("/api/v1/auth/workspace-session", (
         var actor = SignCopilotPlatformExtensions.ResolveActor(http);
         return Results.Ok(new { ok = true, userId = actor.UserId, fullName = actor.FullName, roles = actor.Roles });
     }
-    var role = string.IsNullOrWhiteSpace(req.Role) ? "LĂ£nh Ä‘áº¡o kĂ½" : req.Role.Trim();
+    var role = string.IsNullOrWhiteSpace(req.Role) ? "Lãnh đạo ký" : req.Role.Trim();
     var userId = string.IsNullOrWhiteSpace(req.UserId) ? $"sign-{role.ToLowerInvariant().Replace(" ", "-")}" : req.UserId.Trim();
-    var fullName = string.IsNullOrWhiteSpace(req.FullName) ? $"CĂ¡n bá»™ {role}" : req.FullName.Trim();
+    var fullName = string.IsNullOrWhiteSpace(req.FullName) ? $"Cán bộ {role}" : req.FullName.Trim();
     var token = SignCopilotPlatformExtensions.ProtectSessionCookie(dp, userId, req.Email, fullName, role);
     http.Response.Cookies.Append(SignCopilotPlatformExtensions.SessionCookieName, token, new CookieOptions
     {

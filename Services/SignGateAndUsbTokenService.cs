@@ -1022,6 +1022,7 @@ public sealed class SignGateAndUsbTokenService(AppDbContext db) : ISignGateAndUs
             CreatedAt = DateTime.UtcNow
         };
         db.Orgs.Add(org);
+        db.ActAs(org.Id);
 
         using var rsa = RSA.Create(2048);
         var pubPem = rsa.ExportSubjectPublicKeyInfoPem();

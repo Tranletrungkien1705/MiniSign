@@ -54,11 +54,11 @@ const INTEGRATIONS_CSS = `
 .vint-trigger-btn {
   display: inline-flex; align-items: center; gap: 6px;
   height: 34px; padding: 0 11px; border-radius: 9px;
-  border: 1px solid #a7f3d0; background: #ecfdf5; color: #00703c;
+  border: 1px solid var(--vc-brand-border); background: var(--vc-brand-soft); color: var(--vc-brand);
   font-family: inherit; font-size: 12.5px; font-weight: 700;
   cursor: pointer; white-space: nowrap; transition: all .15s ease;
 }
-.vint-trigger-btn:hover { background: #00703c; color: #ffffff; border-color: #00703c; }
+.vint-trigger-btn:hover { background: var(--vc-brand); color: #ffffff; border-color: var(--vc-brand); }
 .vint-backdrop {
   position: fixed; inset: 0; background: rgba(15, 23, 42, 0.48);
   backdrop-filter: blur(3px); z-index: 2100;
@@ -73,7 +73,7 @@ const INTEGRATIONS_CSS = `
 .vint-head {
   padding: 14px 18px; border-bottom: 1px solid #e2e8f0;
   display: flex; align-items: center; justify-content: space-between; gap: 12px;
-  background: linear-gradient(135deg, #f0fdf4 0%, #ffffff 100%);
+  background: linear-gradient(135deg, var(--vc-brand-soft) 0%, #ffffff 100%);
 }
 .vint-head h3 { margin: 0; font-size: 16px; font-weight: 800; color: #0f172a; }
 .vint-head p { margin: 2px 0 0; font-size: 12px; color: #475569; }
@@ -91,7 +91,7 @@ const INTEGRATIONS_CSS = `
   padding: 7px 12px; border-radius: 9px; font-size: 12.5px; font-weight: 650;
   cursor: pointer; white-space: nowrap; transition: all .14s;
 }
-.vint-tab.active { background: #00703c; color: #ffffff; border-color: #00703c; }
+.vint-tab.active { background: var(--vc-brand); color: #ffffff; border-color: var(--vc-brand); }
 .vint-body { flex: 1 1 auto; overflow-y: auto; padding: 16px 18px 24px; }
 .vint-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 @media (max-width: 600px) { .vint-grid { grid-template-columns: 1fr; } .vint-trigger-label { display: none; } }
@@ -102,17 +102,17 @@ const INTEGRATIONS_CSS = `
   border: 1px solid #cbd5e1; font-size: 13px; font-family: inherit; color: #0f172a; background: #fff;
 }
 .vint-field input:focus, .vint-field select:focus, .vint-field textarea:focus {
-  outline: none; border-color: #00703c; box-shadow: 0 0 0 3px rgba(0, 112, 60, 0.14);
+  outline: none; border-color: var(--vc-brand); box-shadow: 0 0 0 3px color-mix(in srgb, var(--vc-brand) 14%, transparent);
 }
 .vint-btn {
   display: inline-flex; align-items: center; justify-content: center; gap: 6px;
-  padding: 9px 14px; border-radius: 9px; border: 1px solid #00703c;
-  background: #00703c; color: #fff; font-size: 13px; font-weight: 700; cursor: pointer;
+  padding: 9px 14px; border-radius: 9px; border: 1px solid var(--vc-brand);
+  background: var(--vc-brand); color: #fff; font-size: 13px; font-weight: 700; cursor: pointer;
 }
-.vint-btn:hover:not(:disabled) { background: #005a30; }
+.vint-btn:hover:not(:disabled) { background: var(--vc-brand-dk); }
 .vint-btn:disabled { opacity: 0.6; cursor: not-allowed; }
-.vint-btn.ghost { background: #fff; color: #00703c; }
-.vint-btn.ghost:hover { background: #ecfdf5; }
+.vint-btn.ghost { background: #fff; color: var(--vc-brand); }
+.vint-btn.ghost:hover { background: var(--vc-brand-soft); }
 .vint-btn.sm { padding: 5px 10px; font-size: 12px; }
 .vint-alert {
   padding: 10px 12px; border-radius: 10px; font-size: 13px; margin-bottom: 12px;
@@ -521,7 +521,7 @@ export function VinaCrossAppIntegrationsButton({ brandName = '' }) {
                         <button type="button" className="vint-close" style={{ width: 28, height: 28 }} disabled={invForm.lines.length <= 1} onClick={() => setInvForm({ ...invForm, lines: invForm.lines.filter((_, i) => i !== idx) })}>×</button>
                       </div>
                     ))}
-                    <div style={{ textAlign: 'right', fontSize: 13, fontWeight: 700, color: '#00703c', marginTop: 4 }}>
+                    <div style={{ textAlign: 'right', fontSize: 13, fontWeight: 700, color: 'var(--vc-brand)', marginTop: 4 }}>
                       Tổng thanh toán (gồm VAT): {Math.round(invTotal).toLocaleString('vi-VN')} ₫
                     </div>
                   </div>

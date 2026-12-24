@@ -95,6 +95,19 @@ public sealed class DomainWorkflowE2ETests : IClassFixture<MiniSignE2EFactory>
         _factory = factory;
     }
 
+    [Theory]
+    [InlineData("https://minisign.onrender.com", true)]
+    [InlineData("https://trang-la.onrender.com", false)]
+    public async Task Cors_with_cookie_accepts_only_the_app_itself(string origin, bool ok)
+    {
+        using var factory = new MiniSignE2EFactory();
+        using var http = factory.CreateClient();
+        using var req = new HttpRequestMessage(HttpMethod.Get, "/healthz");
+        req.Headers.Add("Origin", origin);
+        using var res = await http.SendAsync(req);
+        Assert.Equal(ok, res.Headers.Contains("Access-Control-Allow-Origin"));
+    }
+
     [Fact]
     public async Task EnvelopePrepare_SequentialSigningOrder_OtpSignAndVerify_AuditCertPdf_And_Guest401()
     {

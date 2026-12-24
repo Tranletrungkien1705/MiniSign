@@ -1,12 +1,11 @@
 /* ============================================================================
  * VinaCore Effects Layer (Tầng 1 Micro-UX + Tầng 2/3 Backdrop + Topbar Studio)
  * - An toàn tuyệt đối cho 1440x900 & 390x844 (0 tràn ngang, pointer-events: none)
- * - Tôn trọng prefers-reduced-motion: reduce
  * ============================================================================ */
 
 :root {
-  --vefx-brand: #00703c;
-  --vefx-accent: #10b981;
+  --vefx-brand: var(--vc-brand);
+  --vefx-accent: var(--vc-brand-lt);
   --vefx-bg-tint: #f3f6f5;
 }
 
@@ -81,7 +80,7 @@ html[data-vc-micro="on"] .vefx-spotlight::after {
   transition: opacity 220ms ease;
   background: radial-gradient(
     240px circle at var(--vc-mx, 50%) var(--vc-my, 50%),
-    rgba(16, 185, 129, 0.13),
+    color-mix(in srgb, var(--vc-brand) 13%, transparent),
     transparent 65%
   );
   border-radius: inherit;
@@ -95,8 +94,8 @@ html[data-vc-micro="on"] .vefx-spotlight.vefx-lit:hover::after {
 }
 
 @keyframes vefxBeamPulse {
-  0%, 100% { box-shadow: 0 0 0 1px rgba(0, 112, 60, 0.25), 0 6px 18px -6px rgba(16, 185, 129, 0.25); }
-  50% { box-shadow: 0 0 0 1.5px rgba(16, 185, 129, 0.55), 0 8px 22px -4px rgba(16, 185, 129, 0.36); }
+  0%, 100% { box-shadow: 0 0 0 1px color-mix(in srgb, var(--vc-brand) 25%, transparent), 0 6px 18px -6px color-mix(in srgb, var(--vc-brand) 25%, transparent); }
+  50% { box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--vc-brand) 55%, transparent), 0 8px 22px -4px color-mix(in srgb, var(--vc-brand) 36%, transparent); }
 }
 
 html[data-vc-micro="on"] .vc-kpi-card.is-active,
@@ -112,7 +111,7 @@ html[data-vc-micro="on"] .vefx-border-beam {
   padding: 5px 10px;
   border-radius: 10px;
   background: #07130e;
-  border: 1px solid rgba(16, 185, 129, 0.32);
+  border: 1px solid color-mix(in srgb, var(--vc-brand) 32%, transparent);
   box-shadow: inset 0 1px 6px rgba(0, 0, 0, 0.65);
   overflow: hidden;
   max-width: 100%;
@@ -127,8 +126,8 @@ html[data-vc-micro="on"] .vefx-border-beam {
   text-transform: uppercase;
   padding: 2px 6px;
   border-radius: 5px;
-  background: rgba(16, 185, 129, 0.16);
-  color: #34d399;
+  background: color-mix(in srgb, var(--vc-brand) 16%, transparent);
+  color: var(--vc-brand-lt);
   border: 1px solid rgba(52, 211, 153, 0.35);
 }
 
@@ -161,17 +160,17 @@ html[data-vc-micro="on"] .vefx-border-beam {
 
 .vefx-trigger-btn:hover,
 .vefx-trigger-btn.is-active {
-  background: #ecfdf5;
-  border-color: #00703c;
-  color: #00703c;
+  background: var(--vc-brand-soft);
+  border-color: var(--vc-brand);
+  color: var(--vc-brand);
 }
 
 .vefx-dot-live {
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: #10b981;
-  box-shadow: 0 0 6px #10b981;
+  background: var(--vc-brand-lt);
+  box-shadow: 0 0 6px var(--vc-brand-lt);
   flex-shrink: 0;
 }
 
@@ -301,12 +300,12 @@ html[data-vc-micro="on"] .vefx-border-beam {
 
 .vefx-preset-item:hover {
   background: #f8fafc;
-  border-color: rgba(0, 112, 60, 0.35);
+  border-color: color-mix(in srgb, var(--vc-brand) 35%, transparent);
 }
 
 .vefx-preset-item.is-selected {
-  background: #ecfdf5;
-  border-color: #00703c;
+  background: var(--vc-brand-soft);
+  border-color: var(--vc-brand);
 }
 
 .vefx-preset-name {
@@ -332,19 +331,8 @@ html[data-vc-micro="on"] .vefx-border-beam {
 }
 
 .vefx-preset-item.is-selected .vefx-preset-badge {
-  background: #00703c;
+  background: var(--vc-brand);
   color: #ffffff;
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .vc-kpi-card.is-active,
-  .vefx-border-beam {
-    animation: none !important;
-  }
-  .vc-kpi-card::after,
-  .kpi-card::after,
-  .vp-kpi::after,
-  .vefx-spotlight::after {
-    display: none !important;
-  }
-}
+

@@ -12,7 +12,7 @@ async function req(path, opts = {}) {
   const text = await res.text()
   let data = null
   try { data = text ? JSON.parse(text) : null } catch { data = { error: text } }
-  if (!res.ok) throw new Error(data?.error || data?.msg || `Lỗi HTTP ${res.status}`)
+  if (!res.ok) throw Object.assign(new Error(data?.error || data?.msg || `Lỗi HTTP ${res.status}`), { status: res.status })
   return { data, cache: res.headers.get('X-Cache') }
 }
 
@@ -129,7 +129,9 @@ export const api = {
   updateContact: (id, b) => req(`/contacts/${id}`, { method: 'PUT', body: b }),
   deleteContact: (id) => req(`/contacts/${id}`, { method: 'DELETE' }),
 
-  // Orgs & Tenant Switcher
+  mediaBundle: (scope) => req(`/media-bundles${qs({ scope })}`),
+  saveMediaBundle: (body) => req('/media-bundles', { method: 'PUT', body }),
+  // Tổ chức
   orgs: (p) => req(`/orgs${qs(p)}`),
   createOrg: (b) => req('/orgs', { method: 'POST', body: b }),
   updateOrg: (id, b) => req(`/orgs/${id}`, { method: 'PUT', body: b }),

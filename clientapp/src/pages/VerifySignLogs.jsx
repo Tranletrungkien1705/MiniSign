@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { api, fmtDate, fmtDateTime } from '../api'
 import { Badge, Field, Flash, Icon, Pager, QrImg } from '../components/Ui'
@@ -6,7 +6,7 @@ import { SignaturePad } from '../components/SignaturePad'
 import { SignLogDrawer } from './DashboardEnvelopes'
 import { VinaImageLightbox, useVinaPageExport } from '../vinacore-ui/index.js'
 
-const SIGN_MEDIA_SPLIT_RE = /(?:\r?\n|;\s*(?=https?:|data:|\/)|,\s*(?=https?:|data:|\/))/i
+const SIGN_MEDIA_SPLIT_RE = /(?:\r?\n|;\s*(?=https?:|data:|\/)|(?<!base64),\s*(?=https?:|data:|\/))/i
 
 function splitSignMediaUrls(raw) {
   if (!raw) return []
@@ -61,21 +61,29 @@ async function uploadSignMediaFile(file, title = 'minisign') {
 }
 
 function SignInlineMediaBox({ title, subject, serial, storageKey }) {
-  const [bundle, setBundle] = useState(() => {
-    try {
-      const raw = window.localStorage.getItem(storageKey)
-      if (raw) return JSON.parse(raw)
-    } catch (err) {
-      console.warn('Không đọc được chứng cứ media từ localStorage:', err)
-    }
-    return { images: '', videos: '', pdfs: '' }
-  })
+  const [bundle, setBundle] = useState({ images: '', videos: '', pdfs: '' })
   const [busy, setBusy] = useState(false)
   const [uploadErr, setUploadErr] = useState('')
+  const saving = useRef(null)
+
+  useEffect(() => {
+    let alive = true
+    const local = () => { try { return JSON.parse(window.localStorage.getItem(storageKey) || 'null') } catch { return null } }
+    setBundle(local() || { images: '', videos: '', pdfs: '' })
+    api.mediaBundle(storageKey).then(({ data }) => {
+      if (!alive) return
+      if (data.found) { setBundle({ images: data.images, videos: data.videos, pdfs: data.pdfs }); return }
+      const old = local() // tệp cũ chỉ có trong máy này: đưa lên máy chủ một lần
+      if (old && (old.images || old.videos || old.pdfs)) return api.saveMediaBundle({ scope: storageKey, ...old })
+    }).catch(err => { if (alive && err.status !== 401) setUploadErr(`Chưa đọc được tệp trên máy chủ: ${err.message}`) })
+    return () => { alive = false }
+  }, [storageKey])
 
   const updateBundle = (next) => {
     setBundle(next)
-    try { window.localStorage.setItem(storageKey, JSON.stringify(next)) } catch (err) { console.warn('Không lưu được chứng cứ media vào localStorage:', err) }
+    try { window.localStorage.setItem(storageKey, JSON.stringify(next)) } catch (err) { console.warn('Không lưu được bản chép trong trình duyệt:', err) }
+    clearTimeout(saving.current)
+    saving.current = setTimeout(() => api.saveMediaBundle({ scope: storageKey, ...next }).then(() => setUploadErr('')).catch(err => setUploadErr(`Chưa lưu được lên máy chủ: ${err.message}. Máy khác sẽ chưa thấy tệp này.`)), 500)
   }
 
   const onFile = async (file) => {

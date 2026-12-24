@@ -1,5 +1,6 @@
 using System.Data.Common;
 using Microsoft.Extensions.Logging;
+using Npgsql;
 
 namespace VinaCore.Core.Data;
 
@@ -8,6 +9,34 @@ namespace VinaCore.Core.Data;
 /// </summary>
 public static class VinaSafeMigrator
 {
+    private const long DdlLock = 40_2026_01;
+
+    /// <summary>
+    /// Giữ khóa khởi tạo của một app tới khi Dispose, để hai tiến trình cùng khởi động không nạp dữ liệu hai lần. SQLite trả null.
+    /// Khóa gắn với giao dịch nên chạy được qua pooler của Neon.
+    /// </summary>
+    public static async Task<IAsyncDisposable?> LockStartupAsync(string connectionString, string appCode, CancellationToken ct = default)
+    {
+        if (!VinaDbUtil.IsPostgreSql(connectionString)) return null;
+        var conn = new NpgsqlConnection(VinaDbUtil.ToNpgsql(connectionString));
+        try
+        {
+            await conn.OpenAsync(ct);
+            await conn.BeginTransactionAsync(ct);
+            await using var cmd = conn.CreateCommand();
+            cmd.CommandText = "SELECT pg_advisory_xact_lock(hashtext(@app))";
+            cmd.CommandTimeout = 300;
+            VinaDbUtil.AddParameter(cmd, "@app", "startup:" + appCode);
+            await cmd.ExecuteNonQueryAsync(ct);
+            return conn;
+        }
+        catch
+        {
+            await conn.DisposeAsync();
+            throw;
+        }
+    }
+
     public static async Task<int> ExecuteDdlAsync(
         DbConnection connection,
         string ddlSql,
@@ -17,7 +46,8 @@ public static class VinaSafeMigrator
         if (string.IsNullOrWhiteSpace(ddlSql)) return 0;
 
         await using var cmd = connection.CreateCommand();
-        cmd.CommandText = ddlSql;
+        // CREATE ... IF NOT EXISTS của PostgreSQL vẫn lỗi khi hai tiến trình tạo cùng lúc: xếp hàng bằng khóa, tự nhả khi hết câu lệnh.
+        cmd.CommandText = connection is NpgsqlConnection ? $"SELECT pg_advisory_xact_lock({DdlLock}); {ddlSql}" : ddlSql;
         cmd.CommandTimeout = 60;
         return await cmd.ExecuteNonQueryAsync(ct);
     }
@@ -85,7 +115,8 @@ public static class VinaSafeMigrator
             return;
         }
 
-        var sql = $"ALTER TABLE \"{tableName}\" ADD COLUMN \"{columnName}\" {columnDefinition};";
+        var ifNotExists = isPostgreSql ? "IF NOT EXISTS " : string.Empty;
+        var sql = $"ALTER TABLE \"{tableName}\" ADD COLUMN {ifNotExists}\"{columnName}\" {columnDefinition};";
         await ExecuteDdlAsync(connection, sql, ct);
     }
 }

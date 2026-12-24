@@ -45,10 +45,8 @@ function readInitialState() {
   } catch {
     // Ignore storage restriction
   }
-  const osReduced = Boolean(
-    typeof window.matchMedia === 'function' &&
-    window.matchMedia('(prefers-reduced-motion: reduce)')?.matches
-  );
+  // Remote Desktop luôn báo "giảm chuyển động" nên không đọc cờ này; công tắc hiệu ứng trong app vẫn tắt được.
+  const osReduced = false;
   return { preset, microEnabled, reducedMotion: osReduced && !userOverride, osReducedMotion: osReduced, userOverride };
 }
 
@@ -125,8 +123,7 @@ export function subscribeEffectsConfig(listener) {
 }
 
 /**
- * Installs throttled Tier-1 Spotlight pointer tracker for KPI & action cards
- * and listens to OS prefers-reduced-motion changes. Idempotent across apps.
+ * Đồng bộ trạng thái hiệu ứng lên thẻ html. Idempotent across apps.
  */
 export function installVinaEffectsRuntime() {
   if (typeof window === 'undefined' || typeof document === 'undefined') return;
@@ -135,39 +132,16 @@ export function installVinaEffectsRuntime() {
   if (store.installed) return;
   store.installed = true;
 
-  try {
-    const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
-    const onMqChange = (ev) => setEffectsConfig({ reducedMotion: Boolean(ev.matches) });
-    if (typeof mq.addEventListener === 'function') mq.addEventListener('change', onMqChange);
-    else if (typeof mq.addListener === 'function') mq.addListener(onMqChange);
-  } catch {}
+}
 
-  let activeCard = null;
-  let rafId = 0;
-  let pendingEvt = null;
-
-  const flushSpotlight = () => {
-    rafId = 0;
-    const ev = pendingEvt;
-    pendingEvt = null;
-    if (!ev || !store.state.microEnabled || store.state.reducedMotion) return;
-    const card = ev.target?.closest?.('.vc-kpi-card, .kpi-card, .vp-kpi, .vefx-spotlight');
-    if (activeCard && activeCard !== card) {
-      activeCard.classList.remove('vefx-lit');
-      activeCard = null;
-    }
-    if (!card) return;
-    const rect = card.getBoundingClientRect();
-    if (rect.width <= 0 || rect.height <= 0) return;
-    activeCard = card;
-    card.style.setProperty('--vc-mx', `${Math.round(ev.clientX - rect.left)}px`);
-    card.style.setProperty('--vc-my', `${Math.round(ev.clientY - rect.top)}px`);
-    card.classList.add('vefx-lit');
-  };
-
-  window.addEventListener('pointermove', (ev) => {
-    if (ev.pointerType && ev.pointerType !== 'mouse') return;
-    pendingEvt = ev;
-    if (!rafId) rafId = window.requestAnimationFrame(flushSpotlight);
-  }, { passive: true });
+/** Màu thương hiệu của app dạng "r, g, b" cho canvas (canvas không hiểu biến CSS). */
+let brandCache = null;
+export function brandRgb() {
+  if (brandCache) return brandCache;
+  const value = getComputedStyle(document.documentElement).getPropertyValue('--vc-brand').trim();
+  const ctx = document.createElement('canvas').getContext('2d');
+  ctx.fillStyle = value || '#00703c';
+  const hex = ctx.fillStyle;
+  brandCache = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)).join(', ');
+  return brandCache;
 }

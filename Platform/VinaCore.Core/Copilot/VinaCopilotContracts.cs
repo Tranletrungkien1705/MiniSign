@@ -59,7 +59,8 @@ public sealed record CopilotToolResult(
     CopilotTableData? Table = null,
     IReadOnlyList<CopilotExportLink>? ExportLinks = null,
     string? EntityCode = null,
-    object? RawData = null);
+    object? RawData = null,
+    bool Failed = false);
 
 public interface IVinaCopilotTool
 {

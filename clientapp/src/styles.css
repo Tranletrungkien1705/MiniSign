@@ -491,17 +491,8 @@ tbody tr.clickable:hover .row-arrow { color: var(--brand); transform: translateX
   margin-bottom: 2px;
 }
 
-/* Harmonize shared UI-kit accents to Emerald Pro Max (#00703c) */
-.vc-copilot-fab { background: linear-gradient(135deg, #005a30, #00703c) !important; box-shadow: 0 12px 28px rgba(0, 112, 60, 0.34) !important; }
-.vc-copilot-header { background: #00703c !important; }
-.vc-btn-primary { background: #00703c !important; border-color: #00703c !important; }
-.vc-btn-primary:hover:not(:disabled) { background: #005a30 !important; }
-.vc-msg-user { background: #00703c !important; }
-.vc-prompt-chip { border-color: #a7f3d0 !important; background: #ecfdf5 !important; color: #00703c !important; }
-.vc-wf-eyebrow { color: #00703c !important; }
-
 .dropzone { border: 2px dashed var(--brand-border); background: var(--brand-soft); border-radius: var(--radius); padding: 18px; text-align: center; cursor: pointer; transition: all .14s; }
-.dropzone:hover, .dropzone.drag { border-color: var(--brand); background: #ccfbf1; }
+.dropzone:hover, .dropzone.drag { border-color: var(--brand); background: var(--brand-border); }
 
 .cmd-modal { width: min(560px, 100%); }
 .cmd-input { border: none; border-bottom: 1px solid var(--border); border-radius: 0; padding: 14px 18px; font-size: 14.5px; }

@@ -1,0 +1,42 @@
+@import '@fontsource-variable/playfair-display/wght.css';
+html:root { --vc-brand: #193990; --vc-brand-dk: #112a6e; --vc-brand-soft: #edf1fc; --brand: #193990; --brand-hover: #112a6e; --brand-soft: #edf1fc; --brand-border: #b9c6ee; --brand-rgb: 25, 57, 144; --accent: #4169d8; }
+html body .content-body:has(> .kd) { padding: 0; }
+.kd { --face: 'Playfair Display Variable', Georgia, serif; --ink: #171c2e; --soft: #5a6076; --rule: #e6dccb; color: var(--ink); font-size: 15px; line-height: 1.6; background: #fffaf1; }
+.kd :is(h2, h3, p, ul, ol) { margin: 0; padding: 0; list-style: none; }
+.kd h3 { font: 700 25px/1.25 var(--face); letter-spacing: -0.01em; } .kd small { display: block; font-size: 14px; color: var(--soft); }
+.kd-hero { display: grid; grid-template-columns: minmax(0, 4fr) minmax(0, 7fr); min-height: clamp(560px, calc(100vh - 112px), 800px); background: radial-gradient(60% 75% at 66% 42%, #fff3d6 0%, #f4e2c0 45%, #e6cfa8 100%); }
+.kd-say { align-self: center; padding: 26px 0 26px max(28px, calc((100vw - 1320px) / 2)); position: relative; z-index: 1; }
+.kd-say h2 { font: 600 24px/1.3 var(--face); color: #33395a; }
+.kd-number { font: 700 clamp(110px, 13.5vw, 196px)/0.95 var(--face); letter-spacing: -0.03em; color: var(--vc-brand); font-variant-numeric: lining-nums; }
+.kd-queue { margin-top: 18px !important; border-top: 1px solid rgba(60, 40, 10, 0.24); } .kd-queue a { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 18px; padding: 10px 0; border-bottom: 1px solid rgba(60, 40, 10, 0.24); color: inherit; text-decoration: none; }
+.kd-queue strong { grid-column: 1 / -1; font-size: 15.5px; font-weight: 600; line-height: 1.4; } .kd-queue a:hover strong { text-decoration: underline; text-underline-offset: 4px; } .kd-queue span { font-size: 14px; color: #514a3c; } .kd-queue em { font-size: 14px; font-style: normal; font-weight: 600; }
+.kd-go { display: flex; align-items: center; gap: 22px; margin-top: 20px !important; } .kd-none { font-size: 16px; }
+.kd .kd-scene { height: 100%; min-height: 0; }
+.kd .bad { color: #a8231b; } .kd .wait { color: #8a4b00; } .kd .good { color: #1b6942; } .kd .move { color: #193990; } .kd .off { color: var(--soft); }
+.kd-page { max-width: 1200px; margin: 0 auto; padding: 58px 28px 72px; display: grid; gap: 62px; } .kd-page > *, .kd-pair > * { min-width: 0; }
+.kd-pair { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 80px; } .kd-pair h3 { margin-bottom: 16px; }
+.kd-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 24px; margin-bottom: 12px; } .kd-head h3 { margin: 0; }
+.kd-steps { display: grid; gap: 14px !important; } .kd-steps li { display: grid; grid-template-columns: 62px minmax(40px, 1fr) 84px; gap: 0 14px; align-items: center; } .kd-steps i { height: 12px; border-radius: 6px; background: #efe5d3; } .kd-steps em { display: block; height: 100%; min-width: 4px; border-radius: 6px; background: var(--vc-brand); } .kd-steps b { font: 700 17px/1.2 var(--face); text-align: right; font-variant-numeric: lining-nums; } .kd-steps small { grid-column: 2 / -1; }
+.kd-sla { margin-top: 20px !important; } .kd-sla b { font-weight: 600; }
+.kd-certs li { display: flex; justify-content: space-between; gap: 20px; padding: 11px 0; border-top: 1px solid var(--rule); } .kd-certs b { font-weight: 600; white-space: nowrap; }
+.kd-scroll { overflow-x: auto; } .kd .kd-table { width: 100%; border-collapse: collapse; background: none; font-size: 15px; } .kd .kd-table th { position: static; padding: 8px 22px 8px 0; background: none; border-bottom: 2px solid var(--ink); font-size: 14px; font-weight: 500; text-transform: none; letter-spacing: 0; color: var(--soft); text-align: left; } .kd .kd-table td { padding: 12px 22px 12px 0; border-bottom: 1px solid var(--rule); background: none; font-size: 15px; } .kd .kd-table tr { cursor: pointer; } .kd .kd-table tbody tr:hover { background: #f7eedd; } .kd .kd-table .n { text-align: right; padding-right: 0; white-space: nowrap; }
+.kd-open { padding: 0; border: 0; background: none; font: 600 15.5px/1.4 'Be Vietnam Pro', sans-serif; color: inherit; text-align: left; cursor: pointer; }
+.kd-logs button { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr) auto; gap: 4px 28px; width: 100%; padding: 12px 0; border: 0; border-top: 1px solid var(--rule); background: none; font: inherit; color: inherit; text-align: left; cursor: pointer; } .kd-logs button:hover { background: #f7eedd; } .kd-logs strong { font-weight: 600; } .kd-logs time { color: var(--soft); font-size: 14px; }
+.dash-link { padding: 0; border: 0; background: none; font: inherit; font-weight: 500; color: var(--vc-brand); text-decoration: underline; text-underline-offset: 4px; cursor: pointer; }
+.dash-failed { padding: 8px 0; color: #8f2a12; } .dash-wait { width: 100%; border-radius: 4px; background: rgba(120, 90, 40, 0.13); animation: dash-wait 1.2s ease-in-out infinite alternate; }
+@keyframes dash-wait { to { opacity: 0.45; } }
+@media (max-width: 900px) {
+  .kd-hero { grid-template-columns: minmax(0, 1fr); min-height: 0; } .kd-say { padding: 24px 18px 6px; } .kd-number { font-size: 120px; } .kd .kd-scene { height: 330px; }
+  .kd-page { padding: 38px 18px 60px; gap: 48px; } .kd-pair { grid-template-columns: minmax(0, 1fr); gap: 48px; } .kd-logs button { grid-template-columns: 1fr auto; } .kd-logs span { grid-column: 1 / -1; grid-row: 2; }
+}
+@media (max-width: 600px) {
+  .kd .kd-table thead { display: none; } .kd .kd-table tr { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; padding: 14px 0; border-bottom: 1px solid var(--rule); align-items: center; } .kd .kd-table td { padding: 0; border: 0; } .kd .kd-table td:first-child { grid-column: 1 / -1; } .kd .kd-table td:nth-child(3), .kd .kd-table td:nth-child(5) { justify-self: end; }
+}
+html body :is(.vsky-topbar, .vsky-shell) { --vsky-brand: #193990; --vsky-brand-hover: #112a6e; }
+html body .vc-copilot-fab { background: #193990 !important; }
+/* Điện thoại: chừa chỗ cho nút mở menu, thanh trên từng đẩy nó ra khỏi màn hình */
+@media (max-width: 560px) {
+  html body .vsky-topbar-left { flex: 0 0 auto; overflow: visible; }
+  html body .vsky-topbar :is(.vefx-trigger-btn, .vrbac-btn, .vsky-brand-name, .vsky-brand-sub) { display: none !important; }
+}
+html body .vc-subbar { padding: 10px 20px; }

@@ -167,8 +167,38 @@ public sealed class VinaSavedViewStore : IAsyncDisposable
             CreatedAtUtc: now,
             UpdatedAtUtc: now);
 
-        await _pool.ExecuteAsync(async conn =>
+        return await _pool.ExecuteAsync(async conn =>
         {
+            // Lưu trùng tên trên cùng màn là cập nhật bộ lọc cũ, không tạo bản thứ hai.
+            await using (var update = conn.CreateCommand())
+            {
+                update.CommandText = """
+                    UPDATE "VinaCoreSavedViews" SET "FiltersJson" = @filters, "UpdatedAtUtc" = @updated
+                    WHERE "OwnerKey" = @owner AND "AppCode" = @app AND "ScreenKey" = @screen AND "Name" = @name
+                    """;
+                AddParam(update, "@filters", record.FiltersJson);
+                AddParam(update, "@updated", record.UpdatedAtUtc.ToString("O"));
+                AddParam(update, "@owner", record.OwnerKey);
+                AddParam(update, "@app", record.AppCode);
+                AddParam(update, "@screen", record.ScreenKey);
+                AddParam(update, "@name", record.Name);
+                if (await update.ExecuteNonQueryAsync(ct) > 0)
+                {
+                    await using var read = conn.CreateCommand();
+                    read.CommandText = """
+                        SELECT "Id", "OwnerKey", "AppCode", "ScreenKey", "Name", "FiltersJson", "IsPinned", "CreatedAtUtc", "UpdatedAtUtc"
+                        FROM "VinaCoreSavedViews"
+                        WHERE "OwnerKey" = @owner AND "AppCode" = @app AND "ScreenKey" = @screen AND "Name" = @name
+                        """;
+                    AddParam(read, "@owner", record.OwnerKey);
+                    AddParam(read, "@app", record.AppCode);
+                    AddParam(read, "@screen", record.ScreenKey);
+                    AddParam(read, "@name", record.Name);
+                    await using var reader = await read.ExecuteReaderAsync(ct);
+                    if (await reader.ReadAsync(ct)) return ReadRecord(reader);
+                }
+            }
+
             await using var cmd = conn.CreateCommand();
             cmd.CommandText = """
                 INSERT INTO "VinaCoreSavedViews"
@@ -186,9 +216,8 @@ public sealed class VinaSavedViewStore : IAsyncDisposable
             AddParam(cmd, "@created", record.CreatedAtUtc.ToString("O"));
             AddParam(cmd, "@updated", record.UpdatedAtUtc.ToString("O"));
             await cmd.ExecuteNonQueryAsync(ct);
+            return record;
         }, ct);
-
-        return record;
     }
 
     public async Task<bool> SetPinnedAsync(

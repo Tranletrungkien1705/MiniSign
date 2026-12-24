@@ -7,10 +7,10 @@
  * ============================================================================ */
 
 :root {
-  --vsky-brand: #00703c;
-  --vsky-brand-hover: #005a30;
-  --vsky-brand-soft: #ecfdf5;
-  --vsky-brand-border: #a7f3d0;
+  --vsky-brand: var(--vc-brand);
+  --vsky-brand-hover: var(--vc-brand-dk);
+  --vsky-brand-soft: var(--vc-brand-soft);
+  --vsky-brand-border: var(--vc-brand-border);
   --vsky-bg: #f3f6f5;
   --vsky-surface: #ffffff;
   --vsky-border: rgba(15, 23, 42, 0.08);
@@ -127,7 +127,7 @@
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  box-shadow: 0 2px 6px rgba(0, 112, 60, 0.22);
+  box-shadow: 0 2px 6px color-mix(in srgb, var(--vc-brand) 22%, transparent);
 }
 .vsky-brand-name {
   font-size: 14.5px;
@@ -182,7 +182,7 @@
 .vsky-nav-tab:hover,
 .vsky-nav-tab.is-open {
   color: var(--vsky-brand);
-  background: #effaf4;
+  background: var(--vc-brand-soft);
 }
 
 .vsky-nav-tab.active {
@@ -241,16 +241,10 @@
   right: 0;
   height: 14px;
 }
-.vsky-dropdown.align-right {
-  left: auto;
-  right: 0;
-}
 .vsky-dropdown.is-wide {
   width: min(560px, calc(100vw - 28px));
 }
 .vsky-dropdown-overflow {
-  left: auto;
-  right: 0;
   display: grid;
   grid-template-columns: minmax(200px, 0.85fr) minmax(260px, 1.15fr);
   gap: 12px;
@@ -292,7 +286,7 @@
   outline: none;
   background: #ffffff;
   border-color: var(--vsky-brand);
-  box-shadow: 0 0 0 3px rgba(0, 112, 60, 0.12);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--vc-brand) 12%, transparent);
 }
 
 .vsky-dd-grid {
@@ -329,7 +323,7 @@
   box-sizing: border-box;
 }
 .vsky-dd-item:hover {
-  background: #effaf4;
+  background: var(--vc-brand-soft);
   color: var(--vsky-brand);
 }
 .vsky-dd-item.active {

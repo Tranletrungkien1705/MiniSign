@@ -47,9 +47,21 @@ const CloseIcon = () => (
   </svg>
 );
 
+let measureCtx = null;
 function estimateTabWidth(label, hasDropdown) {
-  const len = String(label || '').trim().length;
-  return Math.max(76, Math.round(len * 7.6 + (hasDropdown ? 42 : 28)));
+  measureCtx ||= document.createElement('canvas').getContext('2d');
+  measureCtx.font = "700 13.5px 'Be Vietnam Pro', system-ui, sans-serif";
+  return Math.ceil(measureCtx.measureText(String(label || '').trim()).width) + (hasDropdown ? 44 : 26);
+}
+
+/** Khung thả xuống tràn mép nào thì đẩy vào mép đó. */
+function keepInViewport(el) {
+  if (!el) return;
+  el.style.marginLeft = '';
+  const { left, right } = el.getBoundingClientRect();
+  const width = document.documentElement.clientWidth;
+  const shift = left < 12 ? 12 - left : Math.min(0, width - 12 - right);
+  if (shift) el.style.marginLeft = `${shift}px`;
 }
 
 function isItemActive(item, activeKey, activePath) {
@@ -86,6 +98,7 @@ export function VinaSkyTopbar({
   showMediaHub = false,
   mediaHubProps = {},
   extraBrandSlot = null,
+  publicNav = false, // web công khai: khách chưa đăng nhập vẫn thấy menu
 }) {
   const [openKey, setOpenKey] = useState(null);
   const [pinnedKey, setPinnedKey] = useState(null);
@@ -124,7 +137,7 @@ export function VinaSkyTopbar({
   // Tự động lọc Nhóm màn hình & Màn hình theo Ma trận Phân quyền RBAC hiệu lực của user hiện tại
   const normalizedGroups = useMemo(() => {
     if (!rbacPerms || !rbacPerms.authenticated) {
-      return [];
+      return publicNav ? allNormalizedGroups : [];
     }
     if (rbacPerms.isAdmin || rbacPerms.allowAll) {
       return allNormalizedGroups;
@@ -135,7 +148,7 @@ export function VinaSkyTopbar({
         return { ...g, items: allowedItems };
       })
       .filter((g) => g.items.length > 0);
-  }, [allNormalizedGroups, rbacPerms]);
+  }, [allNormalizedGroups, rbacPerms, publicNav]);
 
   // Priority+ ResizeObserver watching topbar, brandCluster (after AppSwitcher mounts), and rightControls
   useEffect(() => {
@@ -147,7 +160,7 @@ export function VinaSkyTopbar({
       const totalW = topbarRef.current?.clientWidth || window.innerWidth;
       const leftW = brandClusterRef.current?.offsetWidth || 240;
       const rightW = rightControlsRef.current?.offsetWidth || 320;
-      const available = Math.max(0, totalW - leftW - rightW - 64);
+      const available = Math.max(0, totalW - leftW - rightW - 72);
 
       const widths = normalizedGroups.map((g) => estimateTabWidth(g.label, !g.isDirectSingle));
       const totalNeeded = widths.reduce((a, b) => a + b, 0);
@@ -336,10 +349,9 @@ export function VinaSkyTopbar({
           </div>
 
           <nav className="vsky-nav" ref={navRef} aria-label="Điều hướng chính">
-            {visibleGroups.map((g, idx) => {
+            {visibleGroups.map((g) => {
               const active = isGroupActive(g);
               const isOpen = openKey === g.id && !g.isDirectSingle;
-              const alignRight = idx >= Math.max(3, visibleGroups.length - 2);
               const q = groupFilter.trim().toLowerCase();
               const filtered = q
                 ? g.items.filter((it) => String(it.label || '').toLowerCase().includes(q))
@@ -366,7 +378,8 @@ export function VinaSkyTopbar({
 
                   {isOpen && (
                     <div
-                      className={`vsky-dropdown${alignRight ? ' align-right' : ''}${twoCol ? ' is-wide' : ''}`}
+                      ref={keepInViewport}
+                      className={`vsky-dropdown${twoCol ? ' is-wide' : ''}`}
                       onMouseEnter={() => handleEnter(g.id)}
                     >
                       <div className="vsky-dd-title">
@@ -443,6 +456,7 @@ export function VinaSkyTopbar({
 
                 {openKey === '__overflow__' && (
                   <div
+                    ref={keepInViewport}
                     className="vsky-dropdown vsky-dropdown-overflow"
                     onMouseEnter={() => handleEnter('__overflow__')}
                   >

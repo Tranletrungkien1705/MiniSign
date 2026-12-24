@@ -67,7 +67,7 @@ public static partial class SignCopilotPlatformExtensions
                 .SelectMany(c => c.Value.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .ToList();
-            if (roles.Count == 0) roles.Add("Văn thư");
+            if (roles.Count == 0) roles.Add("User");
 
             return new CopilotActorContext(
                 UserId: uid,

@@ -21,7 +21,7 @@
   --vc-ease-smooth: cubic-bezier(0.22, 1, 0.36, 1);
   --vc-elevation-rest: 0 1px 2px rgba(15, 23, 42, 0.04), 0 1px 3px rgba(15, 23, 42, 0.03);
   --vc-elevation-hover: 0 6px 20px rgba(15, 23, 42, 0.07), 0 2px 6px rgba(15, 23, 42, 0.04);
-  --vc-focus-ring: 0 0 0 3px rgba(0, 112, 60, 0.18);
+  --vc-focus-ring: 0 0 0 3px color-mix(in srgb, var(--vc-brand) 18%, transparent);
   --vc-shadow: 0 10px 30px rgba(15, 23, 42, 0.12);
 }
 
@@ -499,6 +499,20 @@ svg.vc-chart {
   padding: 20px;
 }
 
+.vc-i18n-down {
+  position: fixed;
+  left: 12px;
+  bottom: 12px;
+  z-index: 60;
+  max-width: calc(100vw - 90px);
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: #1f2937;
+  color: #fff;
+  font-size: 13px;
+}
+.vc-i18n-down button { margin-left: 8px; border: 0; background: none; color: inherit; font-size: 16px; cursor: pointer; }
+
 /* Actionable Copilot Drawer */
 .vc-copilot-fab {
   position: fixed;
@@ -512,11 +526,11 @@ svg.vc-chart {
   min-height: 46px;
   border-radius: 999px;
   border: none;
-  background: linear-gradient(135deg, #0f172a, #2563eb);
+  background: var(--vc-brand);
   color: #ffffff;
-  font-weight: 700;
-  font-size: 14px;
-  box-shadow: 0 12px 28px rgba(37, 99, 235, 0.35);
+  font-weight: 600;
+  font-size: 13.5px;
+  box-shadow: 0 6px 18px -4px color-mix(in srgb, var(--vc-brand) 40%, transparent);
   cursor: pointer;
 }
 
@@ -597,7 +611,7 @@ svg.vc-chart {
   vertical-align: -0.15em;
   margin-left: 2px;
   border-radius: 1px;
-  background: var(--vc-brand, #00703c);
+  background: var(--vc-brand);
   animation: vcCopilotCaretBlink 0.72s steps(1) infinite;
 }
 
@@ -930,8 +944,11 @@ svg.vc-chart {
   .vc-copilot-fab {
     right: 12px;
     bottom: 12px;
-    padding: 10px 14px;
+    width: 46px;
+    padding: 0;
+    justify-content: center;
   }
+  .vc-copilot-fab-label { display: none; }
 }
 
 @media (max-width: 480px) {
@@ -1271,7 +1288,7 @@ svg.vc-chart {
 .vc-skycs-rail {
   width: 78px;
   min-width: 78px;
-  background: #00703c;
+  background: var(--vc-brand);
   color: #ffffff;
   display: flex;
   flex-direction: column;
@@ -1333,7 +1350,7 @@ svg.vc-chart {
 }
 .vc-skycs-rail-btn.active {
   background: #ffffff;
-  color: #00703c;
+  color: var(--vc-brand);
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.2);
 }
 .vc-skycs-rail-bell {
@@ -1354,7 +1371,7 @@ svg.vc-chart {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  border: 1.5px solid #00703c;
+  border: 1.5px solid var(--vc-brand);
 }
 .vc-skycs-rail-logo-img {
   width: 38px;
@@ -1369,7 +1386,7 @@ svg.vc-chart {
   height: 38px;
   border-radius: 50%;
   background: #ffffff;
-  color: #00703c;
+  color: var(--vc-brand);
   font-size: 13px;
   font-weight: 800;
   display: inline-flex;
@@ -1419,7 +1436,7 @@ svg.vc-chart {
 .vc-rail-pop-link {
   border: none;
   background: transparent;
-  color: #00703c;
+  color: var(--vc-brand);
   font-size: 11.5px;
   font-weight: 700;
   cursor: pointer;
@@ -1436,14 +1453,14 @@ svg.vc-chart {
   border-bottom: 1px solid #f1f5f9;
   text-decoration: none;
   color: #0e223d;
-  background: #f0fdf4;
+  background: var(--vc-brand-soft);
   transition: background 0.12s ease;
 }
 .vc-rail-notif-item.read {
   background: #ffffff;
 }
 .vc-rail-notif-item:hover {
-  background: #ecfdf5;
+  background: var(--vc-brand-soft);
 }
 .vc-rail-notif-title {
   display: flex;
@@ -1469,7 +1486,7 @@ svg.vc-chart {
   align-items: center;
   gap: 12px;
   padding: 14px;
-  background: linear-gradient(135deg, #00703c 0%, #0e4f32 100%);
+  background: linear-gradient(135deg, var(--vc-brand) 0%, #0e4f32 100%);
   color: #ffffff;
 }
 .vc-rail-session-ava {
@@ -1477,7 +1494,7 @@ svg.vc-chart {
   height: 48px;
   border-radius: 50%;
   background: #ffffff;
-  color: #00703c;
+  color: var(--vc-brand);
   font-size: 18px;
   font-weight: 800;
   display: flex;
@@ -1636,25 +1653,25 @@ svg.vc-chart {
   transition: all 0.14s ease;
 }
 .vc-wf-chain-node:hover {
-  border-color: #00703c;
-  background: #f0fdf4;
+  border-color: var(--vc-brand);
+  background: var(--vc-brand-soft);
 }
 .vc-wf-chain-node.done {
   background: #f8fafc;
   border-color: #86efac;
 }
 .vc-wf-chain-node.active {
-  background: #00703c;
-  border-color: #00703c;
+  background: var(--vc-brand);
+  border-color: var(--vc-brand);
   color: #ffffff;
-  box-shadow: 0 3px 10px rgba(0, 112, 60, 0.22);
+  box-shadow: 0 3px 10px color-mix(in srgb, var(--vc-brand) 22%, transparent);
 }
 .vc-wf-chain-no {
   width: 26px;
   height: 26px;
   border-radius: 8px;
-  background: #ecfdf5;
-  color: #00703c;
+  background: var(--vc-brand-soft);
+  color: var(--vc-brand);
   font-size: 11px;
   font-weight: 800;
   display: inline-flex;
@@ -1704,7 +1721,7 @@ svg.vc-chart {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  color: #00703c;
+  color: var(--vc-brand);
   font-size: 18px;
   font-weight: 900;
   flex-shrink: 0;
@@ -1730,7 +1747,7 @@ svg.vc-chart {
   cursor: pointer;
 }
 .vc-density-btn.active {
-  background: #00703c;
+  background: var(--vc-brand);
   color: #ffffff;
 }
 .vc-density-compact td,
@@ -1764,8 +1781,8 @@ svg.vc-chart {
   overflow: hidden;
 }
 .vc-saved-chip.active {
-  border-color: #00703c;
-  background: #ecfdf5;
+  border-color: var(--vc-brand);
+  background: var(--vc-brand-soft);
 }
 .vc-saved-chip button {
   border: none;
@@ -1804,9 +1821,9 @@ svg.vc-chart {
   align-items: center;
   padding: 2px 8px;
   border-radius: 999px;
-  background: #ecfdf5;
-  border: 1px solid #a7f3d0;
-  color: #00703c;
+  background: var(--vc-brand-soft);
+  border: 1px solid var(--vc-brand-border);
+  color: var(--vc-brand);
   font-size: 11px;
   font-weight: 700;
   text-transform: none;
@@ -1890,7 +1907,7 @@ svg.vc-chart {
   font-weight: 700;
 }
 .vc-wf-link-next strong {
-  color: #00703c;
+  color: var(--vc-brand);
 }
 
 /* ── Compact Linear 2-Row WorkflowMap (Default-Open ~120px) ──────────────── */
@@ -1930,20 +1947,20 @@ svg.vc-chart {
   transition: all 0.14s ease;
 }
 .vc-wf-pill-step:hover {
-  border-color: #00703c;
-  color: #00703c;
-  background: #f0fdf4;
+  border-color: var(--vc-brand);
+  color: var(--vc-brand);
+  background: var(--vc-brand-soft);
 }
 .vc-wf-pill-step.done {
-  background: #f0fdf4;
+  background: var(--vc-brand-soft);
   border-color: #86efac;
   color: #166534;
 }
 .vc-wf-pill-step.active {
-  background: #00703c;
-  border-color: #00703c;
+  background: var(--vc-brand);
+  border-color: var(--vc-brand);
   color: #ffffff;
-  box-shadow: 0 2px 6px rgba(0, 112, 60, 0.22);
+  box-shadow: 0 2px 6px color-mix(in srgb, var(--vc-brand) 22%, transparent);
 }
 .vc-wf-pill-no {
   font-weight: 800;
@@ -1979,11 +1996,11 @@ svg.vc-chart {
   transition: border-color 0.14s ease, background 0.14s ease;
 }
 .vc-wf-trio-box.clickable:hover {
-  border-color: #00703c;
-  background: #f0fdf4;
+  border-color: var(--vc-brand);
+  background: var(--vc-brand-soft);
 }
 .vc-wf-trio-now {
-  background: #ecfdf5;
+  background: var(--vc-brand-soft);
   border-color: #6ee7b7;
 }
 .vc-wf-trio-kicker {
@@ -1994,7 +2011,7 @@ svg.vc-chart {
   margin-bottom: 2px;
 }
 .vc-wf-trio-now .vc-wf-trio-kicker {
-  color: #00703c;
+  color: var(--vc-brand);
 }
 .vc-wf-trio-title {
   font-size: 12.5px;
@@ -2032,7 +2049,7 @@ svg.vc-chart {
   height: 34px;
   border-radius: 8px;
   background: #ffffff;
-  color: #00703c;
+  color: var(--vc-brand);
   font-size: 12px;
   font-weight: 900;
   display: inline-flex;
@@ -2132,7 +2149,7 @@ svg.vc-chart {
   overflow-x: auto;
   -webkit-overflow-scrolling: touch;
   scrollbar-width: thin;
-  scrollbar-color: rgba(100, 116, 139, 0.34) transparent;
+  scrollbar-color: var(--vc-brand-border, #94a3b8) transparent;
 }
 
 .table-scroll::-webkit-scrollbar,
@@ -2154,7 +2171,7 @@ svg.vc-chart {
 .vc-table-wrap::-webkit-scrollbar-thumb,
 .table-wrap::-webkit-scrollbar-thumb,
 .table-responsive::-webkit-scrollbar-thumb {
-  background: rgba(100, 116, 139, 0.32);
+  background: var(--vc-brand-border, #94a3b8);
   border-radius: 999px;
 }
 
@@ -2162,7 +2179,7 @@ svg.vc-chart {
 .vc-table-wrap::-webkit-scrollbar-thumb:hover,
 .table-wrap::-webkit-scrollbar-thumb:hover,
 .table-responsive::-webkit-scrollbar-thumb:hover {
-  background: rgba(100, 116, 139, 0.52);
+  background: var(--vc-brand, #64748b);
 }
 
 .table-scroll thead th,
@@ -2186,7 +2203,7 @@ svg.vc-chart {
 .table-scroll tbody tr:hover td,
 .vc-table-wrap tbody tr:hover td,
 .table-wrap tbody tr:hover td {
-  background-color: rgba(0, 112, 60, 0.035);
+  background-color: color-mix(in srgb, var(--vc-brand) 3.5%, transparent);
 }
 
 /* Accessible keyboard focus-visible ring */
@@ -2197,9 +2214,9 @@ select:focus-visible,
 textarea:focus-visible,
 [role='button']:focus-visible,
 [tabindex]:focus-visible {
-  outline: 2px solid var(--vc-brand, #00703c);
+  outline: 2px solid var(--vc-brand);
   outline-offset: 2px;
-  box-shadow: var(--vc-focus-ring, 0 0 0 3px rgba(0, 112, 60, 0.18));
+  box-shadow: var(--vc-focus-ring, 0 0 0 3px color-mix(in srgb, var(--vc-brand) 18%, transparent));
 }
 
 /* Reusable .vc-skeleton shimmer placeholders */
@@ -2374,8 +2391,7 @@ body,
   .vc-copilot-fab {
     right: 12px;
     bottom: calc(12px + env(safe-area-inset-bottom, 0px));
-    min-height: 44px;
-    padding: 10px 15px;
+    min-height: 46px;
   }
 }
 
@@ -2468,19 +2484,4 @@ body,
 }
 
 /* Respect OS reduced-motion preferences */
-@media (prefers-reduced-motion: reduce) {
-  html {
-    scroll-behavior: auto !important;
-  }
-  *,
-  *::before,
-  *::after {
-    animation-duration: 0.01ms !important;
-    animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
-  }
-  .vc-skeleton {
-    animation: none !important;
-    background: #e2e8f0 !important;
-  }
-}
+

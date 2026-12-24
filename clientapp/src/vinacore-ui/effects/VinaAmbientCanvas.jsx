@@ -1,4 +1,5 @@
 import React, { useEffect, useRef } from 'react';
+import { brandRgb } from './vinaEffectsStore.js';
 
 /**
  * Tầng 2 Ambient Canvas Engine (0 dependency, 30-45fps throttled, DPR<=1.5)
@@ -78,8 +79,8 @@ export default function VinaAmbientCanvas({ preset = 'neural-mesh', contained = 
       ctx.clearRect(0, 0, width, height);
 
       if (preset === 'neural-mesh') {
-        const lineRgb = contained ? '167, 243, 208' : '0, 112, 60';
-        const dotRgb = contained ? '52, 211, 153' : '16, 185, 129';
+        const lineRgb = contained ? '167, 243, 208' : brandRgb();
+        const dotRgb = contained ? '52, 211, 153' : brandRgb();
         const linkDist = contained ? 110 : 155;
 
         for (const p of particles) {
@@ -87,18 +88,6 @@ export default function VinaAmbientCanvas({ preset = 'neural-mesh', contained = 
           p.y += p.vy;
           if (p.x < 0 || p.x > width) p.vx *= -1;
           if (p.y < 0 || p.y > height) p.vy *= -1;
-
-          const pdx = pointer.x - p.x;
-          const pdy = pointer.y - p.y;
-          const pdist = Math.hypot(pdx, pdy);
-          if (pdist > 0 && pdist < 160) {
-            ctx.strokeStyle = `rgba(${dotRgb}, ${((1 - pdist / 160) * 0.36).toFixed(3)})`;
-            ctx.lineWidth = 1;
-            ctx.beginPath();
-            ctx.moveTo(p.x, p.y);
-            ctx.lineTo(pointer.x, pointer.y);
-            ctx.stroke();
-          }
         }
 
         for (let i = 0; i < particles.length; i++) {
@@ -125,7 +114,7 @@ export default function VinaAmbientCanvas({ preset = 'neural-mesh', contained = 
       }
 
       if (preset === 'starfield') {
-        const starRgb = contained ? '255, 255, 255' : '0, 112, 60';
+        const starRgb = contained ? '255, 255, 255' : brandRgb();
         for (const s of particles) {
           s.y -= 0.28 * s.z;
           s.x += (pointer.x > 0 ? (pointer.x - width * 0.5) * 0.0004 * s.z : 0.08 * s.z);

@@ -1,8 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-
-const ACCEPTED_MEDIA_TYPES =
-  'image/png,image/jpeg,image/webp,image/svg+xml,application/pdf,video/mp4,video/webm';
+import { MEDIA_ACCEPT, uploadVinaMedia } from '../media/vinaMedia.js';
 
 const MEDIA_CATEGORIES = [
   { id: 'all', label: 'Tất cả' },
@@ -34,9 +32,9 @@ const MEDIA_HUB_CSS = `
   transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease, transform 90ms ease;
 }
 .vmh-trigger-btn:hover {
-  background: #ecfdf5;
-  border-color: #a7f3d0;
-  color: #00703c;
+  background: var(--vc-brand-soft);
+  border-color: var(--vc-brand-border);
+  color: var(--vc-brand);
 }
 .vmh-trigger-btn:active {
   transform: scale(0.98);
@@ -82,7 +80,7 @@ const MEDIA_HUB_CSS = `
 .vmh-head {
   padding: 14px 18px;
   border-bottom: 1px solid #e2e8f0;
-  background: linear-gradient(135deg, #f0fdf4 0%, #ffffff 100%);
+  background: linear-gradient(135deg, var(--vc-brand-soft) 0%, #ffffff 100%);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -170,13 +168,13 @@ const MEDIA_HUB_CSS = `
   transition: all 140ms ease;
 }
 .vmh-tab:hover {
-  border-color: #00703c;
-  color: #00703c;
-  background: #f0fdf4;
+  border-color: var(--vc-brand);
+  color: var(--vc-brand);
+  background: var(--vc-brand-soft);
 }
 .vmh-tab.active {
-  background: #00703c;
-  border-color: #00703c;
+  background: var(--vc-brand);
+  border-color: var(--vc-brand);
   color: #ffffff;
 }
 .vmh-tab-count {
@@ -214,8 +212,8 @@ const MEDIA_HUB_CSS = `
 }
 .vmh-search-input:focus {
   outline: none;
-  border-color: #00703c;
-  box-shadow: 0 0 0 3px rgba(0, 112, 60, 0.14);
+  border-color: var(--vc-brand);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--vc-brand) 14%, transparent);
 }
 .vmh-body {
   flex: 1 1 auto;
@@ -266,8 +264,8 @@ const MEDIA_HUB_CSS = `
 }
 .vmh-dropzone:hover,
 .vmh-dropzone.is-dragover {
-  border-color: #00703c;
-  background: #f0fdf4;
+  border-color: var(--vc-brand);
+  background: var(--vc-brand-soft);
 }
 .vmh-dropzone-text {
   display: flex;
@@ -312,12 +310,12 @@ const MEDIA_HUB_CSS = `
   cursor: not-allowed;
 }
 .vmh-btn-primary {
-  background: #00703c;
-  border-color: #00703c;
+  background: var(--vc-brand);
+  border-color: var(--vc-brand);
   color: #ffffff;
 }
 .vmh-btn-primary:hover:not(:disabled) {
-  background: #005a30;
+  background: var(--vc-brand-dk);
 }
 .vmh-btn-pdf {
   background: #fef2f2;
@@ -390,13 +388,13 @@ const MEDIA_HUB_CSS = `
   transition: border-color 150ms ease, box-shadow 160ms ease, transform 150ms ease;
 }
 .vmh-card:hover {
-  border-color: #00703c;
+  border-color: var(--vc-brand);
   box-shadow: 0 8px 22px rgba(15, 23, 42, 0.08);
   transform: translateY(-1px);
 }
 .vmh-card.is-selected {
-  border-color: #00703c;
-  box-shadow: 0 0 0 2px rgba(0, 112, 60, 0.2);
+  border-color: var(--vc-brand);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--vc-brand) 20%, transparent);
 }
 .vmh-thumb-wrap {
   position: relative;
@@ -436,7 +434,7 @@ const MEDIA_HUB_CSS = `
   background: #2563eb;
 }
 .vmh-thumb-badge.is-image {
-  background: #00703c;
+  background: var(--vc-brand);
 }
 .vmh-card-meta {
   padding: 10px 11px;
@@ -485,9 +483,9 @@ const MEDIA_HUB_CSS = `
   cursor: pointer;
 }
 .vmh-card-btn:hover:not(:disabled) {
-  background: #ecfdf5;
-  border-color: #00703c;
-  color: #00703c;
+  background: var(--vc-brand-soft);
+  border-color: var(--vc-brand);
+  color: var(--vc-brand);
 }
 .vmh-card-btn:disabled {
   opacity: 0.52;
@@ -714,7 +712,6 @@ export function VinaUniversalMediaHub({
 
   const fileInputRef = useRef(null);
   const videoRef = useRef(null);
-  const localBlobUrlsRef = useRef([]);
 
   const normalizedBase = String(apiBase || '').replace(/\/+$/, '');
 
@@ -732,21 +729,22 @@ export function VinaUniversalMediaHub({
         setLoading(false);
         return;
       }
+      if (resp.status === 401) {
+        setItems([]);
+        setErrorMsg('Đăng nhập để xem kho tệp.');
+        return;
+      }
       if (!resp.ok) {
         throw new Error(`Máy chủ trả về mã HTTP ${resp.status}`);
       }
       const json = await resp.json().catch(() => []);
       const serverItems = extractMediaList(json);
       setEndpointMissing(false);
-      setItems((prev) => {
-        const localOnly = prev.filter((it) => it.isLocal);
-        return [...localOnly, ...serverItems];
-      });
+      setItems(serverItems);
     } catch (err) {
-      setEndpointMissing(true);
-      if (err && err.message && !/failed to fetch|network/i.test(err.message)) {
-        setErrorMsg(`Không thể tải danh sách Media (${err.message}).`);
-      }
+      setErrorMsg(/failed to fetch|network/i.test(err?.message || '')
+        ? 'Mất kết nối tới máy chủ, chưa tải được danh sách tệp.'
+        : `Không tải được danh sách tệp (${err.message}).`);
     } finally {
       setLoading(false);
     }
@@ -754,16 +752,6 @@ export function VinaUniversalMediaHub({
 
   useEffect(() => {
     fetchMedia();
-    return () => {
-      localBlobUrlsRef.current.forEach((blobUrl) => {
-        try {
-          URL.revokeObjectURL(blobUrl);
-        } catch (_err) {
-          // Bỏ qua nếu URL đã thu hồi
-        }
-      });
-      localBlobUrlsRef.current = [];
-    };
   }, [fetchMedia]);
 
   useEffect(() => {
@@ -817,54 +805,21 @@ export function VinaUniversalMediaHub({
     setErrorMsg('');
     setStatusMsg('');
 
-    let uploadedCount = 0;
-    let localPreviewCount = 0;
     const addedItems = [];
-
-    for (const file of files) {
-      const cat = detectMediaCategory({ name: file.name, mimeType: file.type });
+    const failures = [];
+    for (const [index, file] of files.entries()) {
+      const prefix = files.length > 1 ? `Tệp ${index + 1}/${files.length}: ` : '';
+      setStatusMsg(`${prefix}đang tải ${file.name}`);
       try {
-        const formData = new FormData();
-        formData.append('file', file);
-        formData.append('category', cat);
-        formData.append('appName', brandName);
-
-        const resp = await fetch(`${normalizedBase}/api/v1/vina-media/upload`, {
-          method: 'POST',
-          credentials: 'include',
-          body: formData,
+        const saved = await uploadVinaMedia(file, {
+          apiBase: normalizedBase,
+          onProgress: (pct) => setStatusMsg(`${prefix}đang tải ${file.name} (${pct}%)`),
         });
-
-        if (resp.status === 404 || resp.status === 405 || resp.status === 501) {
-          throw new Error('ENDPOINT_UNAVAILABLE');
-        }
-        if (!resp.ok) {
-          throw new Error(`HTTP ${resp.status}`);
-        }
-
-        const payload = await resp.json().catch(() => null);
-        const normalized = normalizeMediaItem(payload?.item || payload?.data || payload, Date.now());
-        if (normalized) {
-          addedItems.push(normalized);
-        }
-        uploadedCount += 1;
+        const normalized = normalizeMediaItem(saved, Date.now());
+        if (normalized) addedItems.push(normalized);
       } catch (err) {
-        const blobUrl = URL.createObjectURL(file);
-        localBlobUrlsRef.current.push(blobUrl);
-        addedItems.push({
-          id: `local-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-          name: file.name,
-          url: blobUrl,
-          category: cat,
-          mimeType: file.type || '',
-          size: file.size || 0,
-          createdAt: new Date().toISOString(),
-          isLocal: true,
-        });
-        localPreviewCount += 1;
-        if (err && err.message === 'ENDPOINT_UNAVAILABLE') {
-          setEndpointMissing(true);
-        }
+        failures.push(`${file.name}: ${err.message}`);
+        if (err.status === 404 || err.status === 405 || err.status === 501) setEndpointMissing(true);
       }
     }
 
@@ -878,15 +833,8 @@ export function VinaUniversalMediaHub({
         setLightboxZoomed(false);
       }
     }
-
-    if (uploadedCount > 0 && localPreviewCount === 0) {
-      setStatusMsg(`Đã tải lên thành công ${uploadedCount} tệp đa phương tiện.`);
-      fetchMedia();
-    } else if (localPreviewCount > 0 && uploadedCount === 0) {
-      setStatusMsg(`Đã mở ${localPreviewCount} tệp ở chế độ xem trước trực tiếp trên trình duyệt.`);
-    } else if (uploadedCount > 0 && localPreviewCount > 0) {
-      setStatusMsg(`Đã tải lên ${uploadedCount} tệp và mở xem trước cục bộ ${localPreviewCount} tệp.`);
-    }
+    setStatusMsg(addedItems.length > 0 ? `Đã lưu ${addedItems.length} tệp vào kho.` : '');
+    setErrorMsg(failures.length > 0 ? `Chưa lưu được ${failures.length} tệp. ${failures.join(' ')}` : '');
 
     setUploading(false);
     if (fileInputRef.current) fileInputRef.current.value = '';
@@ -1028,7 +976,7 @@ export function VinaUniversalMediaHub({
             ref={fileInputRef}
             type="file"
             multiple
-            accept={ACCEPTED_MEDIA_TYPES}
+            accept={MEDIA_ACCEPT}
             style={{ display: 'none' }}
             onChange={(e) => handleFilesSelected(e.target.files)}
           />

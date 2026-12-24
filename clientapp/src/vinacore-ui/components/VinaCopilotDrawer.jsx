@@ -132,6 +132,8 @@ function pickPrompts(...candidates) {
   return [];
 }
 
+const ACTION_STATUS = { Confirmed: 'Đã thực hiện', Cancelled: 'Đã hủy', Expired: 'Đã quá hạn' };
+
 export function VinaCopilotDrawer({
   apiBase = '',
   botName = 'VinaCore Copilot',
@@ -193,12 +195,8 @@ export function VinaCopilotDrawer({
       rafRef.current = null;
     }
     const text = String(fullText || '');
-    const prefersReduced =
-      typeof window !== 'undefined' &&
-      typeof window.matchMedia === 'function' &&
-      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-    if (!text || text.length <= 24 || prefersReduced || typeof requestAnimationFrame !== 'function') {
+    if (!text || text.length <= 24 || typeof requestAnimationFrame !== 'function') {
       setStreamingState(null);
       return;
     }
@@ -497,13 +495,15 @@ export function VinaCopilotDrawer({
         credentials: 'include',
       });
       const data = await res.json();
+      // 422: máy chủ chưa làm được và cho xác nhận lại.
+      const status = res.ok ? 'Confirmed' : res.status === 422 ? 'Pending' : 'Failed';
       const confId = `conf-${Date.now()}`;
-      const confText = data?.reply || 'Đã xác nhận thực thi.';
+      const confText = data?.reply || data?.message || (res.ok ? 'Đã thực hiện.' : 'Chưa thực hiện được.');
       setMessages((prev) =>
         prev
           .map((m) =>
             m.id === msgId && m.pendingAction
-              ? { ...m, pendingAction: { ...m.pendingAction, status: 'Confirmed' } }
+              ? { ...m, pendingAction: { ...m.pendingAction, status } }
               : m
           )
           .concat({
@@ -525,7 +525,7 @@ export function VinaCopilotDrawer({
       if (nextChips.length > 0) {
         setDynamicChips(nextChips);
       }
-      onActionConfirmed?.(data);
+      if (res.ok) onActionConfirmed?.(data);
     } catch (_err) {
       setMessages((prev) => [
         ...prev,
@@ -548,12 +548,12 @@ export function VinaCopilotDrawer({
       });
       const data = await res.json();
       const cancId = `canc-${Date.now()}`;
-      const cancText = data?.reply || 'Đã hủy thao tác.';
+      const cancText = data?.reply || data?.message || (res.ok ? 'Đã hủy thao tác.' : 'Chưa hủy được.');
       setMessages((prev) =>
         prev
           .map((m) =>
             m.id === msgId && m.pendingAction
-              ? { ...m, pendingAction: { ...m.pendingAction, status: 'Cancelled' } }
+              ? { ...m, pendingAction: { ...m.pendingAction, status: res.ok ? 'Cancelled' : 'Failed' } }
               : m
           )
           .concat({
@@ -584,8 +584,8 @@ export function VinaCopilotDrawer({
         aria-label={`Mở ${effectiveBotName} (Alt+C)`}
         title="Trợ lý AI Hành động (Alt+C)"
       >
-        <span>✦</span>
-        <span>{effectiveBotName}</span>
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3zM19 16l.8 2.2L22 19l-2.2.8L19 22l-.8-2.2L16 19l2.2-.8L19 16z" /></svg>
+        <span className="vc-copilot-fab-label">{effectiveBotName}</span>
       </button>
 
       {open ? (
@@ -846,8 +846,8 @@ export function VinaCopilotDrawer({
                               </button>
                             </div>
                           ) : (
-                            <div style={{ fontSize: '12px', fontWeight: 700, color: '#047857' }}>
-                              Trạng thái: {m.pendingAction.status}
+                            <div style={{ fontSize: '12px', fontWeight: 700, color: m.pendingAction.status === 'Confirmed' ? '#047857' : '#475569' }}>
+                              {ACTION_STATUS[m.pendingAction.status] || 'Không thực hiện được'}
                             </div>
                           )}
                         </div>
@@ -932,9 +932,9 @@ export function VinaCopilotDrawer({
                       type="button"
                       onClick={() => sendPrompt(prompt)}
                       style={{
-                        border: '1.5px solid #00703c',
+                        border: '1.5px solid var(--vc-brand)',
                         background: '#ffffff',
-                        color: '#00703c',
+                        color: 'var(--vc-brand)',
                         borderRadius: '999px',
                         padding: '6px 12px',
                         fontSize: '12.5px',
@@ -943,11 +943,11 @@ export function VinaCopilotDrawer({
                         cursor: 'pointer',
                         textAlign: 'left',
                         whiteSpace: 'normal',
-                        boxShadow: '0 1px 3px rgba(0, 112, 60, 0.08)',
+                        boxShadow: '0 1px 3px color-mix(in srgb, var(--vc-brand) 8%, transparent)',
                         transition: 'background 0.15s ease, transform 0.12s ease',
                       }}
                       onMouseEnter={(e) => {
-                        e.currentTarget.style.background = '#ecfdf5';
+                        e.currentTarget.style.background = 'var(--vc-brand-soft)';
                       }}
                       onMouseLeave={(e) => {
                         e.currentTarget.style.background = '#ffffff';

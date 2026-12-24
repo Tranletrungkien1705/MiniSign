@@ -16,6 +16,11 @@ public static class Seeder
         await MigrateSqliteAutoAsync(db);
         await MigratePostgresAsync(db);
 
+        // Khóa mẫu còn sót từ bản cũ: thay bằng khóa ngẫu nhiên để không ai đoán được và nút chuyển tổ chức vẫn chạy.
+        var sampleOrgs = (await db.Orgs.ToListAsync()).Where(o => TenantContext.IsSampleKey(o.ApiKey)).ToList();
+        foreach (var o in sampleOrgs) o.ApiKey = TenantContext.NewApiKey();
+        if (sampleOrgs.Count > 0) await db.SaveChangesAsync();
+
         if (!await db.Orgs.AnyAsync(o => o.Id == TenantContext.DefaultOrgId))
         {
             db.Orgs.Add(new Org
@@ -23,7 +28,7 @@ public static class Seeder
                 Id = TenantContext.DefaultOrgId,
                 Code = "ORG-DEFAULT",
                 Name = "Demo Ký số (Trụ sở chính)",
-                ApiKey = TenantContext.DefaultApiKey,
+                ApiKey = TenantContext.NewApiKey(),
                 TaxCode = "0108998877",
                 LegalRepresentative = "Lê Quang Minh",
                 Address = "Tầng 12, Tòa nhà VinaSign Tower, Cầu Giấy, Hà Nội",
@@ -40,7 +45,7 @@ public static class Seeder
                 Id = SouthOrgId,
                 Code = "ORG-SOUTH",
                 Name = "VinaSign Miền Nam (CN TP.HCM)",
-                ApiKey = "demo-sign-south",
+                ApiKey = TenantContext.NewApiKey(),
                 TaxCode = "0312889901",
                 LegalRepresentative = "Phạm Đức Anh",
                 Address = "Khu Công nghệ cao, TP. Thủ Đức, TP. Hồ Chí Minh",
@@ -820,6 +825,8 @@ public static class Seeder
             "ALTER TABLE \"SignLogs\" ADD COLUMN \"ActionType\" TEXT NOT NULL DEFAULT 'Sign'",
             "ALTER TABLE \"SignLogs\" ADD COLUMN \"AuthMethod\" TEXT NOT NULL DEFAULT 'RSA-2048'",
 
+            "CREATE TABLE IF NOT EXISTS \"SignMediaBundles\" (\"Id\" INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT, \"OrgId\" TEXT NOT NULL, \"Scope\" TEXT NOT NULL, \"Images\" TEXT NOT NULL DEFAULT '', \"Videos\" TEXT NOT NULL DEFAULT '', \"Pdfs\" TEXT NOT NULL DEFAULT '')",
+            "CREATE UNIQUE INDEX IF NOT EXISTS \"IX_SignMediaBundles_OrgId_Scope\" ON \"SignMediaBundles\" (\"OrgId\", \"Scope\")",
             "CREATE TABLE IF NOT EXISTS \"SignEnvelopes\" (\"Id\" INTEGER NOT NULL CONSTRAINT \"PK_SignEnvelopes\" PRIMARY KEY AUTOINCREMENT, \"OrgId\" TEXT NOT NULL, \"Code\" TEXT NOT NULL, \"DocName\" TEXT NOT NULL, \"Content\" TEXT NOT NULL, \"ContentHash\" TEXT NOT NULL, \"Status\" INTEGER NOT NULL, \"CreatedAt\" TEXT NOT NULL, \"CompletedAt\" TEXT NULL)",
             "ALTER TABLE \"SignEnvelopes\" ADD COLUMN \"Category\" TEXT NOT NULL DEFAULT 'Hợp đồng'",
             "ALTER TABLE \"SignEnvelopes\" ADD COLUMN \"RoutingMode\" TEXT NOT NULL DEFAULT 'Sequential'",
@@ -903,6 +910,8 @@ public static class Seeder
         };
         var sql = new List<string> {
             "CREATE SCHEMA IF NOT EXISTS minisign",
+            "CREATE TABLE IF NOT EXISTS minisign.\"SignMediaBundles\" (\"Id\" serial PRIMARY KEY, \"OrgId\" uuid NOT NULL, \"Scope\" text NOT NULL, \"Images\" text NOT NULL DEFAULT '', \"Videos\" text NOT NULL DEFAULT '', \"Pdfs\" text NOT NULL DEFAULT '')",
+            "CREATE UNIQUE INDEX IF NOT EXISTS \"IX_SignMediaBundles_OrgId_Scope\" ON minisign.\"SignMediaBundles\" (\"OrgId\", \"Scope\")",
             "CREATE TABLE IF NOT EXISTS minisign.\"Orgs\" (\"Id\" uuid PRIMARY KEY, \"Code\" text NOT NULL DEFAULT 'ORG-DEFAULT', \"Name\" text NOT NULL DEFAULT '', \"ApiKey\" text NOT NULL DEFAULT '', \"TaxCode\" text NULL, \"LegalRepresentative\" text NULL, \"Address\" text NULL, \"WebhookUrl\" text NULL, \"OtpChannel\" text NOT NULL DEFAULT 'Email', \"IsActive\" boolean NOT NULL DEFAULT true, \"CreatedAt\" timestamp NOT NULL DEFAULT now())",
             "ALTER TABLE minisign.\"Orgs\" ADD COLUMN IF NOT EXISTS \"Code\" text NOT NULL DEFAULT 'ORG-DEFAULT'",
             "ALTER TABLE minisign.\"Orgs\" ADD COLUMN IF NOT EXISTS \"TaxCode\" text NULL",

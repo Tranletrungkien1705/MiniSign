@@ -1,11 +1,16 @@
 /* ==========================================================================
-   VinaCore UI/UX Pro Max — Commercial Enterprise SaaS Design Layer (Light #00703c)
+   VinaCore UI/UX Pro Max — Commercial Enterprise SaaS Design Layer (Light)
    Synced from MiniSSO MASTER.md (Be Vietnam Pro + JetBrains Mono + 2-layer elevation)
    ========================================================================== */
-:root {
+/* Mỗi app khai --vc-brand trong :root của css riêng. :where() có độ ưu tiên 0 nên app luôn thắng, bất kể thứ tự nạp. */
+:where(:root) {
   --vc-brand: #00703c;
-  --vc-brand-dk: #005a30;
-  --vc-brand-soft: #ecfdf5;
+  --vc-brand-dk: color-mix(in srgb, var(--vc-brand) 82%, #000);
+  --vc-brand-lt: color-mix(in srgb, var(--vc-brand) 60%, #fff);
+  --vc-brand-soft: color-mix(in srgb, var(--vc-brand) 6%, #fff);
+  --vc-brand-border: color-mix(in srgb, var(--vc-brand) 35%, #fff);
+}
+:root {
   --vc-canvas: #f8fafc;
   --vc-card: #ffffff;
   --vc-ink: #0f172a;
@@ -45,9 +50,9 @@ input[type='checkbox'], input[type='radio'] {
 
 /* Accessible focus rings */
 button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible, [role='button']:focus-visible {
-  outline: 2px solid var(--vc-brand, #00703c);
+  outline: 2px solid var(--vc-brand);
   outline-offset: 2px;
-  box-shadow: 0 0 0 3px rgba(0, 112, 60, 0.18);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--vc-brand) 18%, transparent);
 }
 
 /* Glassmorphic Topbar & Unified Topbar Hub buttons */
@@ -63,7 +68,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   cursor: pointer; transition: background .15s, border-color .15s, color .15s;
 }
 .vc-tb-btn:hover, .vc-tb-btn.is-open {
-  background: var(--vc-brand-soft); border-color: #a7f3d0; color: var(--vc-brand);
+  background: var(--vc-brand-soft); border-color: var(--vc-brand-border); color: var(--vc-brand);
 }
 .vc-tb-icon { width: 36px; padding: 0; position: relative; }
 .vc-tb-badge {
@@ -94,7 +99,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .vc-pop-app-cat { font-size: 11px; color: var(--vc-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .vc-pop-list { display: flex; flex-direction: column; gap: 8px; max-height: 320px; overflow-y: auto; }
 .vc-pop-notif { display: block; padding: 9px 11px; border-radius: 9px; border: 1px solid var(--vc-line); background: #fff; color: var(--vc-ink); text-decoration: none; }
-.vc-pop-notif.unread { background: var(--vc-brand-soft); border-color: #a7f3d0; }
+.vc-pop-notif.unread { background: var(--vc-brand-soft); border-color: var(--vc-brand-border); }
 .vc-pop-notif-title { font-size: 12.5px; font-weight: 700; }
 .vc-pop-notif-desc { font-size: 11.5px; color: #475569; margin-top: 2px; }
 .vc-pop-empty { grid-column: 1 / -1; text-align: center; color: var(--vc-muted); font-size: 12.5px; padding: 16px; }
@@ -154,9 +159,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 @media (max-width: 768px), (pointer: coarse) {
   .vc-tb-btn, .vc-btn, button.primary, button.btn { min-height: 44px; }
 }
-@media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
-}
+
 
 /* Clickable Avatar & Reusable Image Lightbox */
 .vc-media-avatar-wrap {
@@ -173,7 +176,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 }
 .vc-media-avatar-wrap.is-previewable:hover {
   transform: translateY(-1px);
-  box-shadow: 0 4px 12px rgba(0, 112, 60, 0.22);
+  box-shadow: 0 4px 12px color-mix(in srgb, var(--vc-brand) 22%, transparent);
 }
 .vc-media-avatar-zoom-badge {
   position: absolute;
@@ -273,7 +276,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 }
 .vc-lightbox-zoom-btn.is-active {
   background: #ffffff;
-  color: #00703c;
+  color: var(--vc-brand);
   box-shadow: 0 1px 2px rgba(15, 23, 42, 0.12);
 }
 .vc-lightbox-btn {
@@ -293,18 +296,18 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   white-space: nowrap;
 }
 .vc-lightbox-btn:hover {
-  background: #ecfdf5;
-  border-color: #a7f3d0;
-  color: #00703c;
+  background: var(--vc-brand-soft);
+  border-color: var(--vc-brand-border);
+  color: var(--vc-brand);
 }
 .vc-lightbox-btn-primary {
-  background: #00703c;
-  border-color: #00703c;
+  background: var(--vc-brand);
+  border-color: var(--vc-brand);
   color: #ffffff;
 }
 .vc-lightbox-btn-primary:hover {
-  background: #005a30;
-  border-color: #005a30;
+  background: var(--vc-brand-dk);
+  border-color: var(--vc-brand-dk);
   color: #ffffff;
 }
 .vc-lightbox-btn-close {

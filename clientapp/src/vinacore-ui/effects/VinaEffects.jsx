@@ -168,7 +168,7 @@ export function VinaLedMatrixTicker({
     const palette =
       tone === 'amber' ? { on: '#fbbf24', glow: 'rgba(251, 191, 36, 0.55)', off: 'rgba(251, 191, 36, 0.10)' }
       : tone === 'sky' ? { on: '#38bdf8', glow: 'rgba(56, 189, 248, 0.55)', off: 'rgba(56, 189, 248, 0.10)' }
-      : { on: '#34d399', glow: 'rgba(52, 211, 153, 0.55)', off: 'rgba(52, 211, 153, 0.11)' };
+      : { on: 'var(--vc-brand-lt)', glow: 'color-mix(in srgb, var(--vc-brand-lt) 55%, transparent)', off: 'color-mix(in srgb, var(--vc-brand-lt) 11%, transparent)' };
 
     const cols = toLedGlyphCols(`${text}   *   `);
     if (cols.length === 0) return undefined;

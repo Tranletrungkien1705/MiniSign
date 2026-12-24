@@ -65,11 +65,11 @@
   will-change: transform;
   background: linear-gradient(
     90deg,
-    var(--vc-brand, #00703c) 0%,
-    #10b981 62%,
-    #34d399 100%
+    var(--vc-brand) 0%,
+    var(--vc-brand-lt) 62%,
+    var(--vc-brand-lt) 100%
   );
-  box-shadow: 0 0 10px rgba(16, 185, 129, 0.42);
+  box-shadow: 0 0 10px color-mix(in srgb, var(--vc-brand) 42%, transparent);
   border-radius: 0 2px 2px 0;
   transition: transform 180ms var(--vc-ease-spring);
 }
@@ -161,7 +161,7 @@ button[type='submit']:not(:disabled):active {
 .kpi-card:hover,
 .vc-kpi-card:hover {
   box-shadow: var(--vc-surface-shadow-hover);
-  border-color: rgba(0, 112, 60, 0.22);
+  border-color: color-mix(in srgb, var(--vc-brand) 22%, transparent);
   transform: translateY(-1px);
 }
 
@@ -230,7 +230,7 @@ header.app-header {
 .vc-table-wrap tbody tr:hover,
 .table-wrap tbody tr:hover,
 .vc-table tbody tr:hover {
-  background-color: rgba(0, 112, 60, 0.04);
+  background-color: color-mix(in srgb, var(--vc-brand) 4%, transparent);
 }
 
 /* Subtle Smooth Scrollbars (Plane / Linear / shadcn aesthetic) */
@@ -240,7 +240,7 @@ header.app-header {
 .vc-pop-list,
 .vsky-dropdown {
   scrollbar-width: thin;
-  scrollbar-color: rgba(100, 116, 139, 0.32) transparent;
+  scrollbar-color: var(--vc-brand-border) transparent;
 }
 
 /* ----------------------------------------------------------------------------
@@ -298,33 +298,4 @@ header.app-header {
 .vc-table-virtualized tbody tr {
   content-visibility: auto;
   contain-intrinsic-size: auto 44px;
-}
-
-/* ----------------------------------------------------------------------------
- * Accessibility: Respect prefers-reduced-motion strictly
- * ---------------------------------------------------------------------------- */
-@media (prefers-reduced-motion: reduce) {
-  .vc-route-enter,
-  .vsky-dropdown,
-  .vc-pop,
-  .vc-skeleton::after,
-  .vc-skeleton-line::after,
-  .vc-skeleton-card::after {
-    animation: none !important;
-  }
-  .vc-top-progress-bar,
-  .vc-btn,
-  .vc-tb-btn,
-  .vsky-nav-tab,
-  .vsky-dd-item,
-  .vc-card,
-  .card {
-    transition-duration: 0.01ms !important;
-  }
-  .vc-btn:active,
-  .vc-tb-btn:active,
-  .vsky-nav-tab:active,
-  .vsky-dd-item:active {
-    transform: none !important;
-  }
 }

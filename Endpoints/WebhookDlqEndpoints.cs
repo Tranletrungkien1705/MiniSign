@@ -549,12 +549,13 @@ public static class WebhookDlqEndpoints
     private static string ResolveSigningSecret() =>
         Environment.GetEnvironmentVariable("WEBHOOK_HMAC_SECRET") ?? DefaultSecretFallback;
 
+    // Nhật ký ghi người đang đăng nhập; tên do nơi gọi khai chỉ dùng khi hệ thống ngoài gọi bằng khóa API, và ghi rõ như vậy.
     private static string ResolveActor(HttpContext http, string? requestedActor)
     {
-        if (!string.IsNullOrWhiteSpace(requestedActor)) return requestedActor.Trim();
-        return http.User?.Identity?.Name
-            ?? http.User?.FindFirst("email")?.Value
-            ?? "Quản trị PKI MiniSign";
+        var user = http.User;
+        if (user?.Identity?.IsAuthenticated == true)
+            return new[] { user.Identity.Name, user.FindFirst("email")?.Value, user.FindFirst("sub")?.Value }.FirstOrDefault(v => !string.IsNullOrWhiteSpace(v)) ?? "Người dùng không rõ tên";
+        return string.IsNullOrWhiteSpace(requestedActor) ? "Khóa API" : $"Khóa API: {requestedActor.Trim()}";
     }
 
     internal static string ComputeHmacSha256Hex(string payload, string secret)

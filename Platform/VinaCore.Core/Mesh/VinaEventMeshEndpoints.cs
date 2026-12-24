@@ -17,6 +17,8 @@ using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
+using VinaCore.Core.Data;
+
 namespace VinaCore.Core.Mesh;
 
 public static class VinaEventMeshHeaders
@@ -145,14 +147,29 @@ public sealed record VinaMeshGeoConvertResult(
     string EffectiveDate,
     string MergedNote,
     int ConfidencePct,
-    string Source);
+    string Source,
+    // Bảng kèm sẵn chỉ có cấp tỉnh, nên Matched không có nghĩa phường/xã có thật.
+    bool WardVerified = false);
 
 /// <summary>
 /// Cryptographic HMAC-SHA256 signing, constant-time verification, replay-window enforcement,
 /// and SHA-256 payload hashing for the VinaCore Cross-App Event Mesh.
 /// </summary>
+/// <summary>Sự kiện đã nhận phát nhưng đích chưa xác nhận; còn trong bảng VinaCoreMeshOutbox cho tới khi gửi được.</summary>
+public sealed record VinaMeshPendingEvent(
+    string EventId, string Topic, string SourceApp, string TargetUrl, int Attempts, DateTimeOffset NextAttemptAtUtc,
+    string? LastError, DateTimeOffset CreatedAtUtc, [property: System.Text.Json.Serialization.JsonIgnore] string Body);
+
+public sealed record VinaMeshDelivery(int? HttpStatus, string? Error, string? ResponseText);
+
 public static class VinaEventMeshCrypto
 {
+    // Thiếu khóa cấu hình thì ký bằng khóa ngẫu nhiên của tiến trình: tự gọi mình vẫn chạy, không ai ngoài giả được sự kiện.
+    private static readonly string ProcessSecret = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
+
+    /// <summary>Máy chủ thật chưa đặt VINACORE_MESH_SECRET: gửi đi chắc chắn bị từ chối.</summary>
+    public static bool IsSigningKeyMissing => ResolveSigningSecret() == ProcessSecret;
+
     public static string ResolveSigningSecret()
     {
         var configured = Environment.GetEnvironmentVariable(VinaEventMeshHeaders.SecretEnvVar);
@@ -160,7 +177,9 @@ public static class VinaEventMeshCrypto
         {
             return configured.Trim();
         }
-        return VinaEventMeshHeaders.DefaultDevSecret;
+        return string.Equals(Environment.GetEnvironmentVariable("ASPNETCORE_ENVIRONMENT"), "Development", StringComparison.OrdinalIgnoreCase)
+            ? VinaEventMeshHeaders.DefaultDevSecret
+            : ProcessSecret;
     }
 
     public static string BuildSigningInput(long timestampUnixSeconds, string eventId, string rawBody)
@@ -245,16 +264,26 @@ public sealed class VinaEventMeshStore
 {
     public const int MaxRingSize = 500;
     public const int MaxDedupEntries = 5000;
+    /// <summary>Sự kiện không gửi được quá lâu thì bỏ (có ghi log lỗi) để bảng không phình.</summary>
+    public static readonly TimeSpan MaxAge = TimeSpan.FromDays(30);
 
     private readonly ConcurrentQueue<VinaMeshEventRecord> _inbox = new();
     private readonly ConcurrentQueue<VinaMeshEventRecord> _outbox = new();
     private readonly ConcurrentDictionary<string, VinaMeshEventRecord> _inboxByEventId = new(StringComparer.Ordinal);
     private readonly ConcurrentQueue<string> _dedupEvictionOrder = new();
 
-    public VinaEventMeshStore(string? systemCode = null)
+    private readonly VinaDbConnectionPool _pool;
+    private readonly SemaphoreSlim _schemaGate = new(1, 1);
+    private bool _schemaReady;
+
+    public VinaEventMeshStore(string? systemCode = null, string? connectionString = null)
     {
         AppName = string.IsNullOrWhiteSpace(systemCode) ? "VinaCore" : systemCode.Trim();
+        _pool = new VinaDbConnectionPool(string.IsNullOrWhiteSpace(connectionString) ? "Data Source=:memory:" : connectionString);
     }
+
+    /// <summary>true lúc mới chạy (có thể còn sự kiện từ lần chạy trước) và khi hàng chờ còn sự kiện.</summary>
+    public bool MayHavePending { get; private set; } = true;
 
     public string AppName { get; }
     public int InboxCount => _inbox.Count;
@@ -291,6 +320,190 @@ public sealed class VinaEventMeshStore
         while (_outbox.Count > MaxRingSize)
         {
             _outbox.TryDequeue(out _);
+        }
+    }
+
+    /// <summary>Ghi vào hàng chờ trước khi gửi, để máy chủ tắt giữa chừng vẫn không mất sự kiện.</summary>
+    public async Task EnqueueAsync(VinaMeshPendingEvent e, CancellationToken ct = default)
+    {
+        await EnsureSchemaAsync(ct);
+        await _pool.ExecuteAsync(async conn =>
+        {
+            await using var cmd = conn.CreateCommand();
+            cmd.CommandText = """
+                INSERT INTO "VinaCoreMeshOutbox" ("AppCode", "EventId", "Topic", "SourceApp", "TargetUrl", "Attempts", "NextAttemptAt", "LastError", "CreatedAt", "Body")
+                VALUES (@app, @id, @topic, @source, @url, @attempts, @next, @error, @created, @body)
+                ON CONFLICT ("AppCode", "EventId", "TargetUrl") DO NOTHING
+                """;
+            VinaDbUtil.AddParameter(cmd, "@app", AppName);
+            VinaDbUtil.AddParameter(cmd, "@id", e.EventId);
+            VinaDbUtil.AddParameter(cmd, "@topic", e.Topic);
+            VinaDbUtil.AddParameter(cmd, "@source", e.SourceApp);
+            VinaDbUtil.AddParameter(cmd, "@url", e.TargetUrl);
+            VinaDbUtil.AddParameter(cmd, "@attempts", e.Attempts);
+            VinaDbUtil.AddParameter(cmd, "@next", e.NextAttemptAtUtc.ToUnixTimeSeconds());
+            VinaDbUtil.AddParameter(cmd, "@error", e.LastError);
+            VinaDbUtil.AddParameter(cmd, "@created", e.CreatedAtUtc.ToUnixTimeSeconds());
+            VinaDbUtil.AddParameter(cmd, "@body", e.Body);
+            await cmd.ExecuteNonQueryAsync(ct);
+        }, ct);
+        MayHavePending = true;
+    }
+
+    public Task<IReadOnlyList<VinaMeshPendingEvent>> GetPendingAsync(int limit = 50, CancellationToken ct = default) =>
+        _pool.ExecuteAsync<IReadOnlyList<VinaMeshPendingEvent>>(async conn =>
+        {
+            // Chỉ hỏi, không tạo bảng: tạo bảng sớm trên cơ sở dữ liệu trống làm EnsureCreated của app bỏ qua các bảng của nó.
+            await using (var exists = conn.CreateCommand())
+            {
+                exists.CommandText = _pool.IsPostgreSql
+                    ? """SELECT COUNT(*) WHERE to_regclass('"VinaCoreMeshOutbox"') IS NOT NULL"""
+                    : "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'VinaCoreMeshOutbox'";
+                if (Convert.ToInt64(await exists.ExecuteScalarAsync(ct)) == 0) return [];
+            }
+
+            await using var cmd = conn.CreateCommand();
+            cmd.CommandText = $"""
+                SELECT "EventId", "Topic", "SourceApp", "TargetUrl", "Attempts", "NextAttemptAt", "LastError", "CreatedAt", "Body"
+                FROM "VinaCoreMeshOutbox" WHERE "AppCode" = @app ORDER BY "NextAttemptAt", "CreatedAt" LIMIT {Math.Clamp(limit, 1, 200)}
+                """;
+            VinaDbUtil.AddParameter(cmd, "@app", AppName);
+            var list = new List<VinaMeshPendingEvent>();
+            await using var r = await cmd.ExecuteReaderAsync(ct);
+            while (await r.ReadAsync(ct))
+            {
+                list.Add(new VinaMeshPendingEvent(r.GetString(0), r.GetString(1), r.GetString(2), r.GetString(3), Convert.ToInt32(r.GetValue(4)),
+                    DateTimeOffset.FromUnixTimeSeconds(r.GetInt64(5)), r.IsDBNull(6) ? null : r.GetString(6),
+                    DateTimeOffset.FromUnixTimeSeconds(r.GetInt64(7)), r.GetString(8)));
+            }
+            return list;
+        }, ct);
+
+    /// <summary>Gửi một sự kiện trong hàng chờ: thành công thì xóa khỏi hàng, không thì giữ lại, lần sau cách xa dần (tối đa 1 giờ).</summary>
+    public async Task<VinaMeshDelivery> SendPendingAsync(VinaMeshPendingEvent e, HttpClient client, ILogger? logger, CancellationToken ct = default)
+    {
+        if (VinaEventMeshCrypto.IsSigningKeyMissing)
+        {
+            logger?.LogWarning("Thiếu {Variable}: sự kiện {EventId} ({Topic}) CHƯA gửi tới {Target}, đang nằm trong hàng chờ.",
+                VinaEventMeshHeaders.SecretEnvVar, e.EventId, e.Topic, e.TargetUrl);
+            return new VinaMeshDelivery(null, $"Máy chủ chưa đặt {VinaEventMeshHeaders.SecretEnvVar}. Sự kiện đã lưu, sẽ gửi khi có khóa.", null);
+        }
+
+        // Hai tiến trình cùng chạy: ai tăng được số lần thử thì người đó gửi.
+        var next = DateTimeOffset.UtcNow.AddSeconds(Math.Min(3600, 60 * Math.Pow(2, Math.Min(e.Attempts, 6))));
+        if (await UpdateAsync("""UPDATE "VinaCoreMeshOutbox" SET "NextAttemptAt" = @next, "Attempts" = "Attempts" + 1""", """ AND "Attempts" = @attempts""",
+                e, ("@next", next.ToUnixTimeSeconds()), ("@attempts", e.Attempts)) == 0)
+        {
+            return new VinaMeshDelivery(null, "Sự kiện này đang được gửi.", null);
+        }
+
+        int? status = null;
+        string? text = null, error;
+        try
+        {
+            var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            using var req = new HttpRequestMessage(HttpMethod.Post, e.TargetUrl) { Content = new StringContent(e.Body, Encoding.UTF8, "application/json") };
+            req.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+            req.Headers.TryAddWithoutValidation(VinaEventMeshHeaders.Source, e.SourceApp);
+            req.Headers.TryAddWithoutValidation(VinaEventMeshHeaders.EventId, e.EventId);
+            req.Headers.TryAddWithoutValidation(VinaEventMeshHeaders.Timestamp, now.ToString(CultureInfo.InvariantCulture));
+            req.Headers.TryAddWithoutValidation(VinaEventMeshHeaders.Signature,
+                VinaEventMeshCrypto.ComputeSignature(VinaEventMeshCrypto.ResolveSigningSecret(), now, e.EventId, e.Body));
+
+            using var resp = await client.SendAsync(req, ct);
+            status = (int)resp.StatusCode;
+            text = await resp.Content.ReadAsStringAsync(ct);
+            error = resp.IsSuccessStatusCode ? null : $"Peer trả HTTP {status}.";
+        }
+        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or InvalidOperationException or IOException)
+        {
+            error = $"Không thể kết nối đích nhận sự kiện: {ex.Message}";
+        }
+
+        if (error is null)
+        {
+            await UpdateAsync("""DELETE FROM "VinaCoreMeshOutbox" """, "", e);
+            return new VinaMeshDelivery(status, null, text);
+        }
+
+        logger?.LogWarning("Sự kiện {EventId} ({Topic}) chưa gửi được tới {Target}: {Error} Đã giữ trong hàng chờ, gửi lại lúc {Next:O}. {Hint}",
+            e.EventId, e.Topic, e.TargetUrl, error, next, status is 401 or 403 ? $"Kiểm {VinaEventMeshHeaders.SecretEnvVar} ở hai máy chủ có giống nhau không." : "");
+        await UpdateAsync("""UPDATE "VinaCoreMeshOutbox" SET "LastError" = @error""", "", e, ("@error", error));
+        return new VinaMeshDelivery(status, error, text);
+    }
+
+    /// <summary>Gửi lại các sự kiện tới hẹn. Trả số sự kiện gửi được.</summary>
+    public async Task<int> RetryPendingAsync(HttpClient client, ILogger? logger, CancellationToken ct = default)
+    {
+        var waiting = await GetPendingAsync(200, ct);
+        foreach (var old in waiting.Where(e => e.CreatedAtUtc < DateTimeOffset.UtcNow - MaxAge))
+        {
+            await UpdateAsync("""DELETE FROM "VinaCoreMeshOutbox" """, "", old);
+            logger?.LogError("BỎ sự kiện {EventId} ({Topic}) tới {Target}: {Days} ngày vẫn chưa gửi được, đã thử {Attempts} lần. Lỗi cuối: {Error}",
+                old.EventId, old.Topic, old.TargetUrl, MaxAge.TotalDays, old.Attempts, old.LastError ?? $"thiếu {VinaEventMeshHeaders.SecretEnvVar}");
+        }
+        waiting = waiting.Where(e => e.CreatedAtUtc >= DateTimeOffset.UtcNow - MaxAge).ToList();
+        MayHavePending = waiting.Count > 0;
+        if (waiting.Count == 0) return 0;
+        if (VinaEventMeshCrypto.IsSigningKeyMissing)
+        {
+            logger?.LogWarning("Thiếu {Variable}: {Count} sự kiện liên ứng dụng đang chờ gửi. Đặt cùng một khóa cho mọi app rồi khởi động lại.",
+                VinaEventMeshHeaders.SecretEnvVar, waiting.Count);
+            return 0;
+        }
+
+        var sent = 0;
+        foreach (var e in waiting.Where(e => e.NextAttemptAtUtc <= DateTimeOffset.UtcNow))
+        {
+            if ((await SendPendingAsync(e, client, logger, ct)).Error is null) sent++;
+        }
+        if (sent > 0) logger?.LogInformation("Đã gửi lại {Count} sự kiện liên ứng dụng trong hàng chờ.", sent);
+        return sent;
+    }
+
+    // Không nhận CancellationToken: người gọi bỏ ngang thì hàng chờ vẫn phải đúng.
+    private Task<int> UpdateAsync(string sql, string extra, VinaMeshPendingEvent e, params (string Name, object Value)[] values) =>
+        _pool.ExecuteAsync(async conn =>
+        {
+            await using var cmd = conn.CreateCommand();
+            cmd.CommandText = sql + """ WHERE "AppCode" = @app AND "EventId" = @id AND "TargetUrl" = @url""" + extra;
+            VinaDbUtil.AddParameter(cmd, "@app", AppName);
+            VinaDbUtil.AddParameter(cmd, "@id", e.EventId);
+            VinaDbUtil.AddParameter(cmd, "@url", e.TargetUrl);
+            foreach (var (name, value) in values) VinaDbUtil.AddParameter(cmd, name, value);
+            return await cmd.ExecuteNonQueryAsync();
+        });
+
+    private async Task EnsureSchemaAsync(CancellationToken ct)
+    {
+        if (_schemaReady) return;
+        await _schemaGate.WaitAsync(ct);
+        try
+        {
+            if (_schemaReady) return;
+            await _pool.ExecuteAsync(async conn =>
+            {
+                await VinaSafeMigrator.ExecuteDdlAsync(conn, """
+                    CREATE TABLE IF NOT EXISTS "VinaCoreMeshOutbox" (
+                        "AppCode" TEXT NOT NULL,
+                        "EventId" TEXT NOT NULL,
+                        "Topic" TEXT NOT NULL,
+                        "SourceApp" TEXT NOT NULL,
+                        "TargetUrl" TEXT NOT NULL,
+                        "Attempts" INTEGER NOT NULL,
+                        "NextAttemptAt" BIGINT NOT NULL,
+                        "LastError" TEXT NULL,
+                        "CreatedAt" BIGINT NOT NULL,
+                        "Body" TEXT NOT NULL,
+                        PRIMARY KEY ("AppCode", "EventId", "TargetUrl")
+                    );
+                    """, ct);
+            }, ct);
+            _schemaReady = true;
+        }
+        finally
+        {
+            _schemaGate.Release();
         }
     }
 
@@ -674,6 +887,8 @@ public static class VinaVn2025GeoLookup
             note.Append("Chuẩn hóa địa chỉ 2 cấp Phường/Xã → Tỉnh/TP (hiệu lực 01/07/2025).");
         }
 
+        if (!string.IsNullOrWhiteSpace(oldWardRaw)) note.Append(" Phường/Xã chưa đối chiếu danh mục.");
+
         return new VinaMeshGeoConvertResult(
             Matched: true,
             OldProvince63: matchedMapping?.OldName63 ?? oldProvRaw,
@@ -879,7 +1094,7 @@ public static class VinaEventMeshEndpoints
         var fallbackStore = new Lazy<VinaEventMeshStore>(() =>
         {
             var opts = endpoints.ServiceProvider.GetService<VinaCoreOptions>();
-            return new VinaEventMeshStore(opts?.SystemCode);
+            return new VinaEventMeshStore(opts?.SystemCode, opts?.ConnectionString);
         });
 
         VinaEventMeshStore ResolveStore(HttpContext http) =>
@@ -1077,6 +1292,9 @@ public static class VinaEventMeshEndpoints
                 }, statusCode: StatusCodes.Status401Unauthorized);
             }
 
+            // Máy chủ ký thay người gửi, nên chỉ quản trị mới được phát sự kiện thủ công.
+            if (isUserAuthenticated && !IsMeshAdmin(http.User!)) return MeshForbidden();
+
             VinaMeshPublishRequest? req;
             try
             {
@@ -1125,8 +1343,6 @@ public static class VinaEventMeshEndpoints
             };
             var envelopeRawBody = JsonSerializer.Serialize(envelopeObj, JsonOpts);
             var payloadHash = VinaEventMeshCrypto.ComputePayloadHash(envelopeRawBody);
-            var secret = VinaEventMeshCrypto.ResolveSigningSecret();
-            var signature = VinaEventMeshCrypto.ComputeSignature(secret, timestampUnix, eventId, envelopeRawBody);
 
             var status = "QueuedLocal";
             int? deliveryHttpStatus = null;
@@ -1148,55 +1364,30 @@ public static class VinaEventMeshEndpoints
                 var receiveUri = new Uri(safeUri!, $"{cleanPrefix}/events/receive");
                 resolvedTargetEndpoint = receiveUri.ToString();
 
-                try
+                var httpFactory = http.RequestServices.GetService<IHttpClientFactory>();
+                var client = httpFactory is not null
+                    ? httpFactory.CreateClient(VinaEventMeshHeaders.HttpClientName)
+                    : VinaVn2025GeoLookup.SharedFallbackHttpClient;
+
+                var pending = new VinaMeshPendingEvent(eventId, topic, sourceApp, resolvedTargetEndpoint, 0,
+                    DateTimeOffset.UtcNow.AddMinutes(1), null, DateTimeOffset.UtcNow, envelopeRawBody);
+                await store.EnqueueAsync(pending, ct);
+                var delivery = await store.SendPendingAsync(pending, client, logger, ct);
+                deliveryHttpStatus = delivery.HttpStatus;
+                deliveryError = delivery.Error;
+                status = delivery.Error is null ? "Delivered" : "DeliveryFailed";
+
+                if (!string.IsNullOrWhiteSpace(delivery.ResponseText))
                 {
-                    var httpFactory = http.RequestServices.GetService<IHttpClientFactory>();
-                    var client = httpFactory is not null
-                        ? httpFactory.CreateClient(VinaEventMeshHeaders.HttpClientName)
-                        : VinaVn2025GeoLookup.SharedFallbackHttpClient;
-
-                    using var outReq = new HttpRequestMessage(HttpMethod.Post, receiveUri)
+                    try
                     {
-                        Content = new StringContent(envelopeRawBody, Encoding.UTF8, "application/json")
-                    };
-                    outReq.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
-                    outReq.Headers.TryAddWithoutValidation(VinaEventMeshHeaders.Source, sourceApp);
-                    outReq.Headers.TryAddWithoutValidation(VinaEventMeshHeaders.EventId, eventId);
-                    outReq.Headers.TryAddWithoutValidation(VinaEventMeshHeaders.Timestamp, timestampUnix.ToString(CultureInfo.InvariantCulture));
-                    outReq.Headers.TryAddWithoutValidation(VinaEventMeshHeaders.Signature, signature);
-
-                    using var resp = await client.SendAsync(outReq, ct);
-                    deliveryHttpStatus = (int)resp.StatusCode;
-                    var respText = await resp.Content.ReadAsStringAsync(ct);
-
-                    if (!string.IsNullOrWhiteSpace(respText))
-                    {
-                        try
-                        {
-                            using var doc = JsonDocument.Parse(respText);
-                            deliveryResponse = doc.RootElement.Clone();
-                        }
-                        catch (JsonException ex)
-                        {
-                            logger?.LogWarning(ex, "Peer Event Mesh returned non-JSON response body (status={StatusCode}).", deliveryHttpStatus);
-                        }
+                        using var doc = JsonDocument.Parse(delivery.ResponseText);
+                        deliveryResponse = doc.RootElement.Clone();
                     }
-
-                    if (resp.IsSuccessStatusCode)
+                    catch (JsonException ex)
                     {
-                        status = "Delivered";
+                        logger?.LogWarning(ex, "Peer Event Mesh returned non-JSON response body (status={StatusCode}).", deliveryHttpStatus);
                     }
-                    else
-                    {
-                        status = "DeliveryFailed";
-                        deliveryError = $"Peer trả HTTP {deliveryHttpStatus}.";
-                    }
-                }
-                catch (Exception ex)
-                {
-                    logger?.LogWarning(ex, "Failed to deliver Event Mesh message (eventId={EventId}, topic={Topic}).", eventId, topic);
-                    status = "DeliveryFailed";
-                    deliveryError = $"Không thể kết nối đích nhận sự kiện: {ex.Message}";
                 }
             }
 
@@ -1233,9 +1424,9 @@ public static class VinaEventMeshEndpoints
                 targetApp,
                 correlationId,
                 timestamp = timestampUnix,
-                signature,
                 payloadHash,
                 status,
+                willRetry = status == "DeliveryFailed",
                 deliveryHttpStatus,
                 deliveryError,
                 deliveryLatencyMs = latencyMs,
@@ -1244,8 +1435,7 @@ public static class VinaEventMeshEndpoints
                 {
                     [VinaEventMeshHeaders.Source] = sourceApp,
                     [VinaEventMeshHeaders.EventId] = eventId,
-                    [VinaEventMeshHeaders.Timestamp] = timestampUnix.ToString(CultureInfo.InvariantCulture),
-                    [VinaEventMeshHeaders.Signature] = signature
+                    [VinaEventMeshHeaders.Timestamp] = timestampUnix.ToString(CultureInfo.InvariantCulture)
                 },
                 rawBody = envelopeRawBody,
                 deliveryResponse
@@ -1264,6 +1454,8 @@ public static class VinaEventMeshEndpoints
                 }, statusCode: StatusCodes.Status401Unauthorized);
             }
 
+            if (!IsMeshAdmin(http.User)) return MeshForbidden();
+
             var store = ResolveStore(http);
             var items = store.GetInbox(topic, sourceApp, limit ?? 50);
             return Results.Ok(new
@@ -1276,7 +1468,7 @@ public static class VinaEventMeshEndpoints
         }).WithSummary("Danh sách sự kiện liên ứng dụng đã nhận (Inbox)");
 
         // 5. Outbox Listing (Authenticated only)
-        group.MapGet("/events/outbox", (HttpContext http, string? topic, string? sourceApp, int? limit) =>
+        group.MapGet("/events/outbox", async (HttpContext http, string? topic, string? sourceApp, int? limit, CancellationToken ct) =>
         {
             if (http.User?.Identity?.IsAuthenticated != true)
             {
@@ -1287,12 +1479,15 @@ public static class VinaEventMeshEndpoints
                 }, statusCode: StatusCodes.Status401Unauthorized);
             }
 
+            if (!IsMeshAdmin(http.User)) return MeshForbidden();
+
             var store = ResolveStore(http);
             var items = store.GetOutbox(topic, sourceApp, limit ?? 50);
             return Results.Ok(new
             {
                 ok = true,
                 appName = store.AppName,
+                pending = await store.GetPendingAsync(limit ?? 50, ct),
                 total = items.Count,
                 items
             });
@@ -1304,6 +1499,13 @@ public static class VinaEventMeshEndpoints
             VinaMeshGeoConvertRequest? req,
             CancellationToken ct) =>
         {
+            // Mỗi lần gọi có thể kéo theo một lần gọi MiniGeo, nên không mở cho người lạ.
+            if (http.User?.Identity?.IsAuthenticated != true)
+            {
+                return Results.Json(new { error = "UNAUTHORIZED", message = "Vui lòng đăng nhập để chuẩn hóa địa chỉ." },
+                    statusCode: StatusCodes.Status401Unauthorized);
+            }
+
             if (req is null)
             {
                 return Results.BadRequest(new
@@ -1715,9 +1917,18 @@ public static class VinaEventMeshEndpoints
             ["MiniAccounting"] = Pick("MINIACCOUNTING_INTERNAL_URL", "https://miniaccounting-ezw7.onrender.com"),
             ["PersonalOpsHub"] = Pick("OPSHUB_INTERNAL_URL", "https://personalopshub.onrender.com"),
             ["MiniCSKH"] = Pick("MINICSKH_INTERNAL_URL", "https://minicskh-2afa.onrender.com"),
-            ["MiniGeo"] = Pick(VinaEventMeshHeaders.MiniGeoInternalUrlEnvVar, "https://minigeo-v2.onrender.com")
+            ["MiniGeo"] = Pick(VinaEventMeshHeaders.MiniGeoInternalUrlEnvVar, "https://minigeo.onrender.com")
         };
     }
+
+    private static bool IsMeshAdmin(ClaimsPrincipal user) =>
+        user.Claims.Where(c => c.Type is ClaimTypes.Role or "role" or "roles")
+            .SelectMany(c => c.Value.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            .Any(r => r.Equals("Admin", StringComparison.OrdinalIgnoreCase) || r.Equals("SuperAdmin", StringComparison.OrdinalIgnoreCase));
+
+    private static IResult MeshForbidden() => Results.Json(
+        new { error = "FORBIDDEN", message = "Chỉ quản trị viên được xem và phát sự kiện liên ứng dụng." },
+        statusCode: StatusCodes.Status403Forbidden);
 
     private static string ResolveActorLabel(ClaimsPrincipal user) =>
         user.FindFirstValue("email")

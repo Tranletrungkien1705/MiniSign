@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useVinaI18n } from '../i18n/VinaI18nProvider.jsx';
+import { IMAGE_ACCEPT, MAX_MEDIA_BYTES, deleteVinaMedia, sendWithProgress, uploadVinaMedia } from '../media/vinaMedia.js';
 
 const ImagePlusIcon = () => (
   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.85" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -315,7 +316,7 @@ export function VinaAvatar({
   name = 'V',
   size = 36,
   shape = 'circle', // 'circle' | 'rounded' | 'square'
-  bg = '#00703c',
+  bg = 'var(--vc-brand)',
   className = '',
   previewable = true,
   previewTitle = '',
@@ -442,16 +443,16 @@ export function VinaImageUploader({
   ownerId = '',
   removable = true,
   disabled = false,
-  useEdgeR2 = true,
   previewSubtitle = '',
 }) {
   const { t } = useVinaI18n();
   const label = labelProp === undefined ? t('img.label', 'Ảnh hiển thị') : labelProp;
   const placeholder = placeholderProp === undefined
-    ? t('img.placeholder', 'Chọn ảnh (JPG/PNG/WebP/SVG, tối đa 5MB)')
+    ? t('img.placeholder2', 'JPG, PNG, WebP hoặc SVG')
     : placeholderProp;
   const inputRef = useRef(null);
   const [busy, setBusy] = useState(false);
+  const [progress, setProgress] = useState(0);
   const [err, setErr] = useState('');
   const [lightboxOpen, setLightboxOpen] = useState(false);
 
@@ -462,49 +463,30 @@ export function VinaImageUploader({
       setErr(t('img.errType', 'Vui lòng chọn tệp ảnh (JPG, PNG, WebP hoặc SVG).'));
       return;
     }
-    if (file.size > 5 * 1024 * 1024) {
-      setErr(t('img.errSize', 'Ảnh vượt quá 5MB. Vui lòng chọn ảnh nhỏ hơn.'));
+    if (file.size > MAX_MEDIA_BYTES) {
+      setErr(t('img.errSize25', 'Ảnh vượt quá 25 MB. Vui lòng chọn ảnh nhỏ hơn.'));
       return;
     }
     setBusy(true);
+    setProgress(0);
     try {
-      const dataUrl = await compressImageFile(file, maxWidth, 0.82);
-      const r2Base = (typeof window !== 'undefined' && window.__VINACORE_MEDIA_EDGE_URL__)
-        ? String(window.__VINACORE_MEDIA_EDGE_URL__).replace(/\/+$/, '')
-        : 'https://vinacore-edge-gateway.kientlt59.workers.dev';
-
-      if (r2Base && (useEdgeR2 || !uploadEndpoint)) {
-        try {
-          const r2Res = await fetch(`${r2Base}/edge/media/upload`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json', ...(headers || {}) },
-            body: JSON.stringify({ ownerType, ownerId: String(ownerId || ''), fileName: file.name, dataUrl }),
-          });
-          if (r2Res.ok) {
-            const r2Json = await r2Res.json();
-            if (r2Json?.url) {
-              onChange?.(r2Json.url, r2Json);
-              return;
-            }
-          }
-        } catch {
-          // Graceful fallback to app DB endpoint below
-        }
-      }
-
       if (uploadEndpoint) {
-        const res = await fetch(uploadEndpoint, {
-          method: 'POST',
-          credentials: 'include',
-          headers: { 'Content-Type': 'application/json', ...(headers || {}) },
-          body: JSON.stringify({ ownerType, ownerId: String(ownerId || ''), fileName: file.name, dataUrl }),
-        });
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const json = await res.json();
-        const url = json.url || json.imageUrl || json.avatarUrl || json.logoUrl || dataUrl;
-        onChange?.(url, json);
-      } else {
-        onChange?.(dataUrl, null);
+        const dataUrl = await compressImageFile(file, maxWidth, 0.82);
+        const json = await sendWithProgress(
+          uploadEndpoint,
+          JSON.stringify({ ownerType, ownerId: String(ownerId || ''), fileName: file.name, dataUrl }),
+          { headers: { 'Content-Type': 'application/json', ...(headers || {}) }, onProgress: setProgress },
+        );
+        onChange?.(json.url || json.imageUrl || json.avatarUrl || json.logoUrl || dataUrl, json);
+        return;
+      }
+      try {
+        const saved = await uploadVinaMedia(file, { title: label || file.name, headers, onProgress: setProgress });
+        onChange?.(saved.url, saved);
+      } catch (e) {
+        // App chưa nối kho ảnh (404) hoặc đăng nhập kiểu riêng (401): ảnh nằm trong bản ghi của app như trước.
+        if (e.status !== 404 && e.status !== 401) throw e;
+        onChange?.(await compressImageFile(file, maxWidth, 0.82), null);
       }
     } catch (e) {
       setErr(`${t('img.errUpload', 'Tải ảnh thất bại')}: ${e?.message || t('img.errConn', 'Lỗi kết nối')}`);
@@ -519,7 +501,9 @@ export function VinaImageUploader({
     setErr('');
     setBusy(true);
     try {
-      if (String(value).includes('/edge/media/')) {
+      if (String(value).includes('/api/v1/vina-media/file/')) {
+        await deleteVinaMedia(value, { headers });
+      } else if (String(value).includes('/edge/media/')) {
         const res = await fetch(String(value), {
           method: 'DELETE',
           headers: { ...(headers || {}) },
@@ -562,7 +546,7 @@ export function VinaImageUploader({
           name={label}
           size={size}
           shape={shape}
-          bg="#00703c"
+          bg="var(--vc-brand)"
           previewable={true}
           previewTitle={label}
           previewSubtitle={previewSubtitle}
@@ -571,7 +555,7 @@ export function VinaImageUploader({
           <input
             ref={inputRef}
             type="file"
-            accept="image/png,image/jpeg,image/webp,image/svg+xml"
+            accept={IMAGE_ACCEPT}
             style={{ display: 'none' }}
             disabled={disabled || busy}
             onChange={(e) => handleFile(e.target.files?.[0])}
@@ -583,13 +567,13 @@ export function VinaImageUploader({
             onClick={() => inputRef.current?.click()}
           >
             {busy ? <LoaderIcon /> : <ImagePlusIcon />}{' '}
-            {busy ? t('img.processing', 'Đang xử lý...') : (value ? t('img.change', 'Đổi ảnh') : t('img.upload', 'Tải ảnh lên'))}
+            {busy ? (progress > 0 && progress < 100 ? `${progress}%` : t('img.processing', 'Đang xử lý...')) : (value ? t('img.change', 'Đổi ảnh') : t('img.upload', 'Tải ảnh lên'))}
           </button>
           {value && (
             <button
               type="button"
               className="vc-btn"
-              style={{ color: '#00703c', borderColor: '#a7f3d0', background: '#ecfdf5' }}
+              style={{ color: 'var(--vc-brand)', borderColor: 'var(--vc-brand-border)', background: 'var(--vc-brand-soft)' }}
               onClick={() => setLightboxOpen(true)}
             >
               <ZoomInIcon size={14} /> Xem ảnh
@@ -607,7 +591,7 @@ export function VinaImageUploader({
             </button>
           )}
           <div className="vc-img-uploader-hint">{placeholder}</div>
-          {err && <div className="vc-img-uploader-err">{err}</div>}
+          {err && <div className="vc-img-uploader-err" role="alert">{err}</div>}
         </div>
       </div>
       <VinaImageLightbox

@@ -133,9 +133,9 @@ const TOPBAR_HUB_CSS = `
   transition: background .15s, border-color .15s, color .15s;
 }
 .vc-tb-btn:hover, .vc-tb-btn.is-open {
-  background: var(--vc-brand-soft, #ecfdf5);
-  border-color: #a7f3d0;
-  color: var(--vc-brand, #00703c);
+  background: var(--vc-brand-soft);
+  border-color: var(--vc-brand-border);
+  color: var(--vc-brand);
 }
 .vc-tb-btn-label { white-space: nowrap; }
 .vc-tb-icon { width: 36px; padding: 0; position: relative; }
@@ -170,13 +170,13 @@ const TOPBAR_HUB_CSS = `
 }
 .vc-pop-tab:hover { color: #0f172a; }
 .vc-pop-tab.is-active {
-  background: #ffffff; color: var(--vc-brand, #00703c);
+  background: #ffffff; color: var(--vc-brand);
   box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
 }
 .vc-pop-link {
   display: inline-flex; align-items: center; gap: 3px; border: none; background: none;
   padding: 4px 0; font: inherit; font-size: 12px; font-weight: 700;
-  color: var(--vc-brand, #00703c); cursor: pointer; text-decoration: none; white-space: nowrap;
+  color: var(--vc-brand); cursor: pointer; text-decoration: none; white-space: nowrap;
 }
 .vc-pop-link:hover { text-decoration: underline; }
 .vc-pop-search { position: relative; margin-bottom: 10px; }
@@ -190,8 +190,8 @@ const TOPBAR_HUB_CSS = `
   border: 1px solid #e2e8f0; border-radius: 8px; background: #f8fafc; outline: none;
 }
 .vc-pop-search input:focus {
-  border-color: var(--vc-brand, #00703c); background: #ffffff;
-  box-shadow: 0 0 0 3px rgba(0, 112, 60, 0.14);
+  border-color: var(--vc-brand); background: #ffffff;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--vc-brand) 14%, transparent);
 }
 .vc-pop-grid {
   display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px;
@@ -204,11 +204,11 @@ const TOPBAR_HUB_CSS = `
   transition: border-color .15s, background .15s, transform .15s, box-shadow .15s;
 }
 .vc-pop-app:hover {
-  border-color: var(--vc-brand, #00703c); background: #ffffff;
+  border-color: var(--vc-brand); background: #ffffff;
   transform: translateY(-1px); box-shadow: 0 4px 12px rgba(15, 23, 42, 0.08);
 }
 .vc-pop-app-name {
-  font-size: 12.5px; font-weight: 700; color: var(--vc-brand, #00703c);
+  font-size: 12.5px; font-weight: 700; color: var(--vc-brand);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 1.35;
 }
 .vc-pop-app-cat {
@@ -220,7 +220,7 @@ const TOPBAR_HUB_CSS = `
   display: block; padding: 9px 11px; border-radius: 9px;
   border: 1px solid #e2e8f0; background: #ffffff; color: #0f172a; text-decoration: none;
 }
-.vc-pop-notif.unread { background: var(--vc-brand-soft, #ecfdf5); border-color: #a7f3d0; }
+.vc-pop-notif.unread { background: var(--vc-brand-soft); border-color: var(--vc-brand-border); }
 .vc-pop-notif-title { font-size: 12.5px; font-weight: 700; color: #0f172a; }
 .vc-pop-notif-desc { font-size: 11.5px; color: #475569; margin-top: 2px; }
 .vc-pop-empty {
@@ -562,6 +562,7 @@ export function VinaNotifBell() {
   const [open, setOpen] = useState(false);
   const [tab, setTab] = useState('app');
   const [appItems, setAppItems] = useState([]);
+  const [available, setAvailable] = useState(true);
   const [ecoItems, setEcoItems] = useState([]);
   const [ecoLoaded, setEcoLoaded] = useState(false);
   const [ecoLoading, setEcoLoading] = useState(false);
@@ -593,6 +594,7 @@ export function VinaNotifBell() {
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => {
         if (!alive || !d) return;
+        setAvailable(d.available !== false);
         const list = Array.isArray(d) ? d : (Array.isArray(d.items) ? d.items : []);
         setAppItems(list);
       })
@@ -634,6 +636,8 @@ export function VinaNotifBell() {
     setReadIds(next);
     try { window.localStorage.setItem('vc_rail_read_notifs', JSON.stringify(Array.from(next).slice(-150))); } catch {}
   };
+
+  if (!available) return null;
 
   return (
     <div ref={wrapRef} style={{ position: 'relative', display: 'inline-flex' }}>
@@ -1021,8 +1025,9 @@ export function VinaRowDetailHost() {
         setRowDetail({ title: fields[0]?.value || 'Chi tiết bản ghi', fields });
       }, 120);
     };
-    document.addEventListener('dblclick', onDblClick);
-    return () => document.removeEventListener('dblclick', onDblClick);
+    // Bắt ở pha capture: đếm hộp thoại trước khi màn của app kịp mở hộp của nó.
+    document.addEventListener('dblclick', onDblClick, true);
+    return () => document.removeEventListener('dblclick', onDblClick, true);
   }, []);
 
   const handlePrintPdf = () => {
@@ -1121,7 +1126,7 @@ export function VinaRowDetailHost() {
                 >
                   −
                 </button>
-                <span style={{ minWidth: 48, textAlign: 'center', fontSize: 12.5, fontWeight: 700, color: '#00703c' }}>
+                <span style={{ minWidth: 48, textAlign: 'center', fontSize: 12.5, fontWeight: 700, color: 'var(--vc-brand)' }}>
                   {Math.round(zoomScale * 100)}%
                 </span>
                 <button
@@ -1150,7 +1155,7 @@ export function VinaRowDetailHost() {
                 <button
                   type="button"
                   onClick={handleDownloadMedia}
-                  style={{ border: '1px solid #00703c', background: '#ecfdf5', color: '#00703c', borderRadius: 8, padding: '5px 12px', fontSize: 12.5, fontWeight: 700, cursor: 'pointer' }}
+                  style={{ border: '1px solid var(--vc-brand)', background: 'var(--vc-brand-soft)', color: 'var(--vc-brand)', borderRadius: 8, padding: '5px 12px', fontSize: 12.5, fontWeight: 700, cursor: 'pointer' }}
                 >
                   Tải xuống
                 </button>
@@ -1185,7 +1190,7 @@ export function VinaRowDetailHost() {
                     : 'transparent',
                   padding: mediaZoom.kind === 'qr' ? 22 : (mediaZoom.kind === 'barcode' ? '20px 28px' : (mediaZoom.kind === 'seal' || mediaZoom.kind === 'diagram' ? 16 : 0)),
                   borderRadius: 14,
-                  border: mediaZoom.kind === 'qr' ? '2px solid #00703c' : (mediaZoom.kind === 'barcode' ? '1.5px solid #cbd5e1' : 'none'),
+                  border: mediaZoom.kind === 'qr' ? '2px solid var(--vc-brand)' : (mediaZoom.kind === 'barcode' ? '1.5px solid #cbd5e1' : 'none'),
                   boxShadow: (mediaZoom.kind === 'qr' || mediaZoom.kind === 'barcode') ? '0 10px 30px rgba(15,23,42,0.12)' : 'none',
                   display: 'inline-flex',
                   alignItems: 'center',

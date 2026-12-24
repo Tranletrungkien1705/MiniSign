@@ -44,6 +44,8 @@ public sealed class SignerReminderWorker(
     {
         using var scope = scopeFactory.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        // Hai tiến trình cùng chạy lúc deploy: tiến trình sau đợi rồi mới xét, để không làm trùng.
+        await using var one = await VinaCore.Core.Data.VinaSafeMigrator.LockStartupAsync(db.Database.GetConnectionString()!, "minisign-reminder", ct);
         var orderSvc = scope.ServiceProvider.GetRequiredService<ISigningOrderService>();
 
         var now = DateTime.UtcNow;

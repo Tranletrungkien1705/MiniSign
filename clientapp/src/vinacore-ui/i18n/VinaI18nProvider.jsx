@@ -1,4 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { getSsoAuthority } from '../config/ssoAuthority.js';
 
 const STORAGE_LANG_KEY = 'vc_lang';
 const CACHE_PREFIX = 'vc_i18n_cache_v2_';
@@ -95,6 +96,8 @@ function isSkippableElement(el) {
   if (el.closest?.('[data-no-translate], [translate="no"], [contenteditable="true"], code, pre, script, style, noscript, svg, math')) {
     return true;
   }
+  // Ô dữ liệu (tên khách, số máy, địa chỉ) không được gửi ra máy chủ dịch; nhãn trạng thái và nút thì được.
+  if (el.closest?.('td, .v, .mono, [data-private]') && !el.closest?.('.badge, .vc-badge, button, a.btn')) return true;
   return false;
 }
 
@@ -148,6 +151,10 @@ const I18nContext = createContext({
   refreshI18n: async () => {},
 });
 
+function isFresh(key) {
+  try { return Date.now() - JSON.parse(window.sessionStorage.getItem(key)).ts < CACHE_TTL_MS; } catch { return false; }
+}
+
 function resolveSsoApiOrigin(ssoOrigin) {
   if (ssoOrigin) return String(ssoOrigin).replace(/\/+$/, '');
   if (typeof window !== 'undefined') {
@@ -158,7 +165,7 @@ function resolveSsoApiOrigin(ssoOrigin) {
     const isLocalSso = (h === '127.0.0.1' || h === 'localhost') && window.location.port === '5099';
     if (h.includes('minisso') || isLocalSso) return '';
   }
-  return DEFAULT_SSO_ORIGIN;
+  return getSsoAuthority() || DEFAULT_SSO_ORIGIN;
 }
 
 export function VinaI18nProvider({ children, ssoOrigin = '', defaultLang = 'vi' }) {
@@ -217,11 +224,16 @@ export function VinaI18nProvider({ children, ssoOrigin = '', defaultLang = 'vi' 
   const inFlightKeysRef = useRef(new Set());
   const scanTimerRef = useRef(null);
   const domRunGenRef = useRef(0);
+  const [translateDown, setTranslateDown] = useState(false);
 
   const loadAll = useCallback(async (targetLang, bypassCache = false) => {
     const code = /^[a-z]{2,8}(-[a-z]{2,4})?$/i.test(String(targetLang || ''))
       ? String(targetLang).trim().toLowerCase()
       : 'vi';
+
+    if (!bypassCache && isFresh(CACHE_PREFIX + code) && isFresh(LANGS_CACHE_KEY) && isFresh(CONFIG_CACHE_KEY)) {
+      try { setMessages(JSON.parse(window.sessionStorage.getItem(CACHE_PREFIX + code)).messages || {}); return; } catch {}
+    }
 
     try {
       const resLangs = await fetch(`${base}/api/v1/i18n/languages`, { credentials: 'omit' });
@@ -371,7 +383,8 @@ export function VinaI18nProvider({ children, ssoOrigin = '', defaultLang = 'vi' 
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ targetLang, texts: chunk }),
         });
-        if (!res.ok) continue;
+        if (!res.ok) { setTranslateDown(true); continue; }
+        setTranslateDown(false);
         const data = await res.json();
         const trMap = data?.translations;
         if (!trMap || typeof trMap !== 'object') continue;
@@ -421,7 +434,7 @@ export function VinaI18nProvider({ children, ssoOrigin = '', defaultLang = 'vi' 
           }
         }
       } catch {
-        // Giữ nguyên văn bản gốc nếu mất mạng
+        setTranslateDown(true); // giữ nguyên văn bản gốc
       } finally {
         for (const core of chunk) {
           inFlightKeysRef.current.delete(`${targetLang}\u001f${core}`);
@@ -506,7 +519,17 @@ export function VinaI18nProvider({ children, ssoOrigin = '', defaultLang = 'vi' 
   }, [messages]);
 
   const value = useMemo(() => ({ lang, languages, setLang, t, config, refreshI18n }), [lang, languages, setLang, t, config, refreshI18n]);
-  return <I18nContext.Provider value={value}>{children}</I18nContext.Provider>;
+  return (
+    <I18nContext.Provider value={value}>
+      {children}
+      {translateDown && lang !== 'vi' && (
+        <div role="status" data-no-translate="true" className="vc-i18n-down">
+          Translation is unavailable. Some text stays in Vietnamese.
+          <button type="button" onClick={() => setTranslateDown(false)} aria-label="Close">×</button>
+        </div>
+      )}
+    </I18nContext.Provider>
+  );
 }
 
 export function useVinaI18n() {
@@ -573,7 +596,7 @@ export function VinaLanguageSwitcher({ style = null }) {
             border: 'none',
             padding: '5px 9px',
             cursor: 'pointer',
-            background: lang === code ? '#0f766e' : 'transparent',
+            background: lang === code ? 'var(--vc-brand)' : 'transparent',
             color: lang === code ? '#ffffff' : '#334155',
             fontWeight: 700,
             fontSize: 12,

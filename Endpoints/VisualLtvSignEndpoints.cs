@@ -581,12 +581,13 @@ public static class VisualLtvSignEndpoints
     private static DbConnection OpenConnection(string connStr, bool isPg) =>
         isPg ? new NpgsqlConnection(connStr) : new SqliteConnection(connStr);
 
+    // Nhật ký ghi người đang đăng nhập; tên do nơi gọi khai chỉ dùng khi hệ thống ngoài gọi bằng khóa API, và ghi rõ như vậy.
     private static string ResolveActor(HttpContext http, string? requestedActor)
     {
-        if (!string.IsNullOrWhiteSpace(requestedActor)) return requestedActor.Trim();
-        return http.User?.Identity?.Name
-            ?? http.User?.FindFirst("email")?.Value
-            ?? "Cán bộ Ký số MiniSign";
+        var user = http.User;
+        if (user?.Identity?.IsAuthenticated == true)
+            return new[] { user.Identity.Name, user.FindFirst("email")?.Value, user.FindFirst("sub")?.Value }.FirstOrDefault(v => !string.IsNullOrWhiteSpace(v)) ?? "Người dùng không rõ tên";
+        return string.IsNullOrWhiteSpace(requestedActor) ? "Khóa API" : $"Khóa API: {requestedActor.Trim()}";
     }
 
     private static string NormalizeFieldType(string? raw)

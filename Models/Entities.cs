@@ -2,6 +2,17 @@ namespace MiniSign.Models;
 
 public interface IOrgOwned { Guid OrgId { get; set; } }
 
+/// <summary>Đường dẫn ảnh, video, PDF gắn vào một chứng thư hoặc hồ sơ đã xác thực.</summary>
+public class SignMediaBundle : IOrgOwned
+{
+    public int Id { get; set; }
+    public Guid OrgId { get; set; }
+    public string Scope { get; set; } = "";
+    public string Images { get; set; } = "";
+    public string Videos { get; set; } = "";
+    public string Pdfs { get; set; } = "";
+}
+
 public enum CertStatus { Active = 0, Revoked = 1, Expired = 2, Suspended = 3 }
 public enum EnvelopeStatus { Draft = 0, Pending = 1, Completed = 2, Rejected = 3, Expired = 4, Voided = 5 }
 public enum WorkflowStage { Draft = 0, Sent = 1, Signer1Signed = 2, Signer2Signed = 3, Completed = 4, Declined = 5, Expired = 6 }

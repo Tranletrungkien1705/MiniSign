@@ -1275,7 +1275,7 @@ public static class VinaSsoAuthEndpoints
       <div id="err" class="err"></div>
       <form id="loginForm">
         <label for="email">Email tài khoản VinaCore</label>
-        <input id="email" type="email" autocomplete="username" required placeholder="kientlt59@gmail.com" />
+        <input id="email" type="email" autocomplete="username" required placeholder="ten@congty.vn" />
         <label for="password">Mật khẩu</label>
         <input id="password" type="password" autocomplete="current-password" required placeholder="••••••••" />
         <button id="submitBtn" type="submit" class="btn">Đăng nhập</button>

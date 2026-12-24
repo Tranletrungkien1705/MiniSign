@@ -165,7 +165,7 @@ public static class VinaCopilotEndpoints
                 || r.Equals("Manager", StringComparison.OrdinalIgnoreCase));
 
             var scopedUid = isAdmin ? actorUserId : actor.UserId;
-            var entries = await engine.GetAuditLogsAsync(scopedUid, limit ?? 50, ct);
+            var entries = await engine.GetAuditLogsAsync(scopedUid, limit ?? 50, ct, actor.TenantId ?? string.Empty);
             return Results.Ok(entries);
         });
 

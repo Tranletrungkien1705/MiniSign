@@ -1,69 +1,44 @@
-import React, { useEffect, useState } from 'react'
-import { useNavigate, useSearchParams } from 'react-router-dom'
+import React, { useEffect, useMemo, useState } from 'react'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { api, fmtDateTime, fmtNum } from '../api'
 import { Badge, Drawer, Field, Flash, Icon, Modal, Pager, QrImg } from '../components/Ui'
 import { SignaturePad } from '../components/SignaturePad'
 import { BulkEnvelopeCsvModal } from '../components/BulkEnvelopeCsvModal'
+import { Part, useSources } from '../components/DashPart'
+import { VinaScene } from '../scene/VinaScene'
 import { VinaWorkflowMap, useVinaPageExport } from '../vinacore-ui/index.js'
 
+const SOURCES = {
+  bi: () => api.signBi().then(r => r.data), envs: () => api.envelopes().then(r => r.data || []), monitor: () => api.certMonitor().then(r => r.data),
+  logs: () => api.signlogs().then(r => r.data || []), contacts: () => api.contacts().then(r => r.data), gate: () => api.signgateOverview().then(r => r.data)
+}
+const TONES = { 0: 'off', 1: 'move', 2: 'good', 3: 'bad', 4: 'bad', 5: 'off' }
+
+/** Trang chủ MiniSign: bàn ký dưới đèn, mỗi chồng giấy là số hồ sơ thật của một trạng thái. */
 export function Dashboard() {
   const nav = useNavigate()
-  const [d, setD] = useState(null)
-  const [envs, setEnvs] = useState([])
-  const [logs, setLogs] = useState([])
-  const [certs, setCerts] = useState([])
-  const [monitor, setMonitor] = useState(null)
-  const [bi, setBi] = useState(null)
-  const [extra, setExtra] = useState({ contacts: 0, tsaCount: 0, sgSigned: 0 })
-  const [openEnvId, setOpenEnvId] = useState(null)
+  const [tick, setTick] = useState(0)
+  const [of, part] = useSources(SOURCES, tick)
   const [openLog, setOpenLog] = useState(null)
-
-  const load = async () => {
-    const [rd, re, rl, rc, rm, rbi, rct, rsg] = await Promise.all([
-      api.dashboard(), api.envelopes(), api.signlogs(), api.certs(), api.certMonitor(), api.signBi(),
-      api.contacts().catch(() => ({ data: [] })),
-      api.signgateOverview().catch(() => ({ data: null }))
-    ])
-    setD(rd.data); setEnvs(re.data); setLogs(rl.data); setCerts(rc.data); setMonitor(rm.data); setBi(rbi.data)
-    const cList = rct.data?.items || rct.data || []
-    setExtra({
-      contacts: rct.data?.totalCount ?? cList.length,
-      tsaCount: rsg.data?.tsaCount ?? 0,
-      sgSigned: rsg.data?.signedCount ?? 0
-    })
-  }
   useEffect(() => {
-    load()
-    const onRefresh = () => load()
+    const onRefresh = () => setTick(n => n + 1)
     window.addEventListener('minisign-refresh', onRefresh)
     return () => window.removeEventListener('minisign-refresh', onRefresh)
   }, [])
 
   useVinaPageExport({
-    title: 'Tổng quan Luồng Ký số 7 bước & Hạ tầng PKI',
+    title: 'Tổng quan ký số',
     onExportExcel: () => api.exportExcel(),
     onExportPdf: () => api.exportPdf()
   }, [])
 
-  if (!d) return <div className="card muted">Đang tải tổng quan ký số…</div>
-
-  const envGroups = [
-    { label: 'Nháp (Draft)', count: envs.filter(e => e.status === 0).length, color: '#64748b' },
-    { label: 'Đang trình ký', count: envs.filter(e => e.status === 1).length, color: '#0284c7' },
-    { label: 'Hoàn tất ký', count: envs.filter(e => e.status === 2).length, color: '#059669' },
-    { label: 'Từ chối / Quá hạn', count: envs.filter(e => e.status === 3 || e.status === 4).length, color: '#dc2626' }
-  ]
-  const maxEnv = Math.max(1, ...envGroups.map(x => x.count))
-
-  const certGroups = [
-    { label: 'An toàn (>90 ngày)', count: monitor?.healthyCount ?? certs.filter(c => c.status === 0 && c.daysUntilExpiry > 90).length, color: '#00703c' },
-    { label: 'Sắp hết hạn (<=90n)', count: (monitor?.expiring7Count || 0) + (monitor?.expiring30Count || 0) + (monitor?.expiring90Count || 0), color: '#d97706' },
-    { label: 'Đã thu hồi / Hết hạn', count: (monitor?.revokedCount || 0) + (monitor?.expiredCount || 0), color: '#dc2626' }
-  ]
-  const maxCert = Math.max(1, ...certGroups.map(x => x.count))
-  const warnCount = (monitor?.expiring7Count || 0) + (monitor?.expiring30Count || 0)
-  const pendingEnvs = envs.filter(e => e.status === 1).length
-  const governanceIssues = envs.filter(e => e.status === 3 || e.status === 4).length + (monitor?.revokedCount || 0)
+  const bi = of('bi'); const envs = of('envs'); const monitor = of('monitor'); const logs = of('logs') || []; const contacts = of('contacts'); const gate = of('gate')
+  const sum = bi?.summary || {}; const health = bi?.certHealth
+  const waiting = sum.pendingEnvelopes ?? 0
+  const failed = (sum.declinedEnvelopes || 0) + (sum.expiredEnvelopes || 0)
+  const warnCount = (health?.expiring7 || 0) + (health?.expiring30 || 0) + (health?.expired || 0)
+  const certTotal = health?.total ?? 0
+  const governanceIssues = failed + (monitor?.revokedCount || 0)
 
   const workflowSteps = [
     {
@@ -71,7 +46,7 @@ export function Dashboard() {
       title: 'Nhà cung cấp CA & Chứng thư số/USB Token',
       subtitle: 'Cấp phát & quản trị VNPT SmartCA, Viettel-CA, FPT.CA, USB PKCS#11',
       role: 'Quản trị',
-      count: `${d.certs} CTS`,
+      count: `${monitor?.total ?? certTotal} chứng thư`,
       status: warnCount > 0 ? 'warn' : 'ok',
       to: '/certs',
       passLabel: 'Mở Hồ sơ Ký',
@@ -84,7 +59,7 @@ export function Dashboard() {
       title: 'Danh bạ Người ký & Thiết lập Hồ sơ',
       subtitle: 'Quản lý danh bạ đối tác, vai trò ký & khởi tạo hồ sơ trình ký',
       role: 'Vận hành',
-      count: extra.contacts,
+      count: contacts?.totalCount ?? contacts?.length ?? 0,
       countLabel: 'người ký',
       status: 'ok',
       to: '/contacts'
@@ -94,7 +69,7 @@ export function Dashboard() {
       title: 'Cấu hình Luồng Ký Tuần tự/Song song',
       subtitle: 'Thiết lập thứ tự ký Sequential/Parallel, hạn SLA & ký hàng loạt',
       role: 'Nghiệp vụ',
-      count: envs.length,
+      count: sum.totalEnvelopes ?? 0,
       countLabel: 'hồ sơ',
       status: 'ok',
       to: '/envelopes?tab=routing',
@@ -108,10 +83,10 @@ export function Dashboard() {
       title: 'Cổng Ký Công khai (SmartCA/USB/OTP)',
       subtitle: 'Ký nhanh RSA-2048, ký USB Token, OTP đa bước & cổng xác thực',
       role: 'Người ký',
-      count: pendingEnvs,
+      count: waiting,
       countLabel: 'chờ ký',
-      pendingCount: pendingEnvs,
-      status: pendingEnvs > 0 ? 'warn' : 'ok',
+      pendingCount: waiting,
+      status: waiting > 0 ? 'warn' : 'ok',
       to: '/sign',
       passLabel: 'Đóng dấu TSA / LTV',
       passRoute: '/signgate?tab=tsa',
@@ -123,7 +98,7 @@ export function Dashboard() {
       title: 'Ký số XAdES-BES / PAdES-LTV & Dấu TSA',
       subtitle: 'Ký hash tập trung SignGate, đóng dấu thời gian RFC-3161 TSA & OCSP',
       role: 'Hệ thống',
-      count: `${extra.tsaCount} TSA`,
+      count: `${gate?.tsaCount ?? 0} dấu thời gian`,
       status: 'ok',
       to: '/signgate?tab=tsa',
       passLabel: 'Xác thực Công khai',
@@ -157,146 +132,99 @@ export function Dashboard() {
     }
   ]
 
+  const queue = useMemo(() => (envs || []).filter(e => e.status === 1).sort((a, b) => new Date(a.expiresAt || '2999-01-01') - new Date(b.expiresAt || '2999-01-01')), [envs])
+  const piles = useMemo(() => bi ? [
+    { label: 'Chờ ký', count: waiting, color: '#193990', to: '/envelopes' }, { label: 'Bản nháp', count: sum.draftEnvelopes || 0, color: '#8a8f9c', to: '/envelopes' },
+    { label: 'Đã ký xong', count: sum.completedEnvelopes || 0, color: '#1f7a4d', to: '/envelopes' }, { label: 'Từ chối, quá hạn', count: failed, color: '#b3261e', to: '/envelopes?tab=governance' },
+    { label: 'Chứng thư cần gia hạn', count: warnCount, color: '#a65c00', to: '/certs' }
+  ] : [], [bi])
+  const first = queue[0]
+  const scene = useMemo(() => ({ items: piles, doc: first && { code: first.code, name: first.docName } }), [piles, first])
+  const left = (e) => { if (!e.expiresAt) return ['Không đặt hạn', '']; const h = Math.floor((new Date(e.expiresAt) - Date.now()) / 36e5); return h < 0 ? ['Đã quá hạn', 'bad'] : h < 48 ? [`Còn ${h} giờ`, 'wait'] : [`Còn ${Math.floor(h / 24)} ngày`, ''] }
+  const turn = (e) => { const s = e.signers.find(x => x.status === 1) || e.signers.find(x => x.status === 0); return s ? `Đến lượt ${s.signerName}` : '' }
+  const steps = bi?.stepBottlenecks || []; const longest = Math.max(1, ...steps.map(s => s.avgWaitHours))
+
   return (
-    <>
-      <VinaWorkflowMap
-        title="Bản đồ Luồng Ký số & PKI Đầu – Cuối (7 Bước)"
-        subtitle="Chọn vai trò phụ trách hoặc bấm vào từng bước để mở trực tiếp Chứng thư số, Luồng ký, Cổng TSA hay Bàn xử lý Thu hồi."
-        steps={workflowSteps}
-        activeStepId="b1"
-        onSelectStep={(step) => {
-          const target = step?.route || step?.to
-          if (target) nav(target)
-        }}
-      />
+    <div className="kd" data-dash="cau-chuyen">
+      <section className="kd-hero">
+        <div className="kd-say">
+          <Part {...part('bi')} height={210}>
+            <h2>Hồ sơ chờ ký</h2>
+            <p className="kd-number">{fmtNum(waiting)}</p>
+          </Part>
+          <Part {...part('envs')} height={210}>
+            {queue.length === 0 ? <p className="kd-none">Không còn hồ sơ nào chờ chữ ký.</p> : (
+              <ol className="kd-queue">{queue.slice(0, 3).map(e => { const [text, tone] = left(e); return (
+                <li key={e.id}><Link to={`/envelopes/${e.id}`}><strong>{e.docName}</strong><span>{turn(e)}</span><em className={tone}>{text}</em></Link></li>
+              ) })}</ol>
+            )}
+          </Part>
+          <p className="kd-go"><Link className="btn" to="/sign">Mở bàn ký</Link><Link className="dash-link" to="/envelopes">Tất cả hồ sơ</Link></p>
+        </div>
+        <VinaScene className="kd-scene" label="Bàn ký số" load={() => import('../scene/penseal.js')} data={scene}
+          items={piles.map(p => ({ label: p.label, note: p.to === '/certs' ? `${fmtNum(p.count)} chứng thư` : `${fmtNum(p.count)} hồ sơ` }))} onPick={i => nav(piles[i].to)} />
+      </section>
 
-      <div className="kpi-grid">
-        <div className="kpi" style={{ cursor: 'pointer' }} onClick={() => nav('/certs')}>
-          <div className="kpi-top"><span className="kpi-label">Chứng thư số (CA)</span><div className="kpi-icon"><Icon name="key" size={17} /></div></div>
-          <div className="kpi-val">{d.certs}</div>
-          <div className="kpi-sub"><span>Đang hiệu lực: {d.active}</span><span className={warnCount > 0 ? 'delta-warn' : 'delta-up'}>{warnCount > 0 ? `${warnCount} cần gia hạn` : 'RSA-2048'}</span></div>
-        </div>
-        <div className="kpi" style={{ cursor: 'pointer' }} onClick={() => nav('/logs')}>
-          <div className="kpi-top"><span className="kpi-label">Lượt ký số RSA</span><div className="kpi-icon"><Icon name="pen" size={17} /></div></div>
-          <div className="kpi-val">{d.signs}</div>
-          <div className="kpi-sub"><span>SHA256withRSA</span><span className="delta-up">Toàn vẹn</span></div>
-        </div>
-        <div className="kpi" style={{ cursor: 'pointer' }} onClick={() => nav('/envelopes')}>
-          <div className="kpi-top"><span className="kpi-label">Hồ sơ trình ký</span><div className="kpi-icon"><Icon name="doc" size={17} /></div></div>
-          <div className="kpi-val">{envs.length}</div>
-          <div className="kpi-sub"><span>Chờ ký: {envs.filter(e => e.status === 1).length} · Hoàn tất: {envs.filter(e => e.status === 2).length}</span></div>
-        </div>
-        <div className="kpi" style={{ cursor: 'pointer' }} onClick={() => nav('/reports')}>
-          <div className="kpi-top"><span className="kpi-label">SLA Turnaround TB</span><div className="kpi-icon"><Icon name="bar" size={17} /></div></div>
-          <div className="kpi-val">{fmtNum(bi?.summary?.avgTurnaroundHours ?? 0)} giờ</div>
-          <div className="kpi-sub"><span>Đạt SLA: {fmtNum(bi?.summary?.slaCompliancePct ?? 100)}%</span><span className="delta-up">BI Live</span></div>
-        </div>
-      </div>
-
-      <div className="charts-grid">
-        <div className="card">
-          <div className="card-header"><h2 className="card-title">Tiến độ hồ sơ trình ký đa bước</h2><span className="pill">{envs.length} hồ sơ</span></div>
-          <svg viewBox="0 0 460 152" style={{ width: '100%', height: 150 }} role="img" aria-label="Tiến độ hồ sơ trình ký">
-            {envGroups.map((g, i) => {
-              const y = 10 + i * 35
-              const w = Math.max(8, (g.count / maxEnv) * 245)
-              return (
-                <g key={g.label}>
-                  <text x="4" y={y + 16} fontSize="11.5" fill="#475569" fontWeight="600">{g.label}</text>
-                  <rect x="135" y={y + 3} width="245" height="18" rx="6" fill="#f1f5f9" />
-                  <rect x="135" y={y + 3} width={w} height="18" rx="6" fill={g.color} />
-                  <text x="394" y={y + 16} fontSize="12.5" fill="#0f172a" fontWeight="700">{g.count}</text>
-                </g>
-              )
-            })}
-          </svg>
-        </div>
-
-        <div className="card">
-          <div className="card-header">
-            <h2 className="card-title">Giám sát Sức khỏe &amp; Hết hạn CTS</h2>
-            <button type="button" className="btn ghost xs" onClick={() => nav('/certs')}>Xem Monitor</button>
+      <div className="kd-page">
+        <section className="kd-pair">
+          <div>
+            <h3>Mỗi bước ký mất bao lâu</h3>
+            <Part {...part('bi')} height={220}>
+              {steps.length === 0 ? <p>Chưa có bước ký nào.</p> : (
+                <ol className="kd-steps">{steps.map(s => (
+                  <li key={s.stepOrder}><span>{s.label}</span><i><em style={{ width: `${s.avgWaitHours / longest * 100}%` }} /></i><b>{fmtNum(s.avgWaitHours)} giờ</b><small>{s.signedCount} đã ký, {s.pendingCount} đang chờ</small></li>
+                ))}</ol>
+              )}
+              <p className="kd-sla">Trung bình ký xong một hồ sơ sau <b>{fmtNum(sum.avgTurnaroundHours)} giờ</b>, <b>{fmtNum(sum.slaCompliancePct)}%</b> đúng hạn.</p>
+            </Part>
           </div>
-          <svg viewBox="0 0 380 120" style={{ width: '100%', height: 132 }} role="img" aria-label="Sức khỏe chứng thư">
-            {certGroups.map((g, i) => {
-              const y = 10 + i * 36
-              const w = Math.max(8, (g.count / maxCert) * 185)
-              return (
-                <g key={g.label}>
-                  <text x="4" y={y + 15} fontSize="11.5" fill="#475569" fontWeight="600">{g.label}</text>
-                  <rect x="136" y={y + 3} width="185" height="16" rx="5" fill="#f0fdfa" />
-                  <rect x="136" y={y + 3} width={w} height="16" rx="5" fill={g.color} />
-                  <text x="334" y={y + 15} fontSize="12" fill="#0f172a" fontWeight="700">{g.count}</text>
-                </g>
-              )
-            })}
-          </svg>
-        </div>
-      </div>
-
-      <div className="card">
-        <div className="card-header">
-          <h2 className="card-title">Hồ sơ trình ký đa bước gần đây</h2>
-          <div className="row">
-            <button type="button" className="btn ghost sm" onClick={() => nav('/envelopes')}>Xem tất cả &amp; Ký hàng loạt</button>
+          <div>
+            <header className="kd-head"><h3>Chứng thư sắp hết hạn</h3><Link className="dash-link" to="/certs">Mở chứng thư</Link></header>
+            <Part {...part('bi')} height={220}>
+              {(bi?.upcomingExpiries || []).length === 0 ? <p>Không có chứng thư nào hết hạn trong 90 ngày.</p> : (
+                <ul className="kd-certs">{bi?.upcomingExpiries.slice(0, 5).map(c => (
+                  <li key={c.id}><span>{c.subject}<small>{c.providerName}</small></span><b className={c.daysUntilExpiry <= 7 ? 'bad' : c.daysUntilExpiry <= 30 ? 'wait' : ''}>{c.statusCss === 'danger' && c.daysUntilExpiry > 0 ? c.statusText : c.daysUntilExpiry < 0 ? 'Đã hết hạn' : `Còn ${c.daysUntilExpiry} ngày`}</b></li>
+                ))}</ul>
+              )}
+            </Part>
           </div>
-        </div>
-        <div className="table-wrap">
-          <table data-no-row-detail="true">
-            <thead><tr><th>Mã hồ sơ</th><th>Tên tài liệu</th><th>Giai đoạn luồng</th><th>Tiến độ</th><th>Trạng thái</th><th>Ngày tạo</th><th></th></tr></thead>
-            <tbody>
-              {envs.slice(0, 6).map(e => (
-                <tr key={e.id} className="clickable" data-no-row-detail="true" onClick={() => nav(`/envelopes/${e.id}`)}>
-                  <td className="mono" style={{ fontWeight: 600 }}>{e.code}</td>
-                  <td><div className="cell-ellipsis"><strong>{e.docName}</strong></div></td>
-                  <td><Badge text={e.workflowStageText} css={e.workflowStageCss} /></td>
-                  <td className="tnum">{e.signers.filter(s => s.status === 2).length}/{e.signers.length} đã ký</td>
-                  <td><Badge text={e.statusText} css={e.statusCss} /></td>
-                  <td className="muted tnum">{fmtDateTime(e.createdAt)}</td>
-                  <td className="right">
-                    <div className="row" style={{ justifyContent: 'flex-end', gap: 6, flexWrap: 'nowrap' }}>
-                      <button type="button" className="btn ghost xs" onClick={ev => { ev.stopPropagation(); api.exportEnvelopeCertificatePdf(e.id) }}>
-                        <Icon name="printer" size={12} /> Chứng nhận PDF
-                      </button>
-                      <span className="row-arrow">›</span>
-                    </div>
-                  </td>
-                </tr>
-              ))}
-              {envs.length === 0 && <tr><td colSpan={7} className="muted">Chưa có hồ sơ trình ký.</td></tr>}
-            </tbody>
-          </table>
-        </div>
-      </div>
+        </section>
 
-      <div className="card">
-        <div className="card-header">
-          <h2 className="card-title">Nhật ký ký số gần nhất</h2>
-          <span className="muted">Nhấp vào dòng để xem mã băm SHA-256 &amp; kiểm tra chữ ký</span>
-        </div>
-        <div className="table-wrap">
-          <table>
-            <thead><tr><th>Tài liệu</th><th>Chủ thể ký</th><th>Serial CTS</th><th>Thao tác</th><th>SHA-256</th><th>Thời điểm</th><th></th></tr></thead>
-            <tbody>
-              {logs.slice(0, 6).map(l => (
-                <tr key={l.id} className="clickable" onClick={() => setOpenLog(l)}>
-                  <td><div className="cell-ellipsis"><strong>{l.docName}</strong></div></td>
-                  <td><div className="cell-ellipsis">{l.cert}</div></td>
-                  <td className="mono">{l.serial}</td>
-                  <td><span className="pill">{l.actionType || 'Sign'}</span></td>
-                  <td className="mono muted">{l.hash?.slice(0, 16)}…</td>
-                  <td className="muted tnum">{fmtDateTime(l.createdAt)}</td>
-                  <td className="right"><span className="row-arrow">›</span></td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </div>
+        <section>
+          <header className="kd-head"><h3>Hồ sơ gần đây</h3><Link className="dash-link" to="/envelopes">Xem tất cả</Link></header>
+          <Part {...part('envs')} height={360}>
+            <div className="kd-scroll"><table className="kd-table" data-no-row-detail="true">
+              <thead><tr><th>Tài liệu</th><th>Chữ ký</th><th>Trạng thái</th><th>Ngày tạo</th><th /></tr></thead>
+              <tbody>
+                {(envs || []).slice(0, 6).map(e => (
+                  <tr key={e.id} onClick={() => nav(`/envelopes/${e.id}`)}>
+                    <td><button type="button" className="kd-open" onClick={ev => { ev.stopPropagation(); nav(`/envelopes/${e.id}`) }}>{e.docName}</button><small>{e.code}</small></td>
+                    <td>{e.signers.filter(s => s.status === 2).length} trên {e.signers.length}</td><td className={TONES[e.status]}>{e.statusText}</td><td>{fmtDateTime(e.createdAt)}</td>
+                    <td className="n"><button type="button" className="btn ghost xs" onClick={ev => { ev.stopPropagation(); api.exportEnvelopeCertificatePdf(e.id) }}>Chứng nhận PDF</button></td>
+                  </tr>
+                ))}
+                {envs?.length === 0 && <tr><td colSpan={5}>Chưa có hồ sơ trình ký.</td></tr>}
+              </tbody>
+            </table></div>
+          </Part>
+        </section>
 
-      {openEnvId && <EnvelopeDetailDrawer id={openEnvId} certs={certs} onClose={() => setOpenEnvId(null)} onChanged={load} />}
+        <section>
+          <header className="kd-head"><h3>Chữ ký mới nhất</h3><Link className="dash-link" to="/logs">Mở nhật ký</Link></header>
+          <Part {...part('logs')} height={260}>
+            {logs.length === 0 ? <p>Chưa có lượt ký nào.</p> : (
+              <ul className="kd-logs">{logs.slice(0, 5).map(l => (
+                <li key={l.id}><button type="button" onClick={() => setOpenLog(l)}><strong>{l.signerName || l.cert}</strong><span>{l.docName}</span><time>{fmtDateTime(l.createdAt)}</time></button></li>
+              ))}</ul>
+            )}
+          </Part>
+        </section>
+
+        <VinaWorkflowMap title="Quy trình ký số" steps={workflowSteps} activeStepId={waiting > 0 ? 'b4' : 'b1'}
+          onSelectStep={(step) => { const target = step?.route || step?.to; if (target) nav(target) }} />
+      </div>
       {openLog && <SignLogDrawer log={openLog} onClose={() => setOpenLog(null)} />}
-    </>
+    </div>
   )
 }
 

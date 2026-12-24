@@ -6,10 +6,12 @@ namespace MiniSign.Data;
 public class AppDbContext : DbContext
 {
     private readonly Guid _orgId;
-    public AppDbContext(DbContextOptions<AppDbContext> options, ITenantContext tenant) : base(options) => _orgId = tenant.OrgId;
+    private readonly ITenantContext _tenant;
+    public AppDbContext(DbContextOptions<AppDbContext> options, ITenantContext tenant) : base(options) => (_orgId, _tenant) = (tenant.OrgId, tenant);
 
     public DbSet<Org> Orgs => Set<Org>();
     public DbSet<Certificate> Certificates => Set<Certificate>();
+    public DbSet<SignMediaBundle> SignMediaBundles => Set<SignMediaBundle>();
     public DbSet<SignLog> SignLogs => Set<SignLog>();
     public DbSet<SignEnvelope> SignEnvelopes => Set<SignEnvelope>();
     public DbSet<EnvelopeSigner> EnvelopeSigners => Set<EnvelopeSigner>();
@@ -31,6 +33,7 @@ public class AppDbContext : DbContext
     {
         if (Database.IsNpgsql()) b.HasDefaultSchema("minisign");
         b.Entity<Org>().HasIndex(x => x.ApiKey).IsUnique();
+        b.Entity<SignMediaBundle>(e => { e.HasIndex(x => new { x.OrgId, x.Scope }).IsUnique(); e.HasQueryFilter(x => x.OrgId == _orgId); });
         b.Entity<Certificate>(e =>
         {
             e.HasIndex(x => x.Serial).IsUnique();           // verify công khai xuyên tenant theo serial
@@ -129,9 +132,13 @@ public class AppDbContext : DbContext
 
     public override int SaveChanges() { StampOrg(); return base.SaveChanges(); }
     public override Task<int> SaveChangesAsync(CancellationToken ct = default) { StampOrg(); return base.SaveChangesAsync(ct); }
+    /// <summary>Việc nền hoặc link công khai có mã bí mật: ghi thay cho đúng tổ chức sở hữu bản ghi vừa đọc.</summary>
+    public void ActAs(Guid orgId) => _tenant.OrgId = orgId;
+
     private void StampOrg()
     {
         foreach (var e in ChangeTracker.Entries<IOrgOwned>())
-            if (e.State == EntityState.Added && e.Entity.OrgId == Guid.Empty) e.Entity.OrgId = _orgId;
+            if (e.State == EntityState.Added) e.Entity.OrgId = _tenant.OrgId;   // không nhận mã tổ chức từ thân yêu cầu
+            else if (e.State == EntityState.Modified && e.Property(x => x.OrgId).IsModified) e.Entity.OrgId = e.Property(x => x.OrgId).OriginalValue;
     }
 }

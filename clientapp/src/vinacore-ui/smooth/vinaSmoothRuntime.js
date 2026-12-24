@@ -313,13 +313,7 @@ function createProgressController(config) {
 // ---------------------------------------------------------------------------
 export function withVinaViewTransition(updateFn) {
   if (typeof updateFn !== 'function') return;
-  const reducedMotion =
-    typeof window !== 'undefined' &&
-    typeof window.matchMedia === 'function' &&
-    window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-
   if (
-    !reducedMotion &&
     typeof document !== 'undefined' &&
     typeof document.startViewTransition === 'function'
   ) {

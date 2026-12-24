@@ -796,6 +796,14 @@ public sealed class VinaCopilotEngine : IAsyncDisposable
                 "RBAC_DENIED" or "HTTP_403" => 403,
                 _ => 200
             };
+            // Bị từ chối (4xx) nghĩa là chưa có gì thay đổi nên cho xác nhận lại; lỗi 5xx có thể đã ghi một phần nên không.
+            var confirmRefused = executed.Failed || executed.EntityCode?.StartsWith("HTTP_4", StringComparison.Ordinal) == true;
+            var confirmFailed = !confirmDenied && (confirmRefused || executed.EntityCode?.StartsWith("HTTP_5", StringComparison.Ordinal) == true);
+            if (confirmFailed)
+            {
+                if (confirmRefused) slot.Action = pending;
+                confirmStatus = 422;
+            }
 
             await WriteAuditAsync(
                 actor,
@@ -804,7 +812,7 @@ public sealed class VinaCopilotEngine : IAsyncDisposable
                 tool.AccessMode.ToString(),
                 JsonSerializer.Serialize(pending.Arguments),
                 executed.EntityCode ?? actionId,
-                confirmDenied ? "BlockedByRbac" : "ConfirmedAndExecuted",
+                confirmDenied ? "BlockedByRbac" : confirmFailed ? "ExecutionFailed" : "ConfirmedAndExecuted",
                 "confirm",
                 ct);
 
@@ -925,7 +933,8 @@ public sealed class VinaCopilotEngine : IAsyncDisposable
     public async Task<IReadOnlyList<CopilotAuditEntry>> GetAuditLogsAsync(
         string? actorUserId = null,
         int limit = 50,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        string? tenantId = null)
     {
         await EnsureSchemaAsync(ct);
 
@@ -937,10 +946,16 @@ public sealed class VinaCopilotEngine : IAsyncDisposable
                        "Prompt", "ToolName", "AccessMode", "PayloadJson",
                        "ResultEntityCode", "Outcome", "ProviderUsed", "CreatedAtUtc"
                 FROM "VinaCoreCopilotAuditLogs"
+                WHERE 1 = 1
                 """;
+            if (tenantId is not null)
+            {
+                sql += " AND \"ActorTenantId\" = @tenant";
+                VinaDbUtil.AddParameter(cmd, "@tenant", tenantId.Trim());
+            }
             if (!string.IsNullOrWhiteSpace(actorUserId))
             {
-                sql += " WHERE \"ActorUserId\" = @uid";
+                sql += " AND \"ActorUserId\" = @uid";
                 VinaDbUtil.AddParameter(cmd, "@uid", actorUserId.Trim());
             }
             sql += " ORDER BY \"CreatedAtUtc\" DESC LIMIT @lim;";
@@ -1030,9 +1045,9 @@ public sealed class VinaCopilotEngine : IAsyncDisposable
                 INSERT INTO "VinaCoreCopilotAuditLogs" (
                     "Id", "ActorUserId", "ActorEmail", "ActorRoles", "SystemCode",
                     "Prompt", "ToolName", "AccessMode", "PayloadJson",
-                    "ResultEntityCode", "Outcome", "ProviderUsed", "CreatedAtUtc"
+                    "ResultEntityCode", "Outcome", "ProviderUsed", "CreatedAtUtc", "ActorTenantId"
                 ) VALUES (
-                    @id, @uid, @email, @roles, @sys, @prompt, @tool, @mode, @payload, @code, @outcome, @prov, @ts
+                    @id, @uid, @email, @roles, @sys, @prompt, @tool, @mode, @payload, @code, @outcome, @prov, @ts, @tenant
                 );
                 """;
             VinaDbUtil.AddParameter(cmd, "@id", Guid.NewGuid().ToString("N"));
@@ -1047,6 +1062,7 @@ public sealed class VinaCopilotEngine : IAsyncDisposable
             VinaDbUtil.AddParameter(cmd, "@code", resultEntityCode);
             VinaDbUtil.AddParameter(cmd, "@outcome", outcome);
             VinaDbUtil.AddParameter(cmd, "@prov", providerUsed);
+            VinaDbUtil.AddParameter(cmd, "@tenant", actor.TenantId?.Trim() ?? string.Empty);
             VinaDbUtil.AddParameter(cmd, "@ts", DateTimeOffset.UtcNow.ToString("O"));
             await cmd.ExecuteNonQueryAsync(ct);
         }, ct);
@@ -1088,6 +1104,7 @@ public sealed class VinaCopilotEngine : IAsyncDisposable
                     );
                     """;
                 await VinaSafeMigrator.ExecuteDdlAsync(conn, ddl, ct);
+                await VinaSafeMigrator.EnsureColumnAsync(conn, "VinaCoreCopilotAuditLogs", "ActorTenantId", "VARCHAR(128) NULL", _pool.IsPostgreSql, ct);
             }, ct);
             _schemaReady = true;
         }

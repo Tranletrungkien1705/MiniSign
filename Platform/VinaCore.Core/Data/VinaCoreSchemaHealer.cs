@@ -340,6 +340,15 @@ public static partial class VinaCoreSchemaHealer
 
             if (missingTables.Count > 0 && createScriptFactory is not null)
             {
+                // EF tạo schema trong khối DO $EF$...$EF$, bộ tách câu lệnh bên dưới không giữ được khối đó.
+                if (isPostgres)
+                {
+                    foreach (var schema in tables.Select(t => t.Schema?.Trim()).Where(s => !string.IsNullOrEmpty(s)).Distinct())
+                    {
+                        await VinaSafeMigrator.ExecuteDdlAsync(conn, $"CREATE SCHEMA IF NOT EXISTS {QuoteIdentifier(schema!)}", ct);
+                    }
+                }
+
                 var rawScript = createScriptFactory();
                 foreach (var raw in SplitSqlStatements(rawScript))
                 {
