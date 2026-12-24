@@ -161,6 +161,7 @@ app.Use(async (ctx, next) =>
     await next();
 });
 app.UseAuthorization();
+app.Use(MiniSign.Services.AccountGate.InvokeAsync);
 
 app.Use(async (ctx, next) =>
 {
