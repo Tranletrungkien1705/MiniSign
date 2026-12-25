@@ -28,8 +28,8 @@ public static class VisualLtvSignEndpoints
 
     public static IEndpointRouteBuilder MapVisualLtvSignEndpoints(this IEndpointRouteBuilder endpoints)
     {
-        var group = endpoints.MapGroup("/api/v1/visual-ltv").WithTags("Visual Sign Placer & PAdES-LTV/XAdES-T");
-        var envGroup = endpoints.MapGroup("/api/v1/envelopes").WithTags("DocumentSignatureField & Signed PDF Stamper");
+        var group = endpoints.MapGroup("/api/v1/visual-ltv").AddEndpointFilter(MiniSign.Services.SessionTenant.HomeOnly).WithTags("Visual Sign Placer & PAdES-LTV/XAdES-T");
+        var envGroup = endpoints.MapGroup("/api/v1/envelopes").AddEndpointFilter(MiniSign.Services.SessionTenant.HomeOnly).WithTags("DocumentSignatureField & Signed PDF Stamper");
 
         group.MapGet("/envelopes", async (
             IConfiguration cfg,

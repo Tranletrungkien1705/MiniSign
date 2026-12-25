@@ -21,8 +21,8 @@ public static class WebhookDlqEndpoints
 
     public static IEndpointRouteBuilder MapWebhookDlqEndpoints(this IEndpointRouteBuilder endpoints)
     {
-        var dlqGroup = endpoints.MapGroup("/api/v1/webhook-dlq").WithTags("Webhook DLQ & HMAC");
-        var webhooksGroup = endpoints.MapGroup("/api/v1/webhooks").WithTags("Webhooks Inspector & DLQ");
+        var dlqGroup = endpoints.MapGroup("/api/v1/webhook-dlq").AddEndpointFilter(MiniSign.Services.SessionTenant.HomeOnly).WithTags("Webhook DLQ & HMAC");
+        var webhooksGroup = endpoints.MapGroup("/api/v1/webhooks").AddEndpointFilter(MiniSign.Services.SessionTenant.HomeOnly).WithTags("Webhooks Inspector & DLQ");
 
         // ── Legacy / existing DLQ routes (kept intact) ────────────────────────
         dlqGroup.MapGet("", async (

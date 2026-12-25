@@ -19,6 +19,7 @@ public sealed class VisualLtvSignTests
     {
         var dbPath = Path.Combine(Path.GetTempPath(), $"minisign_vltv_{Guid.NewGuid():N}.db");
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Testing" });
+        builder.Services.AddScoped<MiniSign.Data.ITenantContext, MiniSign.Data.TenantContext>();
         builder.WebHost.UseUrls("http://127.0.0.1:0");
         builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
         {

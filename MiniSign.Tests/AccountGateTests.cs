@@ -83,7 +83,7 @@ public class AccountGateTests
         }
         Assert.Equal(HttpStatusCode.OK, (await Call("User|CHUA-GAN", "/api/auth/session")).Code);
         Assert.Equal(HttpStatusCode.OK, (await Call("User|CHUA-GAN", "POST /api/auth/logout")).Code);
-        foreach (var who in new[] { "User|ACME", "Sales|ACME", "Dealer|ACME", "User|", "Sales,VaiLa|", "Quản lý|", "Văn thư|" })
+        foreach (var who in new[] { "User|VinaCore", "Sales|VinaCore", "Dealer|VinaCore", "User|", "Sales,VaiLa|", "Quản lý|", "Văn thư|" })
             foreach (var path in Reads)
             {
                 var (code, text) = await Call(who, path);
