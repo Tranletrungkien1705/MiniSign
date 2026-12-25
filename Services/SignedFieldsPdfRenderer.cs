@@ -206,6 +206,11 @@ public static class SignedFieldsPdfRenderer
         return string.Concat(parts.Select(p => char.ToUpperInvariant(p[0])));
     }
 
+    /// <summary>Chỉ PNG/JPEG được đưa vào bộ giải mã: ImageSharp 2.1.x treo khi đọc BigTIFF hỏng (CVE-2026-106116).</summary>
+    internal static bool IsPngOrJpeg(ReadOnlySpan<byte> b)
+        => b.StartsWith((ReadOnlySpan<byte>)[0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])
+            || b.StartsWith((ReadOnlySpan<byte>)[0xFF, 0xD8, 0xFF]);
+
     private static bool TryDrawImage(XGraphics g, string? rawBase64, XRect box)
     {
         if (string.IsNullOrWhiteSpace(rawBase64)) return false;
@@ -216,6 +221,7 @@ public static class SignedFieldsPdfRenderer
             if (idx >= 0) data = data[(idx + 1)..];
             var bytes = Convert.FromBase64String(data);
             if (bytes.Length < 24 || bytes.Length > 2 * 1024 * 1024) return false;
+            if (!IsPngOrJpeg(bytes)) return false;
             using var img = XImage.FromStream(() => new MemoryStream(bytes));
             if (img.PixelWidth <= 0 || img.PixelHeight <= 0) return false;
             var scale = Math.Min((box.Width - 2) / img.PixelWidth, (box.Height - 2) / img.PixelHeight);
