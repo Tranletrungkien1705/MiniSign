@@ -68,12 +68,16 @@ const MODULES = [
 
 const ALL_SUBS = MODULES.flatMap(m => m.subs)
 
+// Match the native public verification route itself, never a protected wildcard prefix.
+const isPublicVerifyPath = pathname => /^\/verify\/?$/i.test(pathname)
+const canSyncWorkspaceRole = (pathname, session) => !isPublicVerifyPath(pathname) && session?.checked === true && session?.authenticated === true
+
 function Layout({ orgState, reloadOrgs }) {
   const loc = useLocation()
   const nav = useNavigate()
   const { exportConfig } = useVinaPageExportContext()
-  const isPublicRoute = loc.pathname.toLowerCase().startsWith('/verify')
-  const isPublicVerify = /^\/verify\/?$/i.test(loc.pathname)
+  const isPublicRoute = isPublicVerifyPath(loc.pathname)
+  const isPublicVerify = isPublicRoute
   const initialRoleSync = useRef(false)
   const [ssoError, setSsoError] = useState(() => {
     try { return new URLSearchParams(window.location.search).get('sso_error') || '' } catch { return '' }
@@ -142,7 +146,7 @@ function Layout({ orgState, reloadOrgs }) {
   }, [])
 
   const syncWorkspaceRole = async (nextRole) => {
-    if (/^\/verify\/?$/i.test(window.location.pathname)) return
+    if (isPublicVerify || !canSyncWorkspaceRole(window.location.pathname, session)) return
     setSignRole(nextRole)
     await fetch('/api/v1/auth/workspace-session', {
       method: 'POST',
@@ -153,11 +157,11 @@ function Layout({ orgState, reloadOrgs }) {
   }
 
   useEffect(() => {
-    if (!isPublicVerify && !/^\/verify\/?$/i.test(window.location.pathname) && !initialRoleSync.current) {
+    if (!isPublicVerify && canSyncWorkspaceRole(window.location.pathname, session) && !initialRoleSync.current) {
       initialRoleSync.current = true
       syncWorkspaceRole(signRole)
     }
-  }, [isPublicVerify])
+  }, [isPublicVerify, session.checked, session.authenticated])
   useEffect(() => { fetchSession() }, [])
 
   useEffect(() => {
