@@ -95,7 +95,7 @@ export const api = {
   // Sign & Public Verification
   sign: (b) => req('/sign', { method: 'POST', body: b }),
   verify: (b) => req('/verify', { method: 'POST', body: b }),
-  verifyPublic: (b) => req('/public/verify', { method: 'POST', body: b }),
+  verifyPublic: (b, opts = {}) => req('/public/verify', { method: 'POST', body: b, ...(opts.noReplay === true ? { _vcRefreshRetried: true, redirect: 'error' } : {}) }),
   qrSvgUrl: (text) => `${base}/public/qr.svg?text=${encodeURIComponent(text || 'MINISIGN')}`,
   signlogs: (p) => req(typeof p === 'number' ? `/signlogs?certId=${p}` : `/signlogs${qs(p)}`),
 

@@ -73,6 +73,8 @@ function Layout({ orgState, reloadOrgs }) {
   const nav = useNavigate()
   const { exportConfig } = useVinaPageExportContext()
   const isPublicRoute = loc.pathname.toLowerCase().startsWith('/verify')
+  const isPublicVerify = /^\/verify\/?$/i.test(loc.pathname)
+  const initialRoleSync = useRef(false)
   const [ssoError, setSsoError] = useState(() => {
     try { return new URLSearchParams(window.location.search).get('sso_error') || '' } catch { return '' }
   })
@@ -140,6 +142,7 @@ function Layout({ orgState, reloadOrgs }) {
   }, [])
 
   const syncWorkspaceRole = async (nextRole) => {
+    if (/^\/verify\/?$/i.test(window.location.pathname)) return
     setSignRole(nextRole)
     await fetch('/api/v1/auth/workspace-session', {
       method: 'POST',
@@ -150,9 +153,12 @@ function Layout({ orgState, reloadOrgs }) {
   }
 
   useEffect(() => {
-    syncWorkspaceRole(signRole)
-    fetchSession()
-  }, [])
+    if (!isPublicVerify && !/^\/verify\/?$/i.test(window.location.pathname) && !initialRoleSync.current) {
+      initialRoleSync.current = true
+      syncWorkspaceRole(signRole)
+    }
+  }, [isPublicVerify])
+  useEffect(() => { fetchSession() }, [])
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search)
@@ -379,7 +385,7 @@ function Layout({ orgState, reloadOrgs }) {
                 <Icon name="printer" size={14} /> {exportBusy === 'pdf' ? 'Đang tạo...' : 'In / Tải PDF'}
               </button>
             )}
-            <select
+            {!isPublicVerify && <select
               aria-label="Vai trò phiên làm việc"
               value={signRole}
               onChange={e => syncWorkspaceRole(e.target.value)}
@@ -389,7 +395,7 @@ function Layout({ orgState, reloadOrgs }) {
               <option value="Văn thư">Vai trò: Văn thư</option>
               <option value="Pháp chế">Vai trò: Pháp chế</option>
               <option value="Admin">Vai trò: Admin</option>
-            </select>
+            </select>}
             <button type="button" className="btn ghost sm" onClick={() => { setConsentMsg(''); setConsentOpen(true) }}>
               <Icon name="shield" size={14} /> Riêng tư NĐ 13
             </button>

@@ -1,10 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { api, fmtDate, fmtDateTime } from '../api'
-import { Badge, Field, Flash, Icon, Pager, QrImg } from '../components/Ui'
+import { Badge, Field, Flash, Icon, Pager } from '../components/Ui'
 import { SignaturePad } from '../components/SignaturePad'
 import { SignLogDrawer } from './DashboardEnvelopes'
 import { VinaImageLightbox, useVinaPageExport } from '../vinacore-ui/index.js'
+import { createPublicVerifyFlow, publicVerifyPayload, publicVerifyResult, publicVerifyPrefill } from './publicVerifyState.mjs'
+import './public-verify.css'
 
 const SIGN_MEDIA_SPLIT_RE = /(?:\r?\n|;\s*(?=https?:|data:|\/)|(?<!base64),\s*(?=https?:|data:|\/))/i
 
@@ -162,281 +164,176 @@ async function sha256FileHex(file) {
   return Array.from(new Uint8Array(hashBuf)).map(b => b.toString(16).padStart(2, '0')).join('')
 }
 
+const publicVerifyFlow = createPublicVerifyFlow()
+const emptyRsa = () => ({ serial: '', content: '', signature: '' })
+const verifyOwner = () => window.location.pathname + window.location.search + window.location.hash
+
 export function Verify() {
   const [sp] = useSearchParams()
-  const [mode, setMode] = useState('lookup') // lookup | rsa
-  const [query, setQuery] = useState(sp.get('code') || sp.get('serial') || sp.get('hash') || '')
+  const urlOwner = verifyOwner()
+  const [mode, setMode] = useState('lookup')
+  const [query, setQuery] = useState(() => publicVerifyPrefill(sp))
   const [fileInfo, setFileInfo] = useState(null)
   const [drag, setDrag] = useState(false)
-
-  const [rsaForm, setRsaForm] = useState({ serial: '', content: '', signature: '' })
-  const [res, setRes] = useState(null)
+  const [hashing, setHashing] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [rsaForm, setRsaForm] = useState(emptyRsa)
+  const [result, setResult] = useState(null)
   const [err, setErr] = useState('')
-  const [certSealLightbox, setCertSealLightbox] = useState(null)
+  const mounted = useRef(false)
+  const fileInput = useRef(null)
+  const flow = publicVerifyFlow
 
-  const runPublicVerify = async (overrideQuery) => {
-    setErr('')
-    const q = (overrideQuery ?? query).trim()
-    if (!q) { setErr('Vui lòng nhập SHA-256 Hash, Mã hồ sơ hoặc Serial chứng thư, hoặc thả tệp tài liệu.'); return }
-    try {
-      const r = await api.verifyPublic({ query: q })
-      setRes(r.data)
-    } catch (e) { setErr(e.message) }
-  }
+  // This public lookup is not an authoritative, tenant-scoped report.
+  useVinaPageExport(null)
 
-  const runRsaVerify = async () => {
+  const clear = () => {
+    flow.invalidate()
+    setResult(null)
     setErr('')
-    try {
-      const r = await api.verifyPublic({ serial: rsaForm.serial, content: rsaForm.content, signature: rsaForm.signature })
-      setRes(r.data)
-    } catch (e) { setErr(e.message) }
+    setHashing(false)
+    setDrag(false)
   }
 
   useEffect(() => {
-    const initial = sp.get('code') || sp.get('serial') || sp.get('hash')
-    if (initial) runPublicVerify(initial)
+    mounted.current = true
+    const hide = () => { if (document.hidden) clear() }
+    window.addEventListener('pagehide',clear)
+    window.addEventListener('popstate',clear)
+    window.addEventListener('hashchange',clear)
+    window.addEventListener('vina:auth-changed',clear)
+    window.addEventListener('sign:org-changed',clear)
+    window.addEventListener('storage',clear)
+    document.addEventListener('visibilitychange',hide)
+    return () => {
+      mounted.current = false
+      flow.invalidate()
+      window.removeEventListener('pagehide',clear)
+      window.removeEventListener('popstate',clear)
+      window.removeEventListener('hashchange',clear)
+      window.removeEventListener('vina:auth-changed',clear)
+      window.removeEventListener('sign:org-changed',clear)
+      window.removeEventListener('storage',clear)
+      document.removeEventListener('visibilitychange',hide)
+    }
   }, [])
 
-  const handleFile = async (file) => {
-    if (!file) return
+  useEffect(() => {
+    clear()
+    setMode('lookup')
+    setQuery(publicVerifyPrefill(sp))
+    setFileInfo(null)
+    setRsaForm(emptyRsa())
+  }, [urlOwner])
+
+  const changeMode = (next) => {
+    if (next === mode) return
+    clear()
+    setMode(next)
+  }
+  const changeQuery = (next) => { clear(); setFileInfo(null); setQuery(next) }
+  const changeRsa = (key,next) => { clear(); setRsaForm(s => ({ ...s, [key]: next })) }
+  const isCurrent = ticket => mounted.current && !document.hidden && flow.current(ticket,verifyOwner())
+
+  const handleFile = async file => {
+    if (!file || document.hidden) return
+    clear()
+    setFileInfo(null)
+    setQuery('')
+    const ticket = flow.capture(verifyOwner())
+    setHashing(true)
     try {
       const hex = await sha256FileHex(file)
+      if (!isCurrent(ticket)) return
       setFileInfo({ name: file.name, size: file.size, hash: hex })
       setQuery(hex)
-      await runPublicVerify(hex)
-    } catch (e) { setErr(`Không tính được SHA-256 của tệp: ${e.message}`) }
+    } catch {
+      if (isCurrent(ticket)) setErr('Không tính được SHA-256 trên thiết bị. Hãy chọn lại tệp hoặc nhập mã băm.')
+    } finally {
+      if (isCurrent(ticket)) setHashing(false)
+    }
   }
 
-  const verdictStyle = res?.valid
-    ? { border: 'var(--ok)', color: 'var(--ok)', title: 'HỢP LỆ — ĐÁNG TIN CẬY' }
-    : { border: 'var(--err)', color: 'var(--err)', title: `KHÔNG HỢP LỆ (${res?.verdictCode || 'INVALID'})` }
-
-  const exportVerifyTable = (type) => {
-    if (type === 'pdf' && (res?.matchedEnvelope || res?.certificate)) {
-      return api.exportVerifyReportPdf({
-        code: res.matchedEnvelope?.code,
-        serial: res.certificate?.serial,
-        q: query
-      })
+  const submit = async e => {
+    e.preventDefault()
+    if (hashing || busy || document.hidden || verifyOwner() !== urlOwner) return
+    const payload = publicVerifyPayload(mode,query,rsaForm)
+    if (!payload) { setErr('Hãy nhập mã cần tra cứu hoặc đủ thông tin kiểm tra RSA.'); return }
+    const ticket = flow.begin(verifyOwner())
+    if (!ticket) { setErr('Đang chờ yêu cầu trước. Không gửi thêm yêu cầu lúc này.'); return }
+    setBusy(true); setErr(''); setResult(null)
+    try {
+      const response = await api.verifyPublic(payload,{ noReplay: true })
+      if (isCurrent(ticket)) setResult({ ticket, value: publicVerifyResult(response.data,payload) })
+    } catch {
+      if (isCurrent(ticket)) setErr('Chưa nhận được kết quả xác định từ máy chủ. Không tự động gửi lại yêu cầu.')
+    } finally {
+      flow.finish(ticket)
+      if (mounted.current) setBusy(false)
     }
-    const rows = []
-    if (res?.certificate) {
-      rows.push(['Chứng thư số', res.certificate.subject, res.certificate.serial, res.certificate.statusText, `${fmtDate(res.certificate.notBefore)} - ${fmtDate(res.certificate.notAfter)}`])
-    }
-    if (res?.matchedEnvelope) {
-      rows.push(['Hồ sơ trình ký', res.matchedEnvelope.docName, res.matchedEnvelope.code, res.matchedEnvelope.statusText, res.matchedEnvelope.contentHash])
-    }
-    if (rows.length === 0) {
-      rows.push(['Tra cứu công khai', query || 'Chưa có truy vấn', '—', 'Sẵn sàng kiểm chứng SHA-256 / CRL', fmtDateTime(new Date().toISOString())])
-    }
-    const payload = {
-      title: 'Cổng Xác thực Chữ ký số & Chứng thư RSA',
-      fileName: `minisign-xac-thuc.${type}`,
-      headers: ['Phân loại', 'Tên tài liệu / Chủ thể', 'Mã / Serial', 'Trạng thái', 'Chi tiết SHA-256 / Hiệu lực'],
-      rows
-    }
-    return type === 'xlsx' ? api.exportTableExcel(payload) : api.exportTablePdf(payload)
   }
 
-  useVinaPageExport({
-    title: 'Cổng Xác thực Chữ ký số Công khai',
-    onExportExcel: () => exportVerifyTable('xlsx'),
-    onExportPdf: () => exportVerifyTable('pdf')
-  }, [res, query])
-
+  const visible = result && isCurrent(result.ticket) ? result.value : null
+  const canSubmit = !!publicVerifyPayload(mode,query,rsaForm) && !busy && !hashing
   return (
-    <>
-      <div className="card">
-        <div className="card-header">
-          <div>
-            <h1 className="card-title">Cổng Xác thực Công khai (Hash / Hồ sơ / Chứng thư RSA)</h1>
-            <div className="muted">Tính SHA-256 ngay trên trình duyệt (Web Crypto API) · Kiểm tra chuỗi chứng thư, thu hồi CRL &amp; hạn hiệu lực</div>
+    <section className="public-verify" aria-labelledby="public-verify-title" data-no-row-detail="true">
+      <header className="public-verify__intro">
+        <span className="public-verify__mark" aria-hidden="true"><Icon name="shield" size={26}/></span>
+        <div><h1 id="public-verify-title">Tra cứu tài liệu &amp; chữ ký số</h1><p>Đối chiếu mã hồ sơ, mã băm hoặc chữ ký RSA. Bạn chủ động quyết định khi gửi yêu cầu.</p></div>
+      </header>
+      <div className="public-verify__workspace">
+        <section className="public-verify__entry" aria-label="Thông tin cần đối chiếu">
+          <div className="public-verify__modes" role="group" aria-label="Phương thức kiểm tra">
+            <button type="button" aria-pressed={mode === 'lookup'} onClick={() => changeMode('lookup')}>Tệp / Mã tra cứu</button>
+            <button type="button" aria-pressed={mode === 'rsa'} onClick={() => changeMode('rsa')}>Chữ ký RSA</button>
           </div>
-          <div className="tabs" style={{ marginBottom: 0 }}>
-            <button type="button" className={`tab-btn ${mode === 'lookup' ? 'active' : ''}`} onClick={() => setMode('lookup')}>Tra cứu File / Hash / Mã HS</button>
-            <button type="button" className={`tab-btn ${mode === 'rsa' ? 'active' : ''}`} onClick={() => setMode('rsa')}>Xác thực Chữ ký RSA Base64</button>
-          </div>
-        </div>
-
-        {err && <Flash msg={{ ok: false, text: err }} />}
-
-        {mode === 'lookup' ? (
-          <>
-            <div
-              className={`dropzone ${drag ? 'drag' : ''}`}
-              onDragOver={e => { e.preventDefault(); setDrag(true) }}
-              onDragLeave={() => setDrag(false)}
-              onDrop={e => { e.preventDefault(); setDrag(false); handleFile(e.dataTransfer.files?.[0]) }}
-              onClick={() => document.getElementById('verify-file-input')?.click()}
-            >
-              <input id="verify-file-input" type="file" style={{ display: 'none' }} onChange={e => handleFile(e.target.files?.[0])} />
-              <div className="row" style={{ justifyContent: 'center', marginBottom: 6 }}>
-                <Icon name="upload" size={20} />
-                <strong>Kéo &amp; thả tệp PDF / XML / Văn bản vào đây hoặc bấm để chọn tệp</strong>
+          <form className="public-verify__form" onSubmit={submit}>
+            {mode === 'lookup' ? <>
+              <div className={'public-verify__drop'+(drag?' is-drag':'')}
+                onDragOver={e => { e.preventDefault(); setDrag(true) }}
+                onDragLeave={() => setDrag(false)}
+                onDrop={e => { e.preventDefault(); setDrag(false); handleFile(e.dataTransfer.files?.[0]) }}>
+                <Icon name="upload" size={22}/>
+                <strong>Tệp tài liệu của bạn</strong>
+                <p>Kéo thả hoặc chọn tệp để tính SHA-256 tại thiết bị. Chưa gửi tệp hay mã băm lên máy chủ.</p>
+                <input ref={fileInput} type="file" hidden onChange={e => { const f=e.target.files?.[0]; e.target.value=''; handleFile(f) }}/>
+                <button type="button" className="public-verify__secondary" onClick={() => fileInput.current?.click()}>{hashing?'Đang tính mã băm…':'Chọn tệp'}</button>
               </div>
-              <div className="muted">Tệp được băm SHA-256 trực tiếp trên trình duyệt — dữ liệu gốc không rời khỏi thiết bị</div>
-              {fileInfo && (
-                <div className="pill" style={{ marginTop: 8 }}>
-                  {fileInfo.name} ({fileInfo.size} B) → <span className="mono">{fileInfo.hash}</span>
-                </div>
-              )}
-            </div>
-
-            <div className="row" style={{ marginTop: 14, alignItems: 'flex-end' }}>
-              <Field label="Hoặc nhập SHA-256 Hash / Mã hồ sơ (HS-...) / Số Serial chứng thư *">
-                <input placeholder="VD: HS-2026-DS01 hoặc vnptca202601aabbcc01 hoặc mã băm 64 ký tự hex..." value={query} onChange={e => setQuery(e.target.value)}
-                  onKeyDown={e => e.key === 'Enter' && runPublicVerify()} />
-              </Field>
-              <button type="button" className="btn sm" onClick={() => runPublicVerify()}><Icon name="shield" size={14} /> Kiểm tra ngay</button>
-            </div>
-
-            <div className="row" style={{ marginTop: 10 }}>
-              <span className="muted">Kiểm tra nhanh:</span>
-              <button type="button" className="btn ghost xs" onClick={() => { setQuery('HS-2026-DS01'); runPublicVerify('HS-2026-DS01') }}>HS-2026-DS01 (Hợp lệ)</button>
-              <button type="button" className="btn ghost xs" onClick={() => { setQuery('HS-2026-DS05'); runPublicVerify('HS-2026-DS05') }}>HS-2026-DS05 (Đang ký 3 bước)</button>
-              <button type="button" className="btn ghost xs" onClick={() => { setQuery('bkavca2026079988776607'); runPublicVerify('bkavca2026079988776607') }}>bkavca...07 (Đã thu hồi)</button>
-            </div>
-          </>
-        ) : (
-          <>
-            <div className="form-grid" style={{ marginBottom: 10 }}>
-              <Field label="Serial chứng thư *"><input placeholder="VD: 54c0ffee1234abcd5678" value={rsaForm.serial} onChange={e => setRsaForm({ ...rsaForm, serial: e.target.value })} /></Field>
-            </div>
-            <Field label="Nội dung tài liệu gốc *"><textarea rows={3} value={rsaForm.content} onChange={e => setRsaForm({ ...rsaForm, content: e.target.value })} /></Field>
-            <div style={{ marginTop: 10 }}>
-              <Field label="Chữ ký Base64 *"><textarea rows={3} value={rsaForm.signature} onChange={e => setRsaForm({ ...rsaForm, signature: e.target.value })} /></Field>
-            </div>
-            <div style={{ marginTop: 12 }}>
-              <button type="button" className="btn sm" onClick={runRsaVerify}><Icon name="shield" size={14} /> Kiểm tra chữ ký RSA</button>
-            </div>
-          </>
-        )}
+              {fileInfo && <div className="public-verify__file"><strong>{fileInfo.name}</strong><span>{fileInfo.size} byte · SHA-256 đã tính tại thiết bị</span></div>}
+              <label htmlFor="public-verify-query">Mã hồ sơ, SHA-256 hoặc serial chứng thư</label>
+              <input id="public-verify-query" autoComplete="off" spellCheck={false} value={query} onChange={e => changeQuery(e.target.value)} placeholder="Nhập mã cần đối chiếu" />
+              <p className="public-verify__hint">Mã trong liên kết hoặc mã từ tệp chỉ điền sẵn. Nhấn Tra cứu để gửi.</p>
+            </> : <>
+              <label htmlFor="public-verify-serial">Serial chứng thư</label>
+              <input id="public-verify-serial" autoComplete="off" spellCheck={false} value={rsaForm.serial} onChange={e => changeRsa('serial',e.target.value)} />
+              <label htmlFor="public-verify-content">Nội dung gốc</label>
+              <textarea id="public-verify-content" rows={4} value={rsaForm.content} onChange={e => changeRsa('content',e.target.value)} />
+              <label htmlFor="public-verify-signature">Chữ ký Base64</label>
+              <textarea id="public-verify-signature" rows={3} spellCheck={false} value={rsaForm.signature} onChange={e => changeRsa('signature',e.target.value)} />
+              <p className="public-verify__hint">Chỉ kiểm tra RSA khi bạn đồng ý gửi serial, nội dung và chữ ký đã nhập.</p>
+            </>}
+            <button className="public-verify__primary" type="submit" disabled={!canSubmit}>
+              {busy && <span className="public-verify__spinner" aria-hidden="true"/>}
+              {busy?'Đang chờ máy chủ…':mode==='lookup'?'Tra cứu':'Kiểm tra RSA'}
+            </button>
+          </form>
+        </section>
+        <section className="public-verify__report" aria-label="Kết quả đối chiếu" aria-busy={busy}>
+          <h2>Kết quả đối chiếu</h2>
+          <div className="public-verify__outcome" data-kind={visible?.kind || 'idle'} role="status" aria-live="polite" aria-atomic="true">
+            {err ? <><strong>Chưa có kết quả xác định</strong><p>{err}</p></>
+              : busy ? <><strong>Đang chờ phản hồi</strong><p>Không cần gửi lại yêu cầu.</p></>
+              : visible ? <><strong>{visible.title}</strong><p>{visible.detail}</p></>
+              : <><strong>Chưa tra cứu</strong><p>Điền thông tin ở bên cạnh và chủ động gửi yêu cầu để xem phản hồi.</p></>}
+          </div>
+          <div className="public-verify__limits">
+            <strong>Phạm vi kết quả</strong>
+            <p>Đây là phản hồi từ hệ thống MiniSign theo dữ liệu hiện có, không phải xác nhận độc lập của CA, CRL hay giá trị pháp lý của chữ ký.</p>
+            <p>Thông tin cá nhân, con dấu, QR và phiếu xác thực chưa hiển thị tại cổng công khai khi chưa xác minh phạm vi dữ liệu.</p>
+          </div>
+        </section>
       </div>
-
-      {res && (
-        <div className="card" style={{ borderLeft: `5px solid ${verdictStyle.border}` }}>
-          <div className="card-header">
-            <div>
-              <h2 style={{ margin: 0, color: verdictStyle.color }}>{verdictStyle.title}</h2>
-              <div style={{ marginTop: 4 }}>{res.msg}</div>
-            </div>
-            <div className="row">
-              {res.qrPayload && <QrImg text={res.qrPayload} size={76} />}
-              {(res.matchedEnvelope || res.certificate) && (
-                <button type="button" className="btn ghost sm" onClick={() => api.exportVerifyReportPdf({
-                  code: res.matchedEnvelope?.code,
-                  serial: res.certificate?.serial,
-                  q: query
-                }).catch(e => setErr(e.message))}>
-                  <Icon name="printer" size={14} /> In Phiếu Xác thực (PDF)
-                </button>
-              )}
-            </div>
-          </div>
-
-          {res.certificate && (
-            <>
-              <div className="section-h" style={{ marginTop: 0 }}>Thông tin Chứng thư số (CA) &amp; Mẫu Con dấu</div>
-              <div className="row" style={{ alignItems: 'stretch', gap: 14, marginBottom: 14 }}>
-                <div className="dl" style={{ flex: 1, marginBottom: 0 }}>
-                  <div className="dl-item"><span className="k">Chủ thể (CN)</span><span className="v">{res.certificate.subject}</span></div>
-                  <div className="dl-item"><span className="k">Nhà cung cấp CA</span><span className="v">{res.certificate.providerName}</span></div>
-                  <div className="dl-item"><span className="k">Serial</span><span className="v mono">{res.certificate.serial}</span></div>
-                  <div className="dl-item"><span className="k">Trạng thái CTS</span><span className="v"><Badge text={res.certificate.statusText} css={res.certificate.statusCss} /></span></div>
-                  <div className="dl-item"><span className="k">Hiệu lực</span><span className="v tnum">{fmtDate(res.certificate.notBefore)} – {fmtDate(res.certificate.notAfter)}</span></div>
-                  {res.signedAt && <div className="dl-item"><span className="k">Thời điểm ký</span><span className="v tnum">{fmtDateTime(res.signedAt)}</span></div>}
-                </div>
-                {res.certificate.sealPreviewUrl && (
-                  <button
-                    type="button"
-                    className="cert-seal-thumb-btn"
-                    style={{ width: 220, height: 'auto', minHeight: 100, padding: 6 }}
-                    title="Bấm để xem ảnh con dấu chứng thư phóng to"
-                    onClick={() => setCertSealLightbox({
-                      src: res.certificate.sealPreviewUrl,
-                      title: res.certificate.subject,
-                      subtitle: `${res.certificate.providerName} · Serial: ${res.certificate.serial} · ${res.certificate.statusText}`
-                    })}
-                  >
-                    <img
-                      src={res.certificate.sealPreviewUrl || buildSignSealSvgDataUrl(res.certificate.subject, res.certificate.serial)}
-                      alt={`Con dấu ${res.certificate.subject}`}
-                      className="cert-seal-thumb-img"
-                      onError={(e) => { e.currentTarget.onerror = null; e.currentTarget.src = buildSignSealSvgDataUrl(res.certificate.subject, res.certificate.serial) }}
-                    />
-                    <span className="cert-seal-thumb-zoom"><Icon name="zoom-in" size={16} /></span>
-                  </button>
-                )}
-              </div>
-              <VinaImageLightbox
-                open={!!certSealLightbox}
-                src={certSealLightbox?.src || ''}
-                title={certSealLightbox?.title || 'Ảnh chứng thư số'}
-                subtitle={certSealLightbox?.subtitle || ''}
-                onClose={() => setCertSealLightbox(null)}
-              />
-            </>
-          )}
-
-          {res.matchedEnvelope && (
-            <>
-              <div className="section-h">Hồ sơ trình ký khớp &amp; Chuỗi chứng thư người ký ({res.signerChain?.length || 0})</div>
-              <div className="dl">
-                <div className="dl-item"><span className="k">Mã hồ sơ</span><span className="v mono">{res.matchedEnvelope.code}</span></div>
-                <div className="dl-item"><span className="k">Tài liệu</span><span className="v">{res.matchedEnvelope.docName}</span></div>
-                <div className="dl-item"><span className="k">Giai đoạn / Trạng thái</span><span className="v">{res.matchedEnvelope.workflowStageText} ({res.matchedEnvelope.statusText})</span></div>
-                <div className="dl-item" style={{ gridColumn: '1 / -1' }}><span className="k">SHA-256 Content Hash</span><span className="v mono" style={{ fontSize: 12 }}>{res.matchedEnvelope.contentHash}</span></div>
-              </div>
-              <div className="table-wrap">
-                <table>
-                  <thead><tr><th>Bước</th><th>Người ký / Vai trò</th><th>Chứng thư &amp; Nhà cung cấp</th><th>Trạng thái CTS</th><th>Trạng thái ký</th><th>Thời gian</th></tr></thead>
-                  <tbody>
-                    {(res.signerChain || []).map(s => (
-                      <tr key={s.id}>
-                        <td className="tnum">#{s.stepOrder}</td>
-                        <td><strong>{s.signerName}</strong><div className="muted" style={{ fontSize: 11 }}>{s.roleName} · {s.signerEmail}</div></td>
-                        <td><div className="cell-ellipsis">{s.certSubject}</div><div className="mono muted" style={{ fontSize: 11 }}>{s.certSerial} ({s.certProvider})</div></td>
-                        <td><Badge text={s.certStatus} css={s.certStatusCss} /></td>
-                        <td><Badge text={s.statusText} css={s.statusCss} /></td>
-                        <td className="tnum muted">{s.signedAt ? fmtDateTime(s.signedAt) : '—'}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </>
-          )}
-
-          {res.matchedLogs?.length > 0 && (
-            <>
-              <div className="section-h">Nhật ký ký số đối chiếu ({res.matchedLogs.length})</div>
-              <div className="table-wrap">
-                <table>
-                  <thead><tr><th>Tài liệu</th><th>Người ký / Chủ thể</th><th>Serial</th><th>Thao tác</th><th>Thời điểm</th></tr></thead>
-                  <tbody>
-                    {res.matchedLogs.map(l => (
-                      <tr key={l.id}>
-                        <td>{l.docName}</td>
-                        <td>{l.signerName || l.certSubject}</td>
-                        <td className="mono">{l.certSerial}</td>
-                        <td><span className="pill">{l.actionType}</span></td>
-                        <td className="tnum muted">{fmtDateTime(l.createdAt)}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </>
-          )}
-          <SignInlineMediaBox
-            title="Hồ sơ Ảnh / Video eKYC / Tài liệu PDF đối chứng xác thực"
-            subject={res.certificate?.subject || res.matchedEnvelope?.docName || 'Xác thực PKI'}
-            serial={res.certificate?.serial || query || 'VERIFY'}
-            storageKey={`minisign_verify_media:${res.matchedEnvelope?.code || res.certificate?.serial || 'public'}`}
-          />
-        </div>
-      )}
-    </>
+    </section>
   )
 }
 
