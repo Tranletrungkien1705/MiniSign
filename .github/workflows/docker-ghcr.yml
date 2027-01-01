@@ -19,6 +19,42 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Set up Node for the MiniSign frontend
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24.15.0'
+          cache: npm
+          cache-dependency-path: clientapp/package-lock.json
+
+      - name: Build and verify the frontend included in the image
+        working-directory: clientapp
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm ci --no-audit --no-fund
+          # Start empty: checked-in wwwroot assets must not satisfy this gate.
+          export SPA_OUT="$(mktemp -d)"
+          npm run build -- --outDir "$SPA_OUT"
+          cp -a "$SPA_OUT/." ../wwwroot/
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import {readFileSync} from 'node:fs';
+          import {createHash} from 'node:crypto';
+          import {join} from 'node:path';
+          const out = process.env.SPA_OUT;
+          const index = readFileSync(join(out, 'index.html'), 'utf8');
+          const refs = [...new Set(Array.from(index.matchAll(/(?:src|href)=["'](\/assets\/[^"'?#]+)["']/g), m => m[1]))].sort();
+          assert(refs.some(ref => ref.endsWith('.js')), 'no built JavaScript entry');
+          assert(refs.some(ref => ref.endsWith('.css')), 'no built stylesheet');
+          const fingerprint = createHash('sha256');
+          for (const file of ['index.html', ...refs.map(r => r.slice(1))]) {
+            const generated = readFileSync(join(out, file));
+            assert(generated.length && generated.equals(readFileSync(join('../wwwroot', file))), 'missing or stale image input: ' + file);
+            fingerprint.update(file + '\0' + createHash('sha256').update(generated).digest('hex') + '\n');
+          }
+          console.log('MiniSign UI SHA256:', fingerprint.digest('hex'), 'build:', process.env.GITHUB_SHA, 'entry assets:', refs.length);
+          JS
+
       - name: Set lowercase image name
         id: meta
         run: |
